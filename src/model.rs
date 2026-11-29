@@ -18,26 +18,9 @@ use crate::sections::{
     TrackItemHeader, TrackNumerics, TrackPlaysSkips, VideoInfo,
 };
 
-/// Seconds between 1904-01-01 00:00:00 UTC (Apple/Mac HFS+ epoch) and 1970-01-01 00:00:00 UTC (Unix epoch).
-pub const APPLE_TO_UNIX_EPOCH_OFFSET: i64 = AppleTimestamp::UNIX_EPOCH_OFFSET;
-
-/// Converts an Apple 32-bit timestamp (seconds since 1904-01-01 UTC/local) to a [`Timestamp`].
-/// Returns `None` if `apple_ts < 86_400` (0 or small non-timestamp sentinel values such as `2` on local `TrackNumerics[0].date_cloud_synced`).
-#[must_use]
-pub fn apple_timestamp_to_utc(apple_ts: u32) -> Option<Timestamp> {
-    AppleTimestamp::new(apple_ts).to_utc()
-}
-
-/// Formats a 64-bit Persistent ID as a 16-character uppercase hexadecimal string (matching `iTunes Music Library.xml`).
-#[must_use]
-pub fn format_persistent_id(id: u64) -> String {
-    format!("{id:016X}")
-}
-
 /// Formats a 16-byte artwork UUID as a standard `XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX` uppercase string.
 /// Returns `None` if all 16 bytes are zero.
-#[must_use]
-pub fn format_artwork_uuid(bytes: &[u8; 16]) -> Option<String> {
+fn format_artwork_uuid(bytes: &[u8; 16]) -> Option<String> {
     if bytes.iter().all(|&b| b == 0) {
         return None;
     }
@@ -1124,14 +1107,6 @@ pub struct EqualizerPreset {
 
 impl From<&str> for EqualizerPreset {
     fn from(raw: &str) -> Self {
-        Self::parse(raw)
-    }
-}
-
-impl EqualizerPreset {
-    /// Parses a raw `boma 0x0007` equalizer string into an [`EqualizerPreset`].
-    #[must_use]
-    pub fn parse(raw: &str) -> Self {
         if let Some(inner) = raw.strip_prefix("#!#").and_then(|s| s.strip_suffix("#!#"))
             && let Ok(id) = inner.parse::<u32>()
         {
@@ -1171,6 +1146,12 @@ impl EqualizerPreset {
             preset_id: None,
             name: raw.to_string(),
         }
+    }
+}
+
+impl From<String> for EqualizerPreset {
+    fn from(raw: String) -> Self {
+        Self::from(raw.as_str())
     }
 }
 

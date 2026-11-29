@@ -28,7 +28,6 @@ pub use sections::{AppleTimestamp, RawLibraryFile, SectionKind};
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{apple_timestamp_to_utc, format_persistent_id};
     use crate::sections::*;
 
     fn make_utf16le_boma(subtype: u32, text: &str) -> BomaSection {
@@ -79,30 +78,21 @@ mod tests {
 
     #[test]
     fn test_apple_timestamp_and_persistent_id() {
-        assert_eq!(apple_timestamp_to_utc(0), None);
-        assert_eq!(crate::AppleTimestamp::new(86_399).to_utc(), None);
+        assert_eq!(AppleTimestamp::new(0).to_utc(), None);
+        assert_eq!(AppleTimestamp::new(86_399).to_utc(), None);
         assert_eq!(
-            crate::AppleTimestamp::new(86_400)
-                .to_utc()
-                .unwrap()
-                .to_string(),
+            AppleTimestamp::new(86_400).to_utc().unwrap().to_string(),
             "1904-01-02T00:00:00Z"
         );
-        assert!(
-            crate::AppleTimestamp::new(u32::MAX - 86_400)
-                .to_utc()
-                .is_some()
-        );
-        assert_eq!(crate::AppleTimestamp::new(u32::MAX).to_utc(), None);
-        assert_eq!(
-            crate::AppleTimestamp::new(0u32.wrapping_sub(3600)).to_utc(),
-            None
-        );
-        // 2_082_844_800 is 1970-01-01T00:00:00Z in Apple HFS+ epoch (1904-01-01)
-        let epoch = apple_timestamp_to_utc(2_082_844_800).unwrap();
+        assert!(AppleTimestamp::new(u32::MAX - 86_400).to_utc().is_some());
+        assert_eq!(AppleTimestamp::new(u32::MAX).to_utc(), None);
+        assert_eq!(AppleTimestamp::new(0u32.wrapping_sub(3600)).to_utc(), None);
+        // AppleTimestamp::UNIX_EPOCH_OFFSET (2_082_844_800) is 1970-01-01T00:00:00Z in Apple HFS+ epoch (1904-01-01)
+        let epoch_raw = u32::try_from(AppleTimestamp::UNIX_EPOCH_OFFSET).unwrap();
+        let epoch = AppleTimestamp::new(epoch_raw).to_utc().unwrap();
         assert_eq!(epoch.as_second(), 0);
         assert_eq!(
-            format_persistent_id(0x0123_4567_89AB_CDEF),
+            PersistentId::new(0x0123_4567_89AB_CDEF).to_string(),
             "0123456789ABCDEF"
         );
     }
@@ -113,7 +103,7 @@ mod tests {
         assert_eq!(rock.preset_id, Some(116));
         assert_eq!(rock.name, "Rock");
 
-        let acoustic = EqualizerPreset::from("#!#100#!#");
+        let acoustic = EqualizerPreset::from(String::from("#!#100#!#"));
         assert_eq!(acoustic.preset_id, Some(100));
         assert_eq!(acoustic.name, "Acoustic");
 

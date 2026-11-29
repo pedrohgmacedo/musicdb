@@ -4,7 +4,7 @@ use std::path::Path;
 use plist::{Dictionary, Value as PlistValue};
 use serde::{Deserialize, Serialize};
 
-use musicdb::model::{Track, format_persistent_id};
+use musicdb::model::{PersistentId, Track};
 use musicdb::sections::{BomaPayload, HsmaChild, RawLibraryFile, TrackItem};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -31,14 +31,11 @@ pub(crate) fn compare_with_itunes_xml(
         .and_then(PlistValue::as_dictionary)
         .ok_or_else(|| anyhow::anyhow!("Missing 'Tracks' dictionary in XML plist"))?;
 
-    let mut mdb_tracks: HashMap<String, &TrackItem> = HashMap::new();
+    let mut mdb_tracks: HashMap<PersistentId, &TrackItem> = HashMap::new();
     for hsma in &raw.sections {
         if let HsmaChild::TrackList(ltma) = &hsma.child {
             for track in &ltma.tracks {
-                mdb_tracks.insert(
-                    format_persistent_id(track.header.track_persistent_id),
-                    track,
-                );
+                mdb_tracks.insert(PersistentId::new(track.header.track_persistent_id), track);
             }
         }
     }
@@ -54,7 +51,10 @@ pub(crate) fn compare_with_itunes_xml(
         let Some(pid) = tdict.get("Persistent ID").and_then(PlistValue::as_string) else {
             continue;
         };
-        let Some(&itma) = mdb_tracks.get(&pid.to_uppercase()) else {
+        let Ok(parsed_pid) = pid.parse::<PersistentId>() else {
+            continue;
+        };
+        let Some(&itma) = mdb_tracks.get(&parsed_pid) else {
             continue;
         };
         matched_by_persistent_id += 1;
