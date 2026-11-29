@@ -1,4 +1,24 @@
 //! Layer-1 lossless binary AST for Apple Music `.musicdb` files (`hfma`, `hsma`, `plma`, `lama`, `lAma`, `ltma`, `lPma`, `DCma`, `Lsma`, `boma`).
+//!
+//! # Serialization & Mutation Caveats
+//!
+//! Every section type derives or implements [`binrw::BinWrite`] so parsed files can be verified
+//! via byte-for-byte lossless round-tripping (`RawLibraryFile::from_raw_bytes(b)?.to_raw_bytes()? == b`).
+//! Fields remain `pub` for inspection, research, and synthetic fixture construction, **not**
+//! because this module is a high-level `.musicdb` editor. If you choose to mutate a
+//! [`RawLibraryFile`] and serialize it back out, you are responsible for maintaining all binary
+//! invariants yourself:
+//!
+//! 1. **Raw byte buffers are the wire source of truth:** [`BomaStringSection::raw_string_bytes`]
+//!    and `raw_bytes` fields on [`BomaPayload`] variants are what [`binrw::BinWrite`] emits —
+//!    decoded views (`text`, `extracted_path`, `components`) are ignored during serialization.
+//! 2. **Framing sizes and counts are written verbatim:** `header_size`, `total_size`,
+//!    `total_size_64`, `boma_count`, `string_byte_len`, `track_count`, `file_size`, etc. are
+//!    **not** recomputed from children. Resizing a payload or adding/removing items without
+//!    updating every enclosing header produces invalid framing.
+//! 3. **Cross-file Apple Music state:** Apple Music couples `Library.musicdb` with
+//!    `revision_hash`, `Library Preferences.musicdb`, `artwork.sqlite`, and iCloud Music Library
+//!    sync state — always work on a backup before feeding modified files to Apple Music.
 
 /// `lama` and `iama` album list and album item binary structures.
 pub mod album;
@@ -746,6 +766,11 @@ impl RawLibraryFile {
 
     /// Serializes the `RawLibraryFile` back into raw (uncompressed, unencrypted) bytes.
     ///
+    /// Intended primarily for byte-for-byte lossless round-trip verification and synthetic
+    /// fixtures. Framing sizes, item counts, and raw string byte buffers are written verbatim
+    /// without recomputation; see the [module-level caveats](crate::sections#serialization--mutation-caveats)
+    /// before serializing a manually modified tree.
+    ///
     /// # Errors
     /// Returns [`MusicDbError`] if binary serialization fails.
     pub fn to_raw_bytes(&self) -> Result<Vec<u8>> {
@@ -767,6 +792,11 @@ impl RawLibraryFile {
     }
 
     /// Serializes, compresses (zlib), and encrypts (AES-128-ECB) back into `.musicdb` disk format.
+    ///
+    /// Note that `compress_and_encrypt_bytes` updates the outer `hfma` `file_size` envelope, but
+    /// inner section framing sizes, counts, and raw string buffers are written verbatim; see the
+    /// [module-level caveats](crate::sections#serialization--mutation-caveats) before feeding
+    /// hand-modified libraries to Apple Music.
     ///
     /// # Errors
     /// Returns [`MusicDbError`] if binary serialization, compression, or encryption fails.

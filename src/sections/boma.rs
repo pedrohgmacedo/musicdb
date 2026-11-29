@@ -76,9 +76,10 @@ pub struct BomaStringSection {
     pub parent_subtype_counter: u32,
     /// Offset 12..16: Unknown 4 bytes (typically 0).
     pub unk_12: Unknown<u32>,
-    /// Decoded string value.
+    /// Decoded string view of `raw_string_bytes` (ignored by [`BinWrite`]; mutate
+    /// `raw_string_bytes` and `string_byte_len` if changing serialized wire bytes).
     pub text: String,
-    /// Exact raw bytes of the string for 100% lossless round-trip serialization.
+    /// Exact raw bytes of the string emitted by [`BinWrite`] for 100% lossless round-trip serialization.
     pub raw_string_bytes: Vec<u8>,
 }
 
@@ -111,25 +112,25 @@ pub enum BomaPayload {
     StringSection(BomaStringSection),
     /// Raw UTF-8 string without 16-byte string header (e.g., XML plists `0x36`, `0x38`, `0xCD`, `0x192`, `0x1FC`).
     RawStringUtf8 {
-        /// Decoded UTF-8 text.
+        /// Decoded UTF-8 view of `raw_bytes` (ignored by [`BinWrite`]).
         text: String,
-        /// Exact raw payload bytes.
+        /// Exact raw payload bytes emitted by [`BinWrite`].
         raw_bytes: Vec<u8>,
     },
     /// Raw UTF-16LE string without 16-byte string header (e.g., `0x1FD`, `0x200` on Windows).
     RawStringUtf16Le {
-        /// Decoded UTF-16LE text.
+        /// Decoded UTF-16LE view of `raw_bytes` (ignored by [`BinWrite`]).
         text: String,
-        /// Exact raw payload bytes.
+        /// Exact raw payload bytes emitted by [`BinWrite`].
         raw_bytes: Vec<u8>,
     },
     /// macOS `book` (Bookmark / Alias) structure (e.g., `0x0042`, `0x01FC`, `0x01FD`, `0x0200` on macOS).
     Book {
-        /// Extracted POSIX filesystem path from TOC key `0x1004` (`kBookmarkPath`), if present.
+        /// Extracted POSIX filesystem path from TOC key `0x1004` (`kBookmarkPath`), if present (decoded view; ignored by [`BinWrite`]).
         extracted_path: Option<String>,
-        /// Decoded UTF-8 string and URL components referenced by the bookmark TOC (`0x0101` / `0x0901`).
+        /// Decoded UTF-8 string and URL components referenced by the bookmark TOC (`0x0101` / `0x0901`; ignored by [`BinWrite`]).
         components: Vec<String>,
-        /// Exact raw bookmark payload bytes.
+        /// Exact raw bookmark payload bytes emitted by [`BinWrite`].
         raw_bytes: Vec<u8>,
     },
     /// Binary property list (`bplist00`) payload (e.g., `0x0135` album motion artwork metadata,
