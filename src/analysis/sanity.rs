@@ -2360,22 +2360,6 @@ fn check_track_numerics_sample_rate(
     }
 }
 
-fn unwrap_pre_1904_for_year(ts: AppleTimestamp, track_year: u32) -> Option<Timestamp> {
-    const APPLE_TO_UNIX_EPOCH_OFFSET: i64 = 2_082_844_800;
-    let raw = ts.raw();
-    if !(APPLE_SENTINEL_CUTOFF..=u32::MAX - APPLE_SENTINEL_CUTOFF).contains(&raw) {
-        return None;
-    }
-    if !(1..1904).contains(&track_year) {
-        return None;
-    }
-    let signed_apple_secs = i64::from(raw) - (1i64 << 32);
-    let unix_secs = signed_apple_secs - APPLE_TO_UNIX_EPOCH_OFFSET;
-    let unwrapped = Timestamp::from_second(unix_secs).ok()?;
-    let unwrapped_year = i32::from(jiff::tz::Offset::UTC.to_datetime(unwrapped).year());
-    (i32::try_from(track_year).ok() == Some(unwrapped_year)).then_some(unwrapped)
-}
-
 fn check_track_numerics_timestamps(
     c: &mut SanityCollector,
     n: &TrackNumerics,
@@ -2411,7 +2395,9 @@ fn check_track_numerics_timestamps(
         sub.clone(),
     );
     if let Some(year) = track_year
-        && let Some(unwrapped) = unwrap_pre_1904_for_year(n.date_released, year)
+        && (1..1904).contains(&year)
+        && let Some(unwrapped) = n.date_released.to_utc_release_for_year(year)
+        && Some(unwrapped) != n.date_released.to_utc()
     {
         c.record(Finding {
             category: SanityCategory::Timestamp,

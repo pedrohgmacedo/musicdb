@@ -5,9 +5,6 @@ use std::fmt;
 use binrw::binrw;
 use jiff::Timestamp;
 
-/// Seconds between 1904-01-01 00:00:00 UTC (Apple/Mac HFS+ epoch) and 1970-01-01 00:00:00 UTC (Unix epoch).
-pub(crate) const APPLE_TO_UNIX_EPOCH_OFFSET: i64 = 2_082_844_800;
-
 /// Lower sentinel cutoff (values `< 86_400`, i.e., `1904-01-01` within +24h of `0`).
 const LOWER_SENTINEL_CUTOFF: u32 = 86_400;
 
@@ -48,6 +45,9 @@ const UPPER_UNDERFLOW_CUTOFF: u32 = u32::MAX - 86_400;
 pub struct AppleTimestamp(pub u32);
 
 impl AppleTimestamp {
+    /// Seconds between 1904-01-01 00:00:00 UTC (Apple/Mac HFS+ epoch) and 1970-01-01 00:00:00 UTC (Unix epoch).
+    pub const UNIX_EPOCH_OFFSET: i64 = 2_082_844_800;
+
     /// Wraps a raw 32-bit Apple epoch timestamp.
     #[must_use]
     pub const fn new(raw: u32) -> Self {
@@ -97,7 +97,7 @@ impl AppleTimestamp {
             return None;
         }
         let unix_secs =
-            i64::from(self.0) - APPLE_TO_UNIX_EPOCH_OFFSET - i64::from(timezone_offset_seconds);
+            i64::from(self.0) - Self::UNIX_EPOCH_OFFSET - i64::from(timezone_offset_seconds);
         Timestamp::from_second(unix_secs).ok()
     }
 
@@ -107,14 +107,32 @@ impl AppleTimestamp {
     ///
     /// Falls back to [`Self::to_utc`] for all `>= 1904` years (including genuine future releases)
     /// and whenever the unwrapped year does not match `track_year`.
+    ///
+    /// # Examples
+    /// ```
+    /// use musicdb::AppleTimestamp;
+    ///
+    /// // 1900-01-01T12:00:00Z underflows unsigned u32 Apple epoch to 4_168_866_496
+    /// let wrapped = AppleTimestamp::new(4_168_866_496);
+    /// assert_eq!(
+    ///     wrapped.to_utc_release_for_year(1900).unwrap().to_string(),
+    ///     "1900-01-01T12:00:00Z"
+    /// );
+    ///
+    /// // Post-1904 years keep the standard unsigned interpretation
+    /// assert_eq!(
+    ///     wrapped.to_utc_release_for_year(2036).unwrap().to_string(),
+    ///     "2036-02-07T18:28:16Z"
+    /// );
+    /// ```
     #[must_use]
-    pub(crate) fn to_utc_release_for_year(self, track_year: u32) -> Option<Timestamp> {
+    pub fn to_utc_release_for_year(self, track_year: u32) -> Option<Timestamp> {
         if self.0 < LOWER_SENTINEL_CUTOFF || self.0 > UPPER_UNDERFLOW_CUTOFF {
             return None;
         }
         if (1..1904).contains(&track_year) {
             let signed_apple_secs = i64::from(self.0) - (1i64 << 32);
-            let unix_secs = signed_apple_secs - APPLE_TO_UNIX_EPOCH_OFFSET;
+            let unix_secs = signed_apple_secs - Self::UNIX_EPOCH_OFFSET;
             if let Ok(ts) = Timestamp::from_second(unix_secs) {
                 let unwrapped_year = i32::from(jiff::tz::Offset::UTC.to_datetime(ts).year());
                 if i32::try_from(track_year).ok() == Some(unwrapped_year) {
