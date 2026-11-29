@@ -16,6 +16,10 @@ categories = [
 repository = "https://github.com/pedrohgmacedo/musicdb"
 include = ["src/**/*", "examples/**/*", "Cargo.toml", "LICENSE", "NOTICE", "README.md"]
 
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
 [[bin]]
 name = "musicdb"
 path = "src/main.rs"
