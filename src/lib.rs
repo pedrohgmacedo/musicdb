@@ -672,6 +672,10 @@ mod tests {
             .expect("decrypt synthetic");
         let parsed_raw = RawLibraryFile::from_raw_bytes(&decrypted_raw).expect("parse synthetic");
         assert_eq!(
+            RawLibraryFile::from_encrypted_bytes(&encrypted_musicdb).expect("from_encrypted_bytes"),
+            parsed_raw
+        );
+        assert_eq!(
             parsed_raw.outer_header.file_size,
             u32::try_from(encrypted_musicdb.len()).unwrap()
         );
@@ -743,9 +747,21 @@ mod tests {
             parsed_filtered.to_encrypted_bytes().unwrap(),
             encrypted_musicdb
         );
+        assert_eq!(
+            RawLibraryFile::from_encrypted_bytes_filtered(&encrypted_musicdb, |kind| {
+                kind != SectionKind::TrackList
+            })
+            .expect("from_encrypted_bytes_filtered"),
+            parsed_filtered
+        );
 
         let lib = Library::from(&parsed_raw);
         assert_eq!(lib, Library::from(parsed_raw.clone()));
+        assert_eq!(
+            Library::from_bytes(&encrypted_musicdb).expect("Library::from_bytes"),
+            lib
+        );
+        assert!(Library::from_bytes(b"not a musicdb").is_err());
         assert_eq!(lib.tracks.len(), 1);
         assert_eq!(lib.albums.len(), 1);
         assert_eq!(lib.artists.len(), 1);

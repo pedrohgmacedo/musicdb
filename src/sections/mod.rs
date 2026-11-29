@@ -25,7 +25,9 @@ use std::path::Path;
 
 use binrw::{BinRead, BinResult, BinWrite, Endian, binrw};
 
-use crate::crypto::{DEFAULT_MUSICDB_KEY, compress_and_encrypt_bytes, load_raw_musicdb};
+use crate::crypto::{
+    DEFAULT_MUSICDB_KEY, compress_and_encrypt_bytes, decrypt_and_decompress_bytes, load_raw_musicdb,
+};
 use crate::error::{MusicDbError, Result};
 
 pub use album::{AlbumItem, AlbumItemHeader, AlbumListHeader, AlbumListSection};
@@ -651,6 +653,31 @@ impl RawLibraryFile {
         Self::from_raw_bytes_filtered(&raw_bytes, include_kind)
     }
 
+    /// Decrypts, decompresses, and parses an encrypted `.musicdb` file from in-memory bytes.
+    ///
+    /// This is the in-memory counterpart to [`Self::open`] and the inverse of
+    /// [`Self::to_encrypted_bytes`].
+    ///
+    /// # Errors
+    /// Returns [`MusicDbError`] if decrypting, decompressing, or parsing fails.
+    pub fn from_encrypted_bytes(encrypted_bytes: &[u8]) -> Result<Self> {
+        Self::from_encrypted_bytes_filtered(encrypted_bytes, |_| true)
+    }
+
+    /// Decrypts, decompresses, and parses only selected `hsma` section kinds from an encrypted
+    /// `.musicdb` file in memory, storing unselected sections as [`HsmaChild::Skipped`] so
+    /// serialization remains 100% lossless.
+    ///
+    /// # Errors
+    /// Returns [`MusicDbError`] if decrypting, decompressing, or parsing fails.
+    pub fn from_encrypted_bytes_filtered<F>(encrypted_bytes: &[u8], include_kind: F) -> Result<Self>
+    where
+        F: Fn(SectionKind) -> bool,
+    {
+        let raw_bytes = decrypt_and_decompress_bytes(encrypted_bytes, DEFAULT_MUSICDB_KEY)?;
+        Self::from_raw_bytes_filtered(&raw_bytes, include_kind)
+    }
+
     /// Parses already-decrypted and decompressed raw `.musicdb` bytes.
     ///
     /// # Errors
@@ -887,6 +914,13 @@ mod tests {
             );
             assert_eq!(parsed.to_raw_bytes().expect("round-trip"), bytes);
         }
+    }
+
+    #[test]
+    fn from_encrypted_bytes_rejects_malformed_input() {
+        assert!(RawLibraryFile::from_encrypted_bytes(&[]).is_err());
+        assert!(RawLibraryFile::from_encrypted_bytes(b"hfma").is_err());
+        assert!(RawLibraryFile::from_encrypted_bytes_filtered(b"bad!", |_| true).is_err());
     }
 
     #[cfg(feature = "serde")]

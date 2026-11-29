@@ -43,7 +43,7 @@ Default features are `["serde", "sqlite", "cli"]` so `cargo install musicdb` wor
 
 ## Library usage
 
-`Library::open` accepts a path to `Library.musicdb`, a `.musiclibrary` bundle directory, or a parent directory containing one (or use `Library::open_default()` to look in your OS Music folder):
+`Library::open` accepts a path to `Library.musicdb`, a `.musiclibrary` bundle directory, or a parent directory containing one (use `Library::open_default()` to look in your OS Music folder, or `Library::from_bytes(&bytes)` to parse an encrypted `.musicdb` directly from memory):
 
 ```rust,no_run
 use musicdb::Library;

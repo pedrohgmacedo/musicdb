@@ -2786,6 +2786,33 @@ impl Library {
         Ok(lib)
     }
 
+    /// Parses an encrypted on-disk `.musicdb` file directly from in-memory bytes and converts it
+    /// to a high-level [`Library`].
+    ///
+    /// Unlike [`Self::open`], this does not read sidecar `.plist` files from disk. If you also
+    /// have a `.musiclibrary` bundle directory, call [`Self::load_sidecar_preferences`] afterward.
+    /// If you already have decrypted and decompressed bytes, use
+    /// `Library::from(RawLibraryFile::from_raw_bytes(raw_bytes)?)`.
+    ///
+    /// # Examples
+    /// ```no_run
+    /// use musicdb::Library;
+    ///
+    /// # fn main() -> musicdb::Result<()> {
+    /// let bytes = std::fs::read("path/to/Library.musicdb")?;
+    /// let lib = Library::from_bytes(&bytes)?;
+    /// println!("{} tracks", lib.tracks.len());
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MusicDbError`] if decrypting, decompressing, or parsing the `.musicdb` bytes fails.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        RawLibraryFile::from_encrypted_bytes(bytes).map(Self::from)
+    }
+
     /// Rebuilds the internal $O(1)$ [`PersistentId`] and track-relation lookup indexes.
     pub fn rebuild_indexes(&mut self) {
         self.track_index = self
