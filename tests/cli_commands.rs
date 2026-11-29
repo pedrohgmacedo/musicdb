@@ -460,3 +460,152 @@ fn cli_version_matches_cargo_pkg_version() {
         format!("musicdb {}", env!("CARGO_PKG_VERSION"))
     );
 }
+
+fn run_musicdb_raw(args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_musicdb"))
+        .args(args)
+        .output()
+        .expect("spawn musicdb binary")
+}
+
+#[test]
+fn cli_plist_reads_xml_and_binary_plists() {
+    let dir = tempfile::tempdir().unwrap();
+    let xml_path = dir.path().join("Preferences.plist");
+    let bin_path = dir.path().join("Songs.plist");
+
+    let mut dict = plist::Dictionary::new();
+    dict.insert(
+        "FavoriteBand".to_string(),
+        plist::Value::String("Rush".to_string()),
+    );
+    dict.insert(
+        "AlbumYear".to_string(),
+        plist::Value::Integer(1981u64.into()),
+    );
+    let val = plist::Value::Dictionary(dict);
+    val.to_file_xml(&xml_path).unwrap();
+    val.to_file_binary(&bin_path).unwrap();
+
+    for path in [&xml_path, &bin_path] {
+        let out = run_musicdb(&["plist", path.to_str().unwrap()]);
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert!(stdout.contains("FavoriteBand"), "stdout={stdout}");
+        assert!(stdout.contains("Rush"), "stdout={stdout}");
+        assert!(stdout.contains("1981"), "stdout={stdout}");
+    }
+}
+
+#[test]
+fn cli_xml_check_matches_synthetic_rush_library() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("Library.musicdb");
+    let xml_path = dir.path().join("iTunes Music Library.xml");
+
+    std::fs::write(&db_path, build_rush_musicdb(&baseline_tracks())).unwrap();
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple Computer//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Tracks</key>
+  <dict>
+    <key>10</key>
+    <dict>
+      <key>Persistent ID</key><string>2112000000000010</string>
+      <key>Name</key><string>Tom Sawyer</string>
+      <key>Artist</key><string>Rush</string>
+      <key>Album</key><string>Moving Pictures</string>
+      <key>Track Number</key><integer>1</integer>
+      <key>Total Time</key><integer>273000</integer>
+      <key>Play Count</key><integer>5</integer>
+    </dict>
+    <key>11</key>
+    <dict>
+      <key>Persistent ID</key><string>2112000000000011</string>
+      <key>Name</key><string>Limelight</string>
+      <key>Artist</key><string>Rush</string>
+      <key>Album</key><string>Moving Pictures</string>
+      <key>Track Number</key><integer>2</integer>
+      <key>Total Time</key><integer>259000</integer>
+      <key>Play Count</key><integer>3</integer>
+    </dict>
+  </dict>
+</dict>
+</plist>
+"#;
+    std::fs::write(&xml_path, xml).unwrap();
+
+    let text_out = run_musicdb(&[
+        "xml-check",
+        db_path.to_str().unwrap(),
+        xml_path.to_str().unwrap(),
+    ]);
+    let text = String::from_utf8(text_out.stdout).unwrap();
+    assert!(
+        text.contains("Tracks in XML             : 2"),
+        "text={text}"
+    );
+    assert!(
+        text.contains("Matched by Persistent ID  : 2"),
+        "text={text}"
+    );
+
+    let json_out = run_musicdb(&[
+        "xml-check",
+        db_path.to_str().unwrap(),
+        xml_path.to_str().unwrap(),
+        "--json",
+    ]);
+    let json: Value = serde_json::from_slice(&json_out.stdout).unwrap();
+    assert_eq!(json["xml_track_count"], 2);
+    assert_eq!(json["musicdb_track_count"], 2);
+    assert_eq!(json["matched_by_persistent_id"], 2);
+    assert_eq!(
+        json["field_match_counts"]["Name (title)"],
+        serde_json::json!([2, 2])
+    );
+    assert_eq!(
+        json["field_match_counts"]["Artist"],
+        serde_json::json!([2, 2])
+    );
+    assert_eq!(
+        json["field_match_counts"]["Album"],
+        serde_json::json!([2, 2])
+    );
+}
+
+#[test]
+fn cli_malformed_and_missing_inputs_return_nonzero_without_panicking() {
+    let dir = tempfile::tempdir().unwrap();
+    let bad_db = dir.path().join("corrupt.musicdb");
+    let bad_plist = dir.path().join("corrupt.plist");
+    let missing = dir.path().join("does-not-exist.musicdb");
+
+    std::fs::write(&bad_db, b"hfma\x00\x00truncated_garbage").unwrap();
+    std::fs::write(&bad_plist, b"not a valid xml or binary plist").unwrap();
+
+    let bad_db_s = bad_db.to_str().unwrap();
+    let bad_plist_s = bad_plist.to_str().unwrap();
+    let missing_s = missing.to_str().unwrap();
+
+    for args in [
+        vec!["info", bad_db_s],
+        vec!["info", missing_s],
+        vec!["export-json", bad_db_s],
+        vec!["sanity-check", bad_db_s],
+        vec!["plist", bad_plist_s],
+        vec!["xml-check", bad_db_s, bad_plist_s],
+    ] {
+        let out = run_musicdb_raw(&args);
+        assert!(
+            !out.status.success(),
+            "expected failure for args {args:?}, got success"
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!stderr.trim().is_empty(), "empty stderr for args {args:?}");
+        assert!(
+            !stderr.contains("panicked at"),
+            "CLI panicked for args {args:?}: {stderr}"
+        );
+    }
+}

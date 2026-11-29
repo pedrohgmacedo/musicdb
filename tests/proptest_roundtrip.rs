@@ -216,11 +216,7 @@ proptest! {
         ts.write_be(&mut Cursor::new(&mut be)).unwrap();
         prop_assert_eq!(AppleTimestamp::read_be(&mut Cursor::new(&be)).unwrap(), ts);
 
-        if !(86_400..=u32::MAX - 86_400).contains(&raw) {
-            prop_assert_eq!(ts.to_utc(), None);
-            prop_assert_eq!(ts.to_utc_with_offset(tz_offset), None);
-            prop_assert_eq!(ts.to_utc_release_for_year(year), None);
-        } else {
+        if (86_400..=u32::MAX - 86_400).contains(&raw) {
             let utc = ts.to_utc().unwrap();
             let shifted = ts.to_utc_with_offset(tz_offset).unwrap();
             prop_assert_eq!(utc.as_second() - shifted.as_second(), i64::from(tz_offset));
@@ -229,6 +225,10 @@ proptest! {
             if !(1..1904).contains(&year) {
                 prop_assert_eq!(rel, utc);
             }
+        } else {
+            prop_assert_eq!(ts.to_utc(), None);
+            prop_assert_eq!(ts.to_utc_with_offset(tz_offset), None);
+            prop_assert_eq!(ts.to_utc_release_for_year(year), None);
         }
     }
 
