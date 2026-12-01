@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use musicdb::{
     DistinguishedPlaylistKind, EmbeddedArtworkKind, Library, SmartLimitUnit, SmartSelectionMethod,
+    SuggestionFlag,
 };
 
 /// Resolves a path inside the local test corpus directory (`MUSICDB_CORPUS_DIR` if set,
@@ -251,6 +252,133 @@ fn assert_domain_local_video_fields(raw: &musicdb::RawLibraryFile) {
     assert_eq!(dom_vi.avc_level_idc, 31);
     assert_eq!(dom_vi.frame_rate_milli, 29_970);
     assert_eq!(dom_vi.color_bit_depth, 24);
+}
+
+fn assert_raw_album_and_playlist_flag_invariants(raw: &musicdb::RawLibraryFile) {
+    for section in &raw.sections {
+        match &section.child {
+            musicdb::sections::HsmaChild::AlbumList(al) => {
+                for album in &al.albums {
+                    let has_136 = album.bomas.iter().any(|b| b.subtype == 0x0136);
+                    let expected = if has_136 { 2 } else { 0 };
+                    assert_eq!(album.header.catalog_genre_flag, expected);
+                }
+            }
+            musicdb::sections::HsmaChild::PlaylistList(pl) => {
+                for playlist in &pl.playlists {
+                    assert_eq!(
+                        playlist.header.is_cloud_synced_flag != 0,
+                        playlist.header.is_cloud_synced != 0
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn assert_baseline_cloud_invariants(lib: &Library) {
+    let base_lyrics = lib
+        .tracks
+        .iter()
+        .filter(|t| t.cloud_lyrics.is_some())
+        .count();
+    let base_tokens = lib
+        .tracks
+        .iter()
+        .filter(|t| t.cloud_lyrics_token.is_some())
+        .count();
+    let base_pending = lib
+        .tracks
+        .iter()
+        .filter(|t| t.has_pending_cloud_lyrics)
+        .count();
+    assert_eq!((base_lyrics, base_tokens, base_pending), (3369, 3378, 9));
+    assert!(
+        lib.tracks
+            .iter()
+            .filter(|t| t.cloud_lyrics.is_some())
+            .all(|t| t.has_custom_lyrics)
+    );
+    assert!(
+        lib.tracks
+            .iter()
+            .any(|t| t.cloud_artwork_url.is_some() && t.cloud_artwork_color_values.is_some())
+    );
+    assert!(
+        lib.tracks
+            .iter()
+            .any(|t| t.cloud_universal_library_id.is_some() && t.redownload_params.is_some())
+    );
+    assert!(
+        lib.playlists
+            .iter()
+            .any(|p| p.version_hash.is_some() && p.motion_artwork_url.is_some())
+    );
+}
+
+#[test]
+fn test_2026_11_30_sign_out_and_in_invariants() {
+    let base_p = corpus_path(
+        "snapshots/2026-11-30-account-sign-out-and-in/00_baseline/Apple Music Library.musiclibrary/Library.musicdb",
+    );
+    let out_p = corpus_path(
+        "snapshots/2026-11-30-account-sign-out-and-in/01_signed_out_state/Apple Music Library.musiclibrary/Library.musicdb",
+    );
+    let in_p = corpus_path(
+        "snapshots/2026-11-30-account-sign-out-and-in/02_signed_back_in_synced/Apple Music Library.musiclibrary/Library.musicdb",
+    );
+    if !base_p.exists() || !out_p.exists() || !in_p.exists() {
+        return;
+    }
+
+    let raw_base = musicdb::RawLibraryFile::open(&base_p).expect("open 00_baseline");
+    assert_raw_album_and_playlist_flag_invariants(&raw_base);
+    assert_baseline_cloud_invariants(&Library::from(&raw_base));
+
+    let raw_out = musicdb::RawLibraryFile::open(&out_p).expect("open 01_signed_out_state");
+    assert_raw_album_and_playlist_flag_invariants(&raw_out);
+    let lib_out = Library::from(&raw_out);
+    assert_eq!(
+        lib_out
+            .tracks
+            .iter()
+            .filter(|t| t.has_pending_cloud_lyrics)
+            .count(),
+        0
+    );
+    assert!(
+        lib_out
+            .artists
+            .iter()
+            .any(|a| a.suggestion_flag == SuggestionFlag::None)
+    );
+    assert!(
+        !lib_out
+            .artists
+            .iter()
+            .any(|a| a.suggestion_flag == SuggestionFlag::Favorite)
+    );
+
+    let raw_in = musicdb::RawLibraryFile::open(&in_p).expect("open 02_signed_back_in_synced");
+    assert_raw_album_and_playlist_flag_invariants(&raw_in);
+    let lib_in = Library::from(&raw_in);
+    assert_eq!(
+        lib_in
+            .tracks
+            .iter()
+            .filter(|t| t.has_pending_cloud_lyrics)
+            .count(),
+        3378
+    );
+    assert!(
+        lib_in
+            .artists
+            .iter()
+            .filter(|a| a.suggestion_flag == SuggestionFlag::Favorite)
+            .count()
+            >= 61
+    );
 }
 
 fn collect_verified_musicdb_files(dir: &Path, out: &mut Vec<PathBuf>) {
