@@ -11,12 +11,13 @@ A Rust library and CLI for decoding Apple Music `.musiclibrary` bundles (`Librar
 
 Apple Music's binary format is reverse-engineered and still evolving, so the crate lives intentionally at **0.x**. That gives us the freedom to keep refining the API cleanly while staying honest about what is proven versus still being decoded.
 
-## Our two north stars
+## Our three north stars
 
-Every design choice in this repo flows from two invariants:
+Every design, parsing, and reverse-engineering choice in this repo flows from three invariants:
 
 1. **Bulletproof against untrusted bytes.** Any length, count, offset, or size read from a file could be corrupt or adversarial. Malformed input always produces a clean `Err` — never a panic, abort, hang, or unbounded allocation.
 2. **Byte-for-byte lossless round-trip.** `RawLibraryFile::from_raw_bytes(b)?.to_raw_bytes()? == b` holds for every file that parses. We preserve every undecoded byte (`unk_*` fields, `Unknown { raw_bytes }` variants) so future breakthroughs still have the exact raw data. Whenever a change could affect parsing or serialization, prove round-trip fidelity with a test.
+3. **Model the producer's engine, not the local sample.** We are writing the inverse of Apple's shared, general-purpose C++ serializer/deserializer across all users, platforms, locales, and library states within a format revision — plus explicit migrations across revisions. Before writing any load-bearing `if`, constant, or fallback, ask: *"Would this make sense in Apple's own parser, or am I hyperfitting our samples?"* Treat falsifications and demotions as first-class wins rather than anomalies to special-case away.
 
 ## Working in this codebase
 
@@ -88,6 +89,13 @@ Run **all four** gates (1–4) once whenever:
 - Make integer conversions explicit: `u64::from(x)` to widen, `usize::try_from(x)?` / `u32::try_from(x)?` to narrow. Use bare `as` only when obviously lossless, with a brief comment explaining why.
 - Reject `header_size` values below a struct's minimum instead of masking them with `saturating_sub`.
 - Cap decompression output sizes.
+
+### Wire modeling & parser fidelity
+- **Dispatch on out-of-band tags, not global byte sniffing:** when a header already carries an explicit discriminator (`boma.subtype`, `is_nested_rule_group`, `hfma` flags, `major_version`), switch on that tag rather than sniffing payload bytes. Global in-band sniffing makes our parser logically incompatible with Apple's: valid user data can collide with structural markers (e.g., UTF-16BE text whose bytes spell `"SLst"`), binary structs can be misclassified as strings and vanish from `VisitUnknowns`, and branch order becomes fragile.
+  - *Narrow exception:* prefix inspection is appropriate only **scoped inside** a subtype whose producer format is genuinely polymorphic because Apple delegates to a format-detecting API (e.g., `CFPropertyList` reading XML vs. `bplist00` inside known plist subtypes, or macOS `book` vs. Windows path inside known path subtypes).
+- **Separate within-revision invariants from cross-version migrations:** within one format revision, assume Apple's code serves all global users (non-English text, other timezones, macOS and Windows, signed-out and fresh libraries — not just our local samples). Across revisions, model how Apple actually evolves records (`major_version` gates and append-only `header_size` growth) consistently rather than inventing ad-hoc compat `if`s or freezing the latest revision's size as a rigid minimum.
+- **Keep Layer 1 wire-faithful and isolate workarounds in Layer 2:** only two things justify logic in Layer 1 (`src/crypto.rs`, `src/sections/`) that Apple's parser doesn't need — untrusted-input bounds (Star 1) and lossless `Unknown` preservation (Star 2). When a real Apple quirk needs a recovery heuristic (e.g., pre-1904 `u32` timestamp wraparound), isolate it in Layer 2 (`src/model.rs`) and comment it explicitly as a workaround rather than a wire rule.
+- **Treat convoluted multi-clause `if`s as a smell:** if decoding a field requires a tangled boolean expression no C++ engineer would have written (such as a flag changing meaning based on another byte, or inferring one property from four unrelated fields), pause — the underlying fields are likely not cleanly separated yet. Prefer keeping uncertain bytes in `Unknown<T>` with a hypothesis comment over encoding a brittle guess.
 
 ### Clear, actionable errors
 - Return `musicdb::Error` / `MusicDbError` from library code (`anyhow` belongs strictly in the CLI).
@@ -195,6 +203,7 @@ Both files live at the repository root and set project policy — treat edits to
 ## Hard lines
 
 - Never make parsing lossy to "simplify" a structure.
+- Never use global byte-sniffing or corpus-fitted heuristics when an explicit wire discriminator (subtype, flag, version, or header size) governs the parse.
 - Never make something `pub` when only tests or the CLI need it.
 - Never catch-all-and-ignore errors to make a feature "work".
 - Never commit corpus files or break the corpus-test skip behavior when `MUSICDB_CORPUS_DIR` is unset.
