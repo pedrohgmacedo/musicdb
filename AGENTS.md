@@ -29,14 +29,19 @@ Parts of the repo predate this guide, so apply the Boy Scout rule:
 
 Checks are tiered by what they catch so day-to-day work stays fast while heavy real-corpus verification runs right when it matters — and automatically across release boundaries. Only call a task done once every applicable gate has actually run and passed; if something blocks you, report it plainly.
 
-### 1. Fast gate (every change)
+### 1. Fast gate (before every code commit)
+
+Run this gate **before every code commit** (not just once at the end of a multi-commit task) so no red commit enters history or breaks CI if pushed mid-session. It mirrors `.github/workflows/ci.yml`:
 
 ```sh
 cargo fmt --all
 cargo clippy --all-targets --no-default-features -- -D warnings
+cargo clippy --all-targets -- -D warnings
+cargo clippy --all-targets --no-default-features --features serde -- -D warnings
 cargo clippy --all-targets --all-features -- -D warnings
 cargo test --no-default-features
 cargo test --no-default-features --features serde
+cargo test --no-default-features --features sqlite
 cargo test --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --no-default-features
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features
@@ -210,4 +215,5 @@ Both files live at the repository root and set project policy — treat edits to
 - Never commit corpus files or break the corpus-test skip behavior when `MUSICDB_CORPUS_DIR` is unset.
 - Never run tests against `corpus/libraries-music-samples/` or chase/report issues that only appear there.
 - Never loosen lint, `clippy.toml`, or `deny.toml` rules just to get a green build.
+- Never commit code changes without running Gate 1 first, and never run `git push` (pushing is strictly the user's call).
 - Never report something as verified unless you actually ran the command and saw it pass.
