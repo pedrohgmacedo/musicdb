@@ -156,7 +156,7 @@ pub struct PlaylistItemHeader {
     pub unk_288_296: Unknown<[u8; 8]>,
     /// Offset 296..300: Artwork source kind in `artwork.sqlite` (`item_to_artwork.source_kind`; 63 = Cloud Playlist Cover Recipe, 102 = Custom/Uploaded Playlist Cover Artwork).
     pub artwork_source_kind: u32,
-    /// Offset 300..304: Artwork cache state bitfield matching `itma[328]`, `iAma[100]`, and `isma[52]` (`0` = none, `5` = cached cover-artwork-recipe `loc_type=4`, `8` = cached custom uploaded `source_kind=102` or catalog URL `loc_type=2` artwork, `10` = pending/unrendered recipe in `artwork.sqlite`).
+    /// Offset 300..304: Artwork cache state bitfield matching `itma[328]`, `iAma[100]`, and `isma[52]` (`0` = none, `2` = observed transiently on a smart playlist in a previously-synced library opened while signed out before reverting to `0`, `5` = cached cover-artwork-recipe `loc_type=4`, `8` = cached custom uploaded `source_kind=102` or catalog URL `loc_type=2` artwork, `10` = pending/unrendered recipe in `artwork.sqlite`).
     pub artwork_cache_state: u32,
     /// Offset 304..308: Cloud publish / artwork generation date (UTC Apple timestamp).
     pub date_cloud_published: AppleTimestamp,
@@ -180,9 +180,9 @@ pub struct PlaylistItemHeader {
     /// Offset 348..356: Unknown 8 bytes (present when `header_size >= 368`).
     #[br(if(header_size >= 368))]
     pub unk_348_356: Option<Unknown<u64>>,
-    /// Offset 356..360: Secondary cloud sync timestamp (UTC Apple timestamp, present when `header_size >= 368`).
+    /// Offset 356..360: UTC Apple timestamp when this playlist record was added/inserted into this local library database (present when `header_size >= 368`; `0` in Apple Music <= v1.5, sentinel `2` on pre-v1.6 migrated playlists; stamped on both offline playlist creation — including built-in playlists on brand-new offline libraries — and cloud re-sync downloads, and remains unchanged across subsequent edits).
     #[br(if(header_size >= 368))]
-    pub date_cloud_synced_2: Option<AppleTimestamp>,
+    pub date_added: Option<AppleTimestamp>,
     /// Offset 360..368: Unknown 8 bytes (present when `header_size >= 368`).
     #[br(if(header_size >= 368))]
     pub unk_360_368: Option<Unknown<u64>>,

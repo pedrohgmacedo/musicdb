@@ -985,9 +985,9 @@ fn inspect_tz_pair(path_a: &Path, path_b: &Path, report: &mut CorpusAuditReport)
                         );
                         record_ts_delta(
                             &mut deltas,
-                            "lpma.date_cloud_synced_2",
-                            a.header.date_cloud_synced_2,
-                            b.header.date_cloud_synced_2,
+                            "lpma.date_added",
+                            a.header.date_added,
+                            b.header.date_added,
                         );
                     }
                 }

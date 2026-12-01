@@ -241,12 +241,12 @@ pub fn boma_subtype_name(subtype: u32) -> &'static str {
         0x0191 => "sort_artist_name",
         0x0192 => "plist_artist_artwork_url",
         0x0193 => "cloud_artist_id",
-        0x01F4 => "unknown_hex_1f4",
+        0x01F4 => "cloud_sync_session_id",
         0x01F6 => "unknown_hex_1f6",
         0x01F8 => "media_folder_uri",
         0x01FC => "imported_itl_path",
         0x01FD => "media_folder_path_1fd",
-        0x01FE => "unknown_hex_1fe",
+        0x01FE => "cloud_library_id",
         0x01FF => "library_persistent_id_ref",
         0x0200 => "media_folder_path_200",
         0x0201 => "library_view_version_vector",
@@ -573,10 +573,14 @@ fn read_boma_payload<R: Read + Seek>(
         // Known raw binary `plma` subtypes: bypass `BomaStringSection` heuristic detection so
         // binary headers whose leading words happen to match `(1|2, payload_len - 16)` are never
         // misclassified as structured strings.
-        // - `0x01F4` / `0x01F6` (20 B) / `0x01FE`: raw binary `plma` blobs.
+        // - `0x01F6` (20 B): raw binary library instance blob (`[0x00, 0x01, 0x00, <17 unique bytes>]`;
+        //   present even on brand-new offline libraries and stable across sign-out/in).
         // - `0x01FF` (44 B): library persistent ID reference (`0..4 = 1u32`, `4..8 = 0u32`,
-        //   `8..16 = library_persistent_id`, `16..24 = library_persistent_id`, `24..44 = [0; 20]`).
-        0x01F4 | 0x01F6 | 0x01FE | 0x01FF => {
+        //   `8..16 = plma.library_persistent_id`, `16..24 = plma.library_persistent_id_2` (`0` on fresh
+        //   libraries), `24..44 = [0; 20]`).
+        // Note: `0x01F4` (`cloud_sync_session_id`) and `0x01FE` (`cloud_library_id`) are standard
+        // UTF-16LE `BomaStringSection` payloads (32 lowercase hex chars) and parse via the string path.
+        0x01F6 | 0x01FF => {
             let mut raw_bytes = vec![0u8; payload_len];
             reader.read_exact(&mut raw_bytes)?;
             return Ok(BomaPayload::Unknown { subtype, raw_bytes });

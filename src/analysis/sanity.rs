@@ -20,11 +20,11 @@ use musicdb::sections::{
     SocialProfileItem, TrackItem, TrackNumerics, TrackPlaysSkips, VideoInfo,
 };
 use musicdb::{
-    AudioTraits, CatalogAlbumType, CloudDeletionKind, CloudStatus, ContentRating,
-    DistinguishedPlaylistKind, DownloadedStatus, EmbeddedArtworkKind, EqualizerPreset, MediaKind,
-    MediaKindFlags, PersistentId, PlaylistShareMode, RelativeTimeUnit, SmartField, SmartLimitUnit,
-    SmartOperator, SmartOperatorFlags, SmartSelectionMethod, SortMode, SortModeFlags,
-    SuggestionFlag, SuggestionFlags,
+    AudioTraits, CatalogAlbumType, CloudDeletionKind, CloudLibraryState, CloudStatus,
+    ContentRating, DistinguishedPlaylistKind, DownloadedStatus, EmbeddedArtworkKind,
+    EqualizerPreset, MediaKind, MediaKindFlags, PersistentId, PlaylistShareMode, RelativeTimeUnit,
+    SmartField, SmartLimitUnit, SmartOperator, SmartOperatorFlags, SmartSelectionMethod, SortMode,
+    SortModeFlags, SuggestionFlag, SuggestionFlags,
 };
 
 const APPLE_SENTINEL_CUTOFF: u32 = 86_400;
@@ -1294,20 +1294,24 @@ fn check_plma(c: &mut SanityCollector, outer: &HfmaHeader, plma: &LibraryMasterS
         &ctx,
         None,
     );
+    if matches!(
+        CloudLibraryState::from(h.cloud_library_state),
+        CloudLibraryState::Unknown(_)
+    ) {
+        c.check_enum_fallthrough(
+            "plma",
+            "12..16",
+            "cloud_library_state",
+            h.cloud_library_state.to_string(),
+            &ctx,
+            None,
+        );
+    }
     c.check_timestamp(
         "plma",
         "16..20",
         "date_cloud_synced",
         h.date_cloud_synced,
-        TimestampSpec::UTC,
-        &ctx,
-        None,
-    );
-    c.check_timestamp(
-        "plma",
-        "20..24",
-        "date_last_modified",
-        h.date_last_modified,
         TimestampSpec::UTC,
         &ctx,
         None,
@@ -1323,17 +1327,17 @@ fn check_plma(c: &mut SanityCollector, outer: &HfmaHeader, plma: &LibraryMasterS
     c.check_timestamp(
         "plma",
         "120..124",
-        "date_cloud_lease_expires",
-        h.date_cloud_lease_expires,
+        "date_account_lease_expires",
+        h.date_account_lease_expires,
         TimestampSpec::UTC_LEASE,
         &ctx,
         None,
     );
-    if let Some(ts) = h.date_local_lease_expires {
+    if let Some(ts) = h.date_cloud_library_lease_expires {
         c.check_timestamp(
             "plma",
             "182..186",
-            "date_local_lease_expires",
+            "date_cloud_library_lease_expires",
             ts,
             TimestampSpec::UTC_LEASE,
             &ctx,
@@ -2771,11 +2775,11 @@ fn check_playlist_timestamps(c: &mut SanityCollector, playlist: &PlaylistItem, c
             None,
         );
     }
-    if let Some(ts) = h.date_cloud_synced_2 {
+    if let Some(ts) = h.date_added {
         c.check_timestamp(
             "lpma",
             "356..360",
-            "date_cloud_synced_2",
+            "date_added",
             ts,
             TimestampSpec::UTC_CLOUD_SYNC,
             ctx,
@@ -3217,7 +3221,8 @@ fn check_artwork_states(
             None,
         );
     }
-    if !matches!(f.cache_state, 0 | 3 | 5 | 8 | 10 | 12) {
+    // `2` observed transiently on a smart playlist in a previously-synced library opened signed-out.
+    if !matches!(f.cache_state, 0 | 2 | 3 | 5 | 8 | 10 | 12) {
         c.check_state_value(
             section,
             f.cache_offset,
@@ -3902,7 +3907,7 @@ mod tests {
         c.check_timestamp(
             "plma",
             "120..124",
-            "date_cloud_lease_expires",
+            "date_account_lease_expires",
             AppleTimestamp::new(plus_3d),
             TimestampSpec::UTC_LEASE,
             "plma[0]",

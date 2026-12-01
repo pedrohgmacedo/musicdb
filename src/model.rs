@@ -871,6 +871,57 @@ impl fmt::Display for MediaKind {
     }
 }
 
+/// iCloud Music Library (Sync Library) state of a library (`plma` offset 12..16).
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum CloudLibraryState {
+    /// `0`: Never synced to iCloud Music Library (brand-new / local-only library).
+    #[default]
+    NeverSynced,
+    /// `1`: iCloud Music Library (Sync Library) is currently enabled.
+    Enabled,
+    /// `2`: Previously synced to iCloud Music Library, currently disabled or signed out.
+    Disabled,
+    /// Unrecognized raw `u32` value.
+    Unknown(u32),
+}
+
+impl CloudLibraryState {
+    /// Returns the raw `u32` value stored at `plma` offset 12..16.
+    #[must_use]
+    pub const fn raw(self) -> u32 {
+        match self {
+            Self::NeverSynced => 0,
+            Self::Enabled => 1,
+            Self::Disabled => 2,
+            Self::Unknown(v) => v,
+        }
+    }
+}
+
+impl From<u32> for CloudLibraryState {
+    fn from(v: u32) -> Self {
+        match v {
+            0 => Self::NeverSynced,
+            1 => Self::Enabled,
+            2 => Self::Disabled,
+            other => Self::Unknown(other),
+        }
+    }
+}
+
+impl fmt::Display for CloudLibraryState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NeverSynced => f.write_str("NeverSynced"),
+            Self::Enabled => f.write_str("Enabled"),
+            Self::Disabled => f.write_str("Disabled"),
+            Self::Unknown(v) => write!(f, "Unknown({v})"),
+        }
+    }
+}
+
 /// Embedded / scanned artwork classification on a track (`TrackNumerics` offset 80..82).
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -2249,18 +2300,26 @@ pub struct LibraryMetadata {
     pub apple_store_account_id: Option<u64>,
     /// Library modification timestamp from `hfma`.
     pub date_modified: Option<Timestamp>,
+    /// iCloud Music Library (Sync Library) state from `plma` (`plma` offset 12..16).
+    pub cloud_library_state: Option<CloudLibraryState>,
     /// Last iCloud Music Library sync timestamp from `plma` (`plma` offset 16..20).
     pub date_cloud_synced: Option<Timestamp>,
-    /// Last local mutation / sync-check timestamp from `plma` (`plma` offset 20..24).
-    pub date_last_modified: Option<Timestamp>,
     /// Monotonic iCloud Music Library database revision from `plma` (`plma` offset 66..68).
     pub cloud_database_revision: Option<u16>,
     /// Cloud purchase-history (`Jalisco`) revision / last-modified timestamp from `plma` (`plma` offset 112..120, stored as Unix epoch seconds).
     pub date_cloud_purchase_history_modified: Option<Timestamp>,
-    /// Future iCloud refresh / lease expiration timestamp from `plma` (`plma` offset 120..124).
-    pub date_cloud_lease_expires: Option<Timestamp>,
-    /// Future local iCloud authorization / lease expiration timestamp from `plma` (`plma` offset 182..186, when `header_size >= 186`).
-    pub date_local_lease_expires: Option<Timestamp>,
+    /// Store / account (`Jalisco`) lease expiration timestamp from `plma` (`plma` offset 120..124; populated when signed in even if Sync Library is off).
+    pub date_account_lease_expires: Option<Timestamp>,
+    /// iCloud Music Library (Sync Library) ~7-day lease expiration timestamp from `plma` (`plma` offset 182..186, when `header_size >= 186`; `None` when Sync Library is off).
+    pub date_cloud_library_lease_expires: Option<Timestamp>,
+    /// Cloud sync schema version from `plma` (`plma` offset 174..178; `None` when Sync Library is off or `header_size < 178`).
+    pub cloud_sync_schema_version: Option<u32>,
+    /// Local library schema version from `plma` (`plma` offset 178..182; `None` when `header_size < 182`).
+    pub local_schema_version: Option<u32>,
+    /// Server-side Apple Music account Cloud Library ID (32 lowercase hex chars) from `plma` `boma 0x01FE`.
+    pub cloud_library_id: Option<String>,
+    /// Local cloud sync session / registration ID (32 lowercase hex chars) from `plma` `boma 0x01F4`.
+    pub cloud_sync_session_id: Option<String>,
     /// "Settings -> General -> Show -> Songs list checkboxes" setting from `plma`.
     pub show_song_list_checkboxes: Option<bool>,
     /// "Settings -> Files -> Keep Music Media folder organized" setting from `plma`.
@@ -2677,8 +2736,8 @@ pub struct Playlist {
     pub date_last_played: Option<Timestamp>,
     /// Cloud publish / artwork generation timestamp (`lpma` offset 304..308).
     pub date_cloud_published: Option<Timestamp>,
-    /// Cloud sync timestamp (`lpma` offset 356..360, when `header_size >= 368`).
-    pub date_cloud_synced: Option<Timestamp>,
+    /// UTC timestamp when this playlist record was added/inserted into this local library database (`lpma` offset 356..360, when `header_size >= 368`; `None` on pre-v1.6 migrated or older playlists).
+    pub date_added: Option<Timestamp>,
     /// User-visible play count (`lpma` offset 174..178).
     pub play_count: u32,
     /// Cumulative play count (`lpma` offset 178..182).
@@ -3256,25 +3315,29 @@ fn unix_timestamp_to_utc(unix_secs: u64) -> Option<Timestamp> {
 }
 
 fn apply_plma_header(header: &LibraryMasterHeader, meta: &mut LibraryMetadata) {
+    meta.cloud_library_state = Some(CloudLibraryState::from(header.cloud_library_state));
     meta.date_cloud_synced = header.date_cloud_synced.to_utc();
-    meta.date_last_modified = header.date_last_modified.to_utc();
     meta.cloud_database_revision =
         (header.cloud_database_revision != 0).then_some(header.cloud_database_revision);
     meta.date_cloud_purchase_history_modified =
         unix_timestamp_to_utc(header.date_cloud_purchase_history_modified);
-    meta.date_cloud_lease_expires = header.date_cloud_lease_expires.to_utc();
-    meta.date_local_lease_expires = header
-        .date_local_lease_expires
+    meta.date_account_lease_expires = header.date_account_lease_expires.to_utc();
+    meta.date_cloud_library_lease_expires = header
+        .date_cloud_library_lease_expires
         .and_then(AppleTimestamp::to_utc);
+    meta.cloud_sync_schema_version = header.cloud_sync_schema_version.filter(|&v| v != 0);
+    meta.local_schema_version = header.local_schema_version.filter(|&v| v != 0);
     meta.show_song_list_checkboxes = Some(header.checkbox_show_song_list_checkboxes != 0);
     meta.keep_media_folder_organized = Some(header.checkbox_keep_media_folder_organized != 0);
 }
 
 fn apply_plma_string(subtype: u32, val: String, meta: &mut LibraryMetadata) {
     match subtype {
+        0x01F4 => meta.cloud_sync_session_id = Some(val),
         0x01F8 => meta.media_folder_uri = Some(val),
         0x01FC => meta.imported_itl_path = Some(val),
         0x01FD | 0x0200 => meta.media_folder_path = Some(val),
+        0x01FE => meta.cloud_library_id = Some(val),
         _ => {}
     }
 }
@@ -4250,7 +4313,7 @@ impl Playlist {
             date_modified: h.date_modified.to_utc(),
             date_last_played: h.date_last_played.to_utc(),
             date_cloud_published: h.date_cloud_published.to_utc(),
-            date_cloud_synced: h.date_cloud_synced_2.and_then(AppleTimestamp::to_utc),
+            date_added: h.date_added.and_then(AppleTimestamp::to_utc),
             play_count: h.play_count,
             true_play_count: h.true_play_count,
             refresh_interval_seconds: h.refresh_interval_seconds,
@@ -5304,24 +5367,24 @@ mod tests {
     }
 
     #[test]
-    fn playlist_cloud_synced_uses_offset_356_when_offset_324_is_zero() {
+    fn playlist_date_added_uses_offset_356_when_offset_324_is_zero() {
         let header = PlaylistItemHeader {
             header_size: 368,
             date_suggestion_flag_modified: Some(AppleTimestamp::new(0)),
-            date_cloud_synced_2: Some(AppleTimestamp::new(3_786_912_000)),
+            date_added: Some(AppleTimestamp::new(3_786_912_000)),
             ..Default::default()
         };
         let pl = Playlist::from_header(&header);
         assert_eq!(pl.date_suggestion_flag_modified, None);
         assert_eq!(
-            pl.date_cloud_synced.map(|t| t.to_string()),
+            pl.date_added.map(|t| t.to_string()),
             Some("2024-01-01T00:00:00Z".to_owned())
         );
 
         let distinct = PlaylistItemHeader {
             header_size: 368,
             date_suggestion_flag_modified: Some(AppleTimestamp::new(3_786_912_000)),
-            date_cloud_synced_2: Some(AppleTimestamp::new(3_786_998_400)),
+            date_added: Some(AppleTimestamp::new(3_786_998_400)),
             ..Default::default()
         };
         let pl2 = Playlist::from_header(&distinct);
@@ -5330,7 +5393,7 @@ mod tests {
             Some("2024-01-01T00:00:00Z".to_owned())
         );
         assert_eq!(
-            pl2.date_cloud_synced.map(|t| t.to_string()),
+            pl2.date_added.map(|t| t.to_string()),
             Some("2024-01-02T00:00:00Z".to_owned())
         );
     }

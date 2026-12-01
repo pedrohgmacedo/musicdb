@@ -14,15 +14,15 @@ pub use crypto::{
 };
 pub use error::{MusicDbError, Result};
 pub use model::{
-    Album, Artist, AudioTraits, CatalogAlbumType, CloudDeletionKind, CloudStatus, ContentRating,
-    DistinguishedPlaylistKind, DownloadedStatus, EmbeddedArtworkKind, EqualizerPreset,
-    IntoPersistentId, Library, LibraryMetadata, MediaKind, MediaKindFlags, ParsePersistentIdError,
-    PendingCloudDeletion, PersistentId, Playlist, PlaylistKind, PlaylistShareMode,
-    PlaylistViewPreferences, RelativeTimeUnit, SmartCondition, SmartConjunction, SmartField,
-    SmartLimitUnit, SmartOperator, SmartOperatorFlags, SmartPlaylistConfig, SmartPlaylistLimit,
-    SmartRuleGroup, SmartRuleNode, SmartRuleValue, SmartSelectionMethod, SocialProfile, SortMode,
-    SortModeFlags, SuggestionFlag, SuggestionFlags, Track, TrackSortModes, TrackVideoInfo,
-    discover_default_library_path,
+    Album, Artist, AudioTraits, CatalogAlbumType, CloudDeletionKind, CloudLibraryState,
+    CloudStatus, ContentRating, DistinguishedPlaylistKind, DownloadedStatus, EmbeddedArtworkKind,
+    EqualizerPreset, IntoPersistentId, Library, LibraryMetadata, MediaKind, MediaKindFlags,
+    ParsePersistentIdError, PendingCloudDeletion, PersistentId, Playlist, PlaylistKind,
+    PlaylistShareMode, PlaylistViewPreferences, RelativeTimeUnit, SmartCondition, SmartConjunction,
+    SmartField, SmartLimitUnit, SmartOperator, SmartOperatorFlags, SmartPlaylistConfig,
+    SmartPlaylistLimit, SmartRuleGroup, SmartRuleNode, SmartRuleValue, SmartSelectionMethod,
+    SocialProfile, SortMode, SortModeFlags, SuggestionFlag, SuggestionFlags, Track, TrackSortModes,
+    TrackVideoInfo, discover_default_library_path,
 };
 pub use sections::{AppleTimestamp, RawLibraryFile, SectionKind};
 
@@ -147,6 +147,17 @@ mod tests {
         );
         assert_eq!(CloudDeletionKind::from(7), CloudDeletionKind::Unknown(7));
         assert_eq!(CloudDeletionKind::KeepPlaylistOnly.raw(), 2);
+
+        assert_eq!(CloudLibraryState::from(0), CloudLibraryState::NeverSynced);
+        assert_eq!(CloudLibraryState::from(1), CloudLibraryState::Enabled);
+        assert_eq!(CloudLibraryState::from(2), CloudLibraryState::Disabled);
+        assert_eq!(CloudLibraryState::from(9), CloudLibraryState::Unknown(9));
+        assert_eq!(CloudLibraryState::NeverSynced.raw(), 0);
+        assert_eq!(CloudLibraryState::Enabled.raw(), 1);
+        assert_eq!(CloudLibraryState::Disabled.raw(), 2);
+        assert_eq!(CloudLibraryState::Unknown(9).raw(), 9);
+        assert_eq!(CloudLibraryState::Disabled.to_string(), "Disabled");
+        assert_eq!(CloudLibraryState::Unknown(9).to_string(), "Unknown(9)");
 
         assert_eq!(
             DownloadedStatus::from(5),
@@ -612,6 +623,7 @@ mod tests {
         };
 
         let plma_bomas = vec![
+            make_utf16le_boma(0x01F4, "2112aabbccddeeff0011223344556677"),
             BomaSection {
                 header_size: 20,
                 total_size: 40,
@@ -625,6 +637,7 @@ mod tests {
                     ],
                 },
             },
+            make_utf16le_boma(0x01FE, "1981fedcba9876543210abcdef012345"),
             BomaSection {
                 header_size: 20,
                 total_size: 64,
@@ -640,14 +653,19 @@ mod tests {
             header: LibraryMasterHeader {
                 header_size: 194,
                 boma_count: u32::try_from(plma_bomas.len()).unwrap(),
+                cloud_library_state: 1,
+                unk_20: Unknown::new(3_877_000_600),
                 apple_store_account_id_1: 2112,
                 library_persistent_id: 0xABCD_0123_4567_89EF,
                 apple_store_account_id_2: 2112,
                 library_persistent_id_2: 0xABCD_0123_4567_89EF,
                 apple_store_account_id: 2112,
                 date_cloud_purchase_history_modified: 1_613_088_000,
-                unk_160_182: Some(Unknown::new([0; 22])),
-                date_local_lease_expires: Some(AppleTimestamp::new(3_877_000_000)),
+                date_account_lease_expires: AppleTimestamp::new(3_877_000_005),
+                unk_160_174: Some(Unknown::new([0; 14])),
+                cloud_sync_schema_version: Some(11),
+                local_schema_version: Some(8),
+                date_cloud_library_lease_expires: Some(AppleTimestamp::new(3_877_000_000)),
                 unk_tail: Unknown::new(vec![0; 8]),
                 ..Default::default()
             },
@@ -693,6 +711,8 @@ mod tests {
                 _ => None,
             })
             .expect("parsed LibraryMaster section");
+        assert_eq!(parsed_plma.header.cloud_library_state, 1);
+        assert_eq!(*parsed_plma.header.unk_20, 3_877_000_600);
         assert_eq!(parsed_plma.header.apple_store_account_id_1, 2112);
         assert_eq!(parsed_plma.header.apple_store_account_id_2, 2112);
         assert_eq!(
@@ -700,7 +720,13 @@ mod tests {
             1_613_088_000
         );
         assert_eq!(
-            parsed_plma.header.date_local_lease_expires,
+            parsed_plma.header.date_account_lease_expires,
+            AppleTimestamp::new(3_877_000_005)
+        );
+        assert_eq!(parsed_plma.header.cloud_sync_schema_version, Some(11));
+        assert_eq!(parsed_plma.header.local_schema_version, Some(8));
+        assert_eq!(
+            parsed_plma.header.date_cloud_library_lease_expires,
             Some(AppleTimestamp::new(3_877_000_000))
         );
         let parsed_track = parsed_raw
@@ -722,12 +748,20 @@ mod tests {
             })
             .expect("parsed local TrackNumerics");
         assert_eq!(parsed_local_num.is_local_video, 0);
-        assert!(matches!(
-            &parsed_plma.bomas[0].payload,
-            BomaPayload::Unknown { subtype: 0x01F6, raw_bytes } if raw_bytes.len() == 20
-        ));
+        assert_eq!(
+            parsed_plma.bomas[0].as_str(),
+            Some("2112aabbccddeeff0011223344556677")
+        );
         assert!(matches!(
             &parsed_plma.bomas[1].payload,
+            BomaPayload::Unknown { subtype: 0x01F6, raw_bytes } if raw_bytes.len() == 20
+        ));
+        assert_eq!(
+            parsed_plma.bomas[2].as_str(),
+            Some("1981fedcba9876543210abcdef012345")
+        );
+        assert!(matches!(
+            &parsed_plma.bomas[3].payload,
             BomaPayload::Unknown { subtype: 0x01FF, raw_bytes } if raw_bytes.len() == 44
         ));
 
@@ -786,12 +820,30 @@ mod tests {
 
         assert_eq!(lib.metadata.apple_store_account_id, None);
         assert_eq!(
+            lib.metadata.cloud_library_state,
+            Some(CloudLibraryState::Enabled)
+        );
+        assert_eq!(
             lib.metadata.date_cloud_purchase_history_modified,
             jiff::Timestamp::from_second(1_613_088_000).ok()
         );
         assert_eq!(
-            lib.metadata.date_local_lease_expires,
+            lib.metadata.date_account_lease_expires,
+            AppleTimestamp::new(3_877_000_005).to_utc()
+        );
+        assert_eq!(
+            lib.metadata.date_cloud_library_lease_expires,
             AppleTimestamp::new(3_877_000_000).to_utc()
+        );
+        assert_eq!(lib.metadata.cloud_sync_schema_version, Some(11));
+        assert_eq!(lib.metadata.local_schema_version, Some(8));
+        assert_eq!(
+            lib.metadata.cloud_sync_session_id.as_deref(),
+            Some("2112aabbccddeeff0011223344556677")
+        );
+        assert_eq!(
+            lib.metadata.cloud_library_id.as_deref(),
+            Some("1981fedcba9876543210abcdef012345")
         );
         assert!(!lib.artists[0].playlist_only);
         assert_eq!(lib.artists[0].apple_music_store_artist_id, Some(900_001));
@@ -1249,8 +1301,10 @@ mod tests {
         check_struct_spans(&LibraryMasterHeader::default(), "plma", true);
         let plma_194 = LibraryMasterHeader {
             header_size: 194,
-            unk_160_182: Some(Unknown::new([1; 22])),
-            date_local_lease_expires: Some(AppleTimestamp::new(3_877_000_000)),
+            unk_160_174: Some(Unknown::new([1; 14])),
+            cloud_sync_schema_version: Some(11),
+            local_schema_version: Some(8),
+            date_cloud_library_lease_expires: Some(AppleTimestamp::new(3_877_000_000)),
             unk_tail: Unknown::new(vec![2; 8]),
             ..Default::default()
         };
@@ -1376,7 +1430,7 @@ mod tests {
             unk_328_340: Some(Unknown::new([0; 12])),
             author_social_profile_persistent_id: Some(0),
             unk_348_356: Some(Unknown::new(0)),
-            date_cloud_synced_2: Some(AppleTimestamp::new(0)),
+            date_added: Some(AppleTimestamp::new(0)),
             unk_360_368: Some(Unknown::new(0)),
             ..Default::default()
         };

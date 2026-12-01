@@ -245,7 +245,7 @@ pub(crate) fn read_item_bomas<R: Read + Seek>(
 pub struct PaddingSection {
     /// Offset 4: Section size in bytes (typically 96, minimum 8).
     pub section_size: u32,
-    /// Offset 8..`section_size`: Remaining bytes (offset 12 is typically 6).
+    /// Offset 8..`section_size`: Remaining bytes (offset `12..16` is constant `6` across 6-playlist, 36-playlist, 44-playlist, and 240-playlist libraries — not a playlist count).
     #[br(parse_with = read_unknown_tail, args(section_size, 8, "LPma"))]
     pub raw_bytes: Unknown<Vec<u8>>,
 }

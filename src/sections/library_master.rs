@@ -16,62 +16,68 @@ pub struct LibraryMasterHeader {
     pub header_size: u32,
     /// Offset 8: Number of `boma` subsections that follow.
     pub boma_count: u32,
-    /// Offset 12..16: Unknown 4 bytes (`1` on iCloud Music Library databases, `0` on signed-out local libraries).
-    pub unk_12: Unknown<u32>,
-    /// Offset 16..20: Last iCloud Music Library sync timestamp (UTC Apple timestamp).
+    /// Offset 12..16: iCloud Music Library (Sync Library) state (`0` = never synced / fresh local library, `1` = Sync Library enabled, `2` = previously synced, currently disabled or signed out).
+    pub cloud_library_state: u32,
+    /// Offset 16..20: Last iCloud Music Library sync timestamp (UTC Apple timestamp; `0` when Sync Library is off).
     pub date_cloud_synced: AppleTimestamp,
-    /// Offset 20..24: Last local mutation / sync-check timestamp (Apple timestamp).
-    pub date_last_modified: AppleTimestamp,
+    /// Offset 20..24: Unknown 4 bytes — previously misidentified as `date_last_modified`. Always `0` when Sync Library is off (`cloud_library_state != 1`). When Sync Library is on, holds a future Apple-epoch timestamp: `hfma.date_modified` (in local clock) plus `+9m30s..+9m58s` on normal saves, or `+6.6..+7.7 days` immediately after a full cloud library rebuild (likely a scheduled next cloud refresh deadline, not last-modified).
+    pub unk_20: Unknown<u32>,
     /// Offset 24: Checkbox "Settings -> General -> Show -> Songs list checkboxes" (0 or 1).
     pub checkbox_show_song_list_checkboxes: u8,
     /// Offset 25..46: Unknown 21 bytes.
     pub unk_25_46: Unknown<[u8; 21]>,
-    /// Offset 46..54: Signed-in Apple Store account ID (`dsid`, matches `hfma.apple_store_account_id`; 0 when signed out).
+    /// Offset 46..54: iCloud Music Library owner Apple Store account ID (`dsid`; persists even when signed out with `cloud_library_state == 2`, `0` only on never-synced libraries with `cloud_library_state == 0`).
     pub apple_store_account_id_1: u64,
-    /// Offset 54..58: Unknown 4 bytes (e.g. `[0x04, 0x01, 0x00, 0x00]` on iCloud-synced libraries, `[0x02, 0x00, 0x00, 0x00]` when signed out).
+    /// Offset 54..58: Unknown 4 bytes (`[0x04, 0x01, 0x00, 0x00]` / `0x0104` across 2024–2026 when Sync Library is on; `[0x02, 0x00, 0x00, 0x00]` / `0x0002` whenever Sync Library is off or never synced).
     pub unk_54_58: Unknown<[u8; 4]>,
     /// Offset 58..66: Library Persistent ID.
     pub library_persistent_id: u64,
-    /// Offset 66..68: Monotonic iCloud Music Library database revision (0 when not synced to iCloud).
+    /// Offset 66..68: Monotonic iCloud Music Library database revision (`0` when Sync Library is off or never synced).
     pub cloud_database_revision: u16,
-    /// Offset 68..72: Unknown (e.g. 0x00080000).
+    /// Offset 68..72: Unknown 4 bytes (low `u16` `68..70` is `305` / `0x0131` across 2024–2026 iff Sync Library is on, `0` when off; high `u16` `70..72` is `8` on all synced or previously-synced libraries and `0` on never-synced fresh libraries).
     pub unk_68: Unknown<u32>,
-    /// Offset 72..84: Unknown 12 bytes.
+    /// Offset 72..84: Unknown 12 bytes (byte `78` / `unk_72_84[6]` is `1` iff Sync Library is on and `0` whenever Sync Library is off or never synced).
     pub unk_72_84: Unknown<[u8; 12]>,
-    /// Offset 84..92: Signed-in Apple Store account ID (`dsid`, repeated; matches `hfma.apple_store_account_id`; 0 when signed out).
+    /// Offset 84..92: iCloud Music Library owner Apple Store account ID (`dsid`, repeated mirror of `apple_store_account_id_1`; persists when signed out, `0` only on never-synced libraries).
     pub apple_store_account_id_2: u64,
-    /// Offset 92..100: Library Persistent ID repeated.
+    /// Offset 92..100: Secondary Library Persistent ID (`0` on brand-new fresh libraries; matches `library_persistent_id` on migrated/synced libraries; mirrored in `boma 0x01FF[16..24]`).
     pub library_persistent_id_2: u64,
-    /// Offset 100..104: Unknown 4 bytes.
+    /// Offset 100..104: Unknown 4 bytes (`1` on normal, cleanly signed-out, fresh, and re-signed-in libraries; observed flipping `1 -> 0` when opening a previously-synced library while already signed out from another library, then restoring to `1` on re-sign-in).
     pub unk_100: Unknown<u32>,
-    /// Offset 104..112: Signed-in Apple Store account ID (`dsid`, matches `hfma.apple_store_account_id`; 0 when signed out).
+    /// Offset 104..112: Store / `Jalisco` / machine-authorized Apple Store account ID (`dsid`; persists even on brand-new libraries created while signed out).
     pub apple_store_account_id: u64,
     /// Offset 112..120: Cloud purchase-history (`Jalisco`) revision / last-modified timestamp (Unix epoch seconds since `1970-01-01T00:00:00Z`; `0` on signed-out or local libraries).
     pub date_cloud_purchase_history_modified: u64,
-    /// Offset 120..124: Future iCloud refresh / lease expiration timestamp (typically +7 days UTC).
-    pub date_cloud_lease_expires: AppleTimestamp,
+    /// Offset 120..124: Store / account (`Jalisco`) lease expiration timestamp (UTC Apple timestamp; typically +7 days when signed in online, current UTC on a library created signed-in offline, `0` when signed out; populated even when Sync Library is off).
+    pub date_account_lease_expires: AppleTimestamp,
     /// Offset 124..128: Unknown 4 bytes.
     pub unk_124: Unknown<u32>,
-    /// Offset 128..132: Unknown (typically 2).
+    /// Offset 128..132: Unknown 4 bytes (`0` on brand-new fresh libraries; grows with library history, e.g. `4812 -> 5607 -> 5786` across 2024–2026).
     pub unk_128: Unknown<u32>,
     /// Offset 132..136: Unknown 4 bytes.
     pub unk_132: Unknown<u32>,
-    /// Offset 136..140: Unknown (typically 256).
+    /// Offset 136..140: Unknown 4 bytes (`256` / `0x0100` on fresh libraries vs `524` / `0x020C` on mature libraries).
     pub unk_136: Unknown<u32>,
     /// Offset 140..144: Unknown 4 bytes.
     pub unk_140: Unknown<u32>,
-    /// Offset 144..148: Unknown (e.g. 0x01010000).
+    /// Offset 144..148: Unknown 4 bytes (`0x0001_0000` on fresh blank libraries vs `0x0101_0000` — byte `147 = 1` — on mature libraries).
     pub unk_144: Unknown<u32>,
     /// Offset 148: Checkbox "Settings -> Files -> Keep Music Media folder organized" (0 or 1).
     pub checkbox_keep_media_folder_organized: u8,
     /// Offset 149..160: Unknown 11 bytes.
     pub unk_149_160: Unknown<[u8; 11]>,
-    /// Offset 160..182: Unknown 22 bytes (present when `header_size >= 182`; offsets `174..178` and `178..182` hold monotonically increasing app/schema version counters across Apple Music releases).
+    /// Offset 160..174: Unknown 14 bytes (present when `header_size >= 174`; observed constant `[0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]` across 2024–2026 and fresh libraries).
+    #[br(if(header_size >= 174))]
+    pub unk_160_174: Option<Unknown<[u8; 14]>>,
+    /// Offset 174..178: Cloud sync schema version (present when `header_size >= 178`; monotonically increases across Apple Music releases, e.g. `7 -> 9 -> 10 -> 11` across v1.4.6–v1.7.0, when Sync Library is on; resets to `0` whenever Sync Library is off or never synced).
+    #[br(if(header_size >= 178))]
+    pub cloud_sync_schema_version: Option<u32>,
+    /// Offset 178..182: Local library schema version (present when `header_size >= 182`; monotonically increases across Apple Music releases, e.g. `4 -> 5 -> 8` across v1.4.6–v1.7.0; initialized on fresh offline libraries and persists on sign-out).
     #[br(if(header_size >= 182))]
-    pub unk_160_182: Option<Unknown<[u8; 22]>>,
-    /// Offset 182..186: Secondary ~7-day periodic / local lease expiration timestamp (UTC Apple timestamp; tracks `date_cloud_lease_expires` within seconds when online, advances independently offline, and is `0` on non-iCloud local libraries; present when `header_size >= 186`).
+    pub local_schema_version: Option<u32>,
+    /// Offset 182..186: iCloud Music Library (Sync Library) ~7-day lease expiration timestamp (UTC Apple timestamp; tracks `date_account_lease_expires` within seconds when Sync Library is on, advances independently offline, and is `0` whenever Sync Library is off — even when signed in online; present when `header_size >= 186`).
     #[br(if(header_size >= 186))]
-    pub date_local_lease_expires: Option<AppleTimestamp>,
+    pub date_cloud_library_lease_expires: Option<AppleTimestamp>,
     /// Remaining bytes up to `header_size` beyond 186 (e.g. 8 zero bytes `186..194` when `header_size == 194`).
     #[br(parse_with = read_unknown_tail, args(header_size, LibraryMasterHeader::tail_start_offset(header_size), "plma"))]
     pub unk_tail: Unknown<Vec<u8>>,
@@ -85,6 +91,10 @@ impl LibraryMasterHeader {
             186
         } else if header_size >= 182 {
             182
+        } else if header_size >= 178 {
+            178
+        } else if header_size >= 174 {
+            174
         } else {
             160
         }
@@ -98,7 +108,7 @@ impl VisitUnknowns for LibraryMasterHeader {
             visitor,
             "plma",
             [
-                (self.unk_12, 12),
+                (self.unk_20, 20),
                 (self.unk_25_46, 25),
                 (self.unk_54_58, 54),
                 (self.unk_68, 68),
@@ -111,7 +121,7 @@ impl VisitUnknowns for LibraryMasterHeader {
                 (self.unk_140, 140),
                 (self.unk_144, 144),
                 (self.unk_149_160, 149),
-                (?self.unk_160_182, 160),
+                (?self.unk_160_174, 160),
                 (tail: self.unk_tail, tail_start),
             ]
         );
