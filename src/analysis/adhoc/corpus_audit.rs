@@ -534,11 +534,11 @@ fn inspect_track(label: &str, t: &TrackItem, tz_secs: i64, report: &mut CorpusAu
                 if ps.play_count == 1
                     && ps.true_play_count == 1
                     && !ps.date_last_played.is_zero()
-                    && !ps.date_first_played_utc.is_zero() =>
+                    && !ps.date_has_been_played_modified.is_zero() =>
             {
                 let _ = tz_secs;
                 let diff = i64::from(ps.date_last_played.raw())
-                    - i64::from(ps.date_first_played_utc.raw());
+                    - i64::from(ps.date_has_been_played_modified.raw());
                 if diff.abs() <= 86_400 {
                     *report.single_play_tz_deltas.entry(diff).or_insert(0) += 1;
                 }
@@ -1095,9 +1095,9 @@ fn compare_track_ts(
         );
         record_ts_delta(
             deltas,
-            "TrackPlaysSkips.date_first_played_utc",
-            Some(pa.date_first_played_utc),
-            Some(pb.date_first_played_utc),
+            "TrackPlaysSkips.date_has_been_played_modified",
+            Some(pa.date_has_been_played_modified),
+            Some(pb.date_has_been_played_modified),
         );
         record_ts_delta(
             deltas,
@@ -1227,7 +1227,7 @@ impl fmt::Display for CorpusAuditReport {
         writeln!(f, "\n[6] Timestamp Ground Truth (Local vs UTC):")?;
         writeln!(
             f,
-            "  Single-play tracks (date_last_played - date_first_played_utc) seconds: {:?}",
+            "  Single-play tracks (date_last_played - date_has_been_played_modified) seconds: {:?}",
             top_n(&self.single_play_tz_deltas, 8)
         )?;
         for note in &self.xml_timestamp_notes {

@@ -126,7 +126,7 @@ pub struct PlaylistItemHeader {
     pub cloud_playlist_saga_id_2: u64,
     /// Offset 204..212: Signed-in Apple Store account ID (`dsid`, matches `hfma.apple_store_account_id`; 0 on system playlists or signed-out libraries).
     pub apple_store_account_id: u64,
-    /// Offset 212..214: Unknown 2 bytes (verified 100% bijection across `2024`–`2026` libraries including offline creations: byte `212` is always `0` and byte `213` is `1` iff `is_cloud_synced == 1`, `0` otherwise).
+    /// Offset 212..214: Unknown 2 bytes (verified 100% bijection across `2024`–`2026` libraries including offline creations and dynamic sign-out/in flips: byte `212` is always `0` and byte `213` is `1` iff `is_cloud_synced == 1`, `0` otherwise).
     pub unk_212_214: Unknown<[u8; 2]>,
     /// Offset 214..218: Cloud playlist sync flag (`1` when synced to iCloud Music Library, `0` otherwise).
     pub is_cloud_synced: u32,
@@ -134,7 +134,7 @@ pub struct PlaylistItemHeader {
     pub cloud_playlist_saga_id_3: u32,
     /// Offset 222: Cloud shared flag (`1` iff `cloud_share_mode != 0`, i.e., subscribed catalog or publicly shared playlist).
     pub is_cloud_shared: u8,
-    /// Offset 223..225: Suggestion/like flag (0 = none, 1 = removed, 2 = favorite, 3 = suggest less).
+    /// Offset 223..225: Suggestion/like flag (`0` = neutral/undefined, `1` = none, `2` = favorite, `3` = suggest less; `0x0100` bit = locally modified).
     pub suggestion_flag: u16,
     /// Offset 225..256: Unknown 31 bytes (bytes `225..232` are always-zero 7-byte alignment padding; offsets `232..256` hold three `u64` server-synced catalog engagement counters on 100% of `SubscribedCatalog` `cloud_share_mode == 2` playlists).
     pub unk_225_256: Unknown<[u8; 31]>,

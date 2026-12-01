@@ -73,13 +73,13 @@ pub struct TrackItemHeader {
     pub unk_28_30: Unknown<[u8; 2]>,
     /// Offset 30: Checkbox "Skip when shuffling" (0 or 1).
     pub checkbox_skip_when_shuffling: u8,
-    /// Offset 31: Ever-played flag (`1` if the track has ever been played; persists across play-count resets).
-    pub has_ever_been_played: u8,
+    /// Offset 31: Played-state flag (`1` iff `TrackPlaysSkips::date_has_been_played_modified` is non-zero across 1,008,305/1,008,305 verified tracks; persists across play-count resets, though some historical played tracks have both unset).
+    pub has_been_played: u8,
     /// Offset 32: Unknown byte (`1` on local `.mp4` video and purchased cloud videos, `0` on audio and catalog subscription videos).
     pub unk_32: Unknown<u8>,
     /// Offset 33: Cloud-synced track flag (`1` on iCloud-synced and Purchased cloud tracks where `cloud_sync_state != 0`, `0` on `LocalOnly` and `Error/Ineligible` tracks).
     pub is_cloud_synced: u8,
-    /// Offset 34..38: Unknown 4 bytes (offset 35 is `1` across tracks in iCloud-enabled libraries and `0` in non-iCloud local libraries).
+    /// Offset 34..38: Unknown 4 bytes (offset 34 = `[0]` is `1` exclusively on select local/downloaded DRM or Error tracks when signed out / Sync OFF and reverts `1 -> 0` on sign-in; offset 35 = `[1]` is `1` across tracks in iCloud-enabled libraries — even when signed out — and `0` in fresh non-iCloud local libraries).
     pub unk_34_38: Unknown<[u8; 4]>,
     /// Offset 38: Checkbox "Album is a compilation of songs by various artists" (0 or 1).
     pub checkbox_album_is_compilation: u8,
@@ -123,7 +123,7 @@ pub struct TrackItemHeader {
     pub content_rating: u8,
     /// Offset 60..62: Unknown 2 bytes.
     pub unk_60_62: Unknown<[u8; 2]>,
-    /// Offset 62..64: Suggestion/like flag (0 = none, 1 = removed, 2 = favorite/loved, 3 = suggest less/disliked).
+    /// Offset 62..64: Suggestion/like flag (`0` = neutral/undefined, `1` = none, `2` = favorite/loved, `3` = suggest less/disliked; `0x0100` bit = locally modified).
     pub suggestion_flag: u16,
     /// Offset 64: Store/catalog media kind flag (`0` = uploaded/local track with no store/matched ID, `1` = Store/Catalog audio track, `5` = legacy music video, `6` = Store/Catalog music video; 33,980/33,980 bijection).
     pub store_media_kind: u8,
@@ -179,7 +179,7 @@ pub struct TrackItemHeader {
     pub unk_192_220: Unknown<[u8; 28]>,
     /// Offset 220..228: iCloud Music Library `sagaId` (or `0xFFFFFFFFFFFFFFFD` = -3 for Apple Music subscription tracks).
     pub cloud_saga_id_1: u64,
-    /// Offset 228..236: 64-bit iTunes Store / Match ID (or `0x7FFFFFFF_FFFFFFEF` sentinel on some matched tracks; partially overlaps `Tag Matched Track Identifier` in Apple Music data exports, but often differs or is populated when `Tag Matched` is empty).
+    /// Offset 228..236: 64-bit iTunes Store / Match ID across three namespaces: (a) 32-bit canonical Store/Tag-Matched ID (`hi32 == 0`), (b) secondary `hi32 << 32` internal ID (`lo32 == 0`, sequential per album; exact backend meaning open), and (c) version-incrementing `0x7FFF_FFFF_FFFF_FFFx` unmatched sentinel (`...FFF0`..`...FFF5` across 2024..2026). Wipes to `0` on sign-out and repopulates on local `subrecord_kind == 1` tracks first on sign-in.
     pub itunes_store_matched_id: u64,
     /// Offset 236..244: Primary iCloud Music Library `sagaId` (matches `sagaId=` in `boma 0x0038` redownload-params).
     pub cloud_saga_id: u64,
@@ -215,7 +215,7 @@ pub struct TrackItemHeader {
     pub unk_312_320: Unknown<u64>,
     /// Offset 320..328: iCloud Music Library `sagaId` repeated (matches offset 220).
     pub cloud_saga_id_2: u64,
-    /// Offset 328: Artwork cache state bitfield matching `iAma[100]`, `lpma[300..304]`, and `isma[52]` (`0` = none, `3` = local embedded artwork not in `artwork.sqlite`, `5` = cached dynamic/recipe artwork, `8` = cached static/uploaded/catalog artwork in `artwork.sqlite`).
+    /// Offset 328: Artwork cache state bitfield matching `iAma[100]`, `lpma[300..304]`, and `isma[52]` (`0` = none, `3` = local embedded artwork not in `artwork.sqlite`, `5` = cached dynamic/recipe artwork, `8` = cached static/uploaded/catalog artwork in `artwork.sqlite`, `12` = newly synced / unformatted catalog artwork in `artwork.sqlite` with `size_kind=1, img_fmt=0`).
     pub artwork_cache_state: u8,
     /// Offset 329..331: Unknown 2 bytes (typically `[0, 0]`; `0x64` at offset 329 on purchased music videos).
     pub unk_329_331: Unknown<[u8; 2]>,
@@ -311,18 +311,18 @@ pub struct TrackNumerics {
     pub subrecord_kind: u32,
     /// Offset 8..16: Unique 64-bit Track Data ID (`tdID`) for this asset subrecord.
     pub track_data_id: u64,
-    /// Offset 16..20: Deprecated pre-`1.7.0.156` (pre-format-23.1) constant `1`; `0` on newly created records starting in format `23.1` (`2026-11-07`).
+    /// Offset 16..20: Deprecated pre-`1.7.0.156` (pre-format-23.1) constant `1`; `0` on newly created records starting in format `23.1` (`2026-11-07`) and resets `1 -> 0` on `subrecord_kind == 3` during cloud library rebuilds.
     pub unk_16: Unknown<u32>,
     /// Offset 20: Cloud catalog unavailability flag (`1` = track no longer available in Apple Music catalog, `0` = available/local).
     pub is_cloud_unavailable: u8,
-    /// Offset 21..24: Unknown flags (`[1, 1, 0]` immediately on import for local MP4/M4A/ALAC containers, on synced local files, on downloaded `subrecord_kind == 3`, and on local MP3s once played; `[0, 0, 0]` on newly imported unplayed MP3/WAV/AIFF even after background gapless/Sound Check scanning and on many undownloaded `subrecord_kind == 3` records).
+    /// Offset 21..24: Unknown flags (`[1, 1, 0]` immediately on import for local MP4/M4A/ALAC containers, on synced local files, on downloaded `subrecord_kind == 3`, on local MP3s once played, and on 100% of Apple Digital Master tracks on fresh cloud rebuilds; on non-ADM undownloaded `subrecord_kind == 3` records in settled libraries, `[1, 1, 0]` iff `itma.itunes_store_matched_id != 0`).
     pub unk_21_24: Unknown<[u8; 3]>,
     /// Offset 24..27: Unknown 3 bytes (typically 0).
     pub unk_24_27: Unknown<[u8; 3]>,
     /// Offset 27: Variable Bit Rate (VBR) flag (`1` = VBR audio track, `0` = CBR).
     pub is_vbr: u8,
-    /// Offset 28..32: Local file subrecord flag (`1` on local downloaded file subrecords, `0` on cloud/catalog subrecords).
-    pub is_local_subrecord: u32,
+    /// Offset 28..32: Unknown 4 bytes (always `0` on `subrecord_kind == 3` and on offline/signed-out `subrecord_kind == 1` `cloud_status == 0` tracks; `1` on iCloud-synced `subrecord_kind == 1` tracks with one reproducible exception on a downloaded `.m4v` video until cloud rebuild).
+    pub unk_28_32: Unknown<u32>,
     /// Offset 32..34: iTunes Match flag (`[1, 1]` = `<key>Matched</key><true/>` in iTunes XML).
     pub is_itunes_matched: [u8; 2],
     /// Offset 34: Apple Music catalog subscription flag (`1` = `<key>Apple Music</key><true/>` in iTunes XML).
@@ -339,7 +339,7 @@ pub struct TrackNumerics {
     pub is_local_mp3: u8,
     /// Offset 41: Local video asset flag (`1` on local/downloaded video `subrecord_kind == 1` such as `.m4v` and DRM-free `.mp4`, `0` on audio and cloud `subrecord_kind == 3`).
     pub is_local_video: u8,
-    /// Offset 42..54: Unknown 12 bytes (bytes `42, 43, 44, 52, 53` are always zero; offset 45 = `[3]` is `1` iff `subrecord_kind == 3 || date_released != 0 || unk_116_cloud_timestamp != 0 || store_track_adam_id != 0` in modern libraries; offset 46 = `[4]` is `1` on 720p/1080p local video `subrecord_kind == 1` in modern libraries; offset 47 = `[5]` is `0` on `LocalOnly` `cloud_status == 0` and `1` on cloud-evaluated `cloud_status != 0` — pending transition test; offset 48 = `[6]` is `1` on a legacy matched MP3 with trailing `APEv2` and `3` on downloaded HLS Dolby Atmos `.movpkg`; offset 49 = `[7]` is `2` iff iCloud-synced and `0` on `LocalOnly`/`Error`; offset 50 = `[8]` is `2` on local-origin tracks vs `3` on catalog tracks except 3 NLA `0`; offset 51 = `[9]` equals `TrackNumerics[56]` (`unk_55_59[1]`) across 100% of verified records and encodes 5-tier cloud provenance: `0` = `LocalOnly`, `2` = `Uploaded`, `3` = `Matched`/`Error`, `4` = `AppleMusic`/`NLA` in library or user playlist, `5` = `AppleMusic`/`NLA` subscribed catalog playlist-only).
+    /// Offset 42..54: Unknown 12 bytes (bytes `42, 43, 44, 52, 53` are always zero; offset 45 = `[3]` is `1` iff `subrecord_kind == 3 || date_released != 0 || unk_116_cloud_timestamp != 0 || store_track_adam_id != 0` in modern libraries; offset 46 = `[4]` is `1` on 720p/1080p local video `subrecord_kind == 1` in modern libraries; offset 47 = `[5]` is `0` on `LocalOnly` `cloud_status == 0` and `1` on cloud-evaluated tracks, remaining invariant on `kind == 1` across sign-out/in; offset 48 = `[6]` is `1` on a legacy matched MP3 with trailing `APEv2` and `3` on downloaded HLS Dolby Atmos `.movpkg` — also flipping `0 -> 3` when opened signed-out; offset 49 = `[7]` is `2` iff iCloud-synced and `0` on `LocalOnly`/`Error`, remaining invariant on `kind == 1` across sign-out/in; offset 50 = `[8]` is `2` on local-origin tracks vs `3` on catalog tracks except 3 NLA `0`; offset 51 = `[9]` equals `TrackNumerics[56]` (`unk_55_59[1]`) across 100% of verified records and encodes 5-tier cloud provenance: `0` = `LocalOnly`, `2` = `Uploaded`, `3` = `Matched`/`Error`, `4` = `AppleMusic`/`NLA` in library or user playlist, `5` = `AppleMusic`/`NLA` subscribed catalog playlist-only; legacy `kind == 1` cloud fields at offsets `39, 50, 51, 56, 320..328, 340..356` clear on sign-out and are not rewritten onto `kind == 1` in format `23.1`, where `kind == 3` owns them).
     pub unk_42_54: Unknown<[u8; 12]>,
     /// Offset 54: Cloud/source asset container or Apple Store flavor ID (`1` = MP3/MPEG audio, `2` = `"2:256"` M4A/AAC audio, `18` = `"18:1080p"` 1080p HD video matching `boma 0x0034` `itunes_store_flavor`; `0` on undownloaded video / `.movpkg` / local `subrecord_kind == 1`).
     pub asset_container_kind: u8,
@@ -468,6 +468,7 @@ impl VisitUnknowns for TrackNumerics {
                 (self.unk_16, 16),
                 (self.unk_21_24, 21),
                 (self.unk_24_27, 24),
+                (self.unk_28_32, 28),
                 (self.unk_35, 35),
                 (self.unk_37_39, 37),
                 (self.unk_42_54, 42),
@@ -527,17 +528,17 @@ pub struct TrackPlaysSkips {
     pub date_last_played: AppleTimestamp,
     /// Offset 12..16: Play count (can be reset in GUI).
     pub play_count: u32,
-    /// Offset 16..20: True play count (not affected by GUI reset).
+    /// Offset 16..20: True play count (not affected by GUI reset; local-only, resets to 0 on cloud library rebuild).
     pub true_play_count: u32,
-    /// Offset 20..24: First ever played date in UTC (Apple timestamp).
-    pub date_first_played_utc: AppleTimestamp,
+    /// Offset 20..24: UTC timestamp when `itma.has_been_played` was set or synced (Apple UTC timestamp; 100% bijection with `itma.has_been_played == 1`; stamped with `date_cloud_synced` on cloud library rebuilds rather than original first play date).
+    pub date_has_been_played_modified: AppleTimestamp,
     /// Offset 24..28: Unknown 4 bytes.
     pub unk_24: Unknown<u32>,
     /// Offset 28..32: Last skipped date (Apple timestamp).
     pub date_last_skipped: AppleTimestamp,
     /// Offset 32..36: Skip count.
     pub skip_count: u32,
-    /// Offset 36..40: True skip count.
+    /// Offset 36..40: True skip count (local-only, resets to 0 on cloud library rebuild).
     pub true_skip_count: u32,
     /// Offset 40..44: Unknown 4 bytes.
     pub unk_40: Unknown<u32>,

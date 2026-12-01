@@ -1854,7 +1854,7 @@ fn check_track_booleans(c: &mut SanityCollector, track: &TrackItem, ctx: &str) {
             "checkbox_skip_when_shuffling",
             h.checkbox_skip_when_shuffling,
         ),
-        ("31", "has_ever_been_played", h.has_ever_been_played),
+        ("31", "has_been_played", h.has_been_played),
         ("33", "is_cloud_synced", h.is_cloud_synced),
         (
             "38",
@@ -2125,14 +2125,13 @@ fn check_track_numerics_booleans(
     ctx: &str,
     sub: Option<String>,
 ) {
-    let bool_fields: [(&str, &str, u32); 8] = [
+    let bool_fields: [(&str, &str, u32); 7] = [
         (
             "20",
             "is_cloud_unavailable",
             u32::from(n.is_cloud_unavailable),
         ),
         ("27", "is_vbr", u32::from(n.is_vbr)),
-        ("28..32", "is_local_subrecord", n.is_local_subrecord),
         (
             "34",
             "is_apple_music_catalog",
@@ -2494,8 +2493,8 @@ fn check_track_plays_skips(
     c.check_timestamp(
         "TrackPlaysSkips",
         "20..24",
-        "date_first_played_utc",
-        p.date_first_played_utc,
+        "date_has_been_played_modified",
+        p.date_has_been_played_modified,
         TimestampSpec::UTC,
         ctx,
         None,
@@ -3980,7 +3979,7 @@ mod tests {
         c.check_timestamp(
             "TrackPlaysSkips",
             "20..24",
-            "date_first_played_utc",
+            "date_has_been_played_modified",
             AppleTimestamp::new(3600),
             TimestampSpec::UTC,
             "itma[2112]",
@@ -3989,7 +3988,7 @@ mod tests {
         c.check_timestamp(
             "TrackPlaysSkips",
             "20..24",
-            "date_first_played_utc",
+            "date_has_been_played_modified",
             AppleTimestamp::new(0u32.wrapping_sub(3600)),
             TimestampSpec::UTC,
             "itma[2112]",

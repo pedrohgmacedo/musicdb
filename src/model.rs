@@ -226,30 +226,30 @@ bitflags! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct SuggestionFlags: u16 {
-        /// Bit 0 (`0x0001`): Set on Removed (`0x0001`), SuggestLess (`0x0003`), and locally modified SuggestLess (`0x0101`).
+        /// Bit 0 (`0x0001`): Set on `None` (`0x0001`), `SuggestLess` (`0x0003`), and `0x0101` (pending offline track/album/artist verification).
         const BIT_0            = 0x0001;
-        /// Bit 1 (`0x0002`): Set on Favorite (`0x0002`, `0x0102`) and synced SuggestLess (`0x0003`, `0x0103`).
+        /// Bit 1 (`0x0002`): Set on `Favorite` (`0x0002`, `0x0102`) and synced `SuggestLess` (`0x0003`, `0x0103`).
         const FAVORITE         = 0x0002;
-        /// Bits 0..=1 (`0x0003`): Synced SuggestLess (`BIT_0 | FAVORITE`).
+        /// Bits 0..=1 (`0x0003`): Synced `SuggestLess` (`BIT_0 | FAVORITE`).
         const SUGGEST_LESS     = Self::BIT_0.bits() | Self::FAVORITE.bits();
         /// Bit 8 (`0x0100`): Local user-modification flag set when modified before/without cloud sync.
         const LOCALLY_MODIFIED = 0x0100;
     }
 }
 
-/// User recommendation / favorite state (`Neutral`, `Favorite`, `SuggestLess`, `Removed`).
+/// User recommendation / favorite state (`Neutral`, `None`, `Favorite`, `SuggestLess`).
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum SuggestionFlag {
-    /// `0`: Default / unrated state.
+    /// `0`: Default / unset state (`"undefined"` in Apple Music privacy exports).
     #[default]
     Neutral,
-    /// `1`: Removed from library.
-    Removed,
-    /// `2` (`0x0002` or `0x0102`): Favorited / loved by the user.
+    /// `1`: Explicitly neutral / cleared state (`"none"` in Apple Music privacy exports, e.g. unfavorited or cloud favorite cleared on sign-out).
+    None,
+    /// `2` (`0x0002` or `0x0102`): Favorited / loved by the user (`"liked"` in Apple Music privacy exports).
     Favorite,
-    /// `3` (`0x0003` or `0x0101` / `0x0103`): Marked "Suggest Less" / disliked by the user.
+    /// `3` (`0x0003` or `0x0101` / `0x0103`): Marked "Suggest Less" / disliked by the user (`"banned"` in Apple Music privacy exports; `0x0101` mapping pending offline sandbox verification across tracks/albums/artists).
     SuggestLess,
     /// Unrecognized raw `u16` value.
     Unknown(u16),
@@ -269,7 +269,7 @@ impl From<u16> for SuggestionFlag {
         {
             Self::SuggestLess
         } else if base == SuggestionFlags::BIT_0 {
-            Self::Removed
+            Self::None
         } else {
             Self::Unknown(v)
         }
@@ -282,7 +282,7 @@ impl SuggestionFlag {
     pub const fn raw(self) -> u16 {
         match self {
             Self::Neutral => 0,
-            Self::Removed => 1,
+            Self::None => 1,
             Self::Favorite => 2,
             Self::SuggestLess => 3,
             Self::Unknown(v) => v,
@@ -295,7 +295,7 @@ impl SuggestionFlag {
         SuggestionFlags::from_bits_retain(raw)
     }
 
-    /// Returns `true` if the `0x0100` local user-modified bit is set (e.g. `0x0102` when favorited offline, `0x0101` when marked Suggest Less offline).
+    /// Returns `true` if the `0x0100` local user-modified bit is set (e.g. `0x0102` when favorited offline).
     #[must_use]
     pub const fn is_locally_modified(raw: u16) -> bool {
         SuggestionFlags::from_bits_retain(raw).contains(SuggestionFlags::LOCALLY_MODIFIED)
@@ -306,7 +306,7 @@ impl fmt::Display for SuggestionFlag {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Neutral => f.write_str("Neutral"),
-            Self::Removed => f.write_str("Removed"),
+            Self::None => f.write_str("None"),
             Self::Favorite => f.write_str("Favorite"),
             Self::SuggestLess => f.write_str("SuggestLess"),
             Self::Unknown(v) => write!(f, "Unknown({v})"),
@@ -2543,8 +2543,8 @@ pub struct Track {
     pub disabled: bool,
     /// "Skip when shuffling" checkbox (`itma` offset 30).
     pub skip_when_shuffling: bool,
-    /// Whether the track has ever been played (`itma` offset 31; persists across play-count resets).
-    pub has_ever_been_played: bool,
+    /// Played-state flag (`itma` offset 31; 100% bijection with [`Track::date_has_been_played_modified`], persists across play-count resets).
+    pub has_been_played: bool,
     /// "Remember playback position" checkbox (`itma` offset 50).
     pub remember_playback_position: bool,
     /// "Show composer in all views" checkbox (`itma` offset 51).
@@ -2641,8 +2641,8 @@ pub struct Track {
     pub date_modified: Option<Timestamp>,
     /// Date last played (`TrackPlaysSkips` offset 8..12).
     pub date_last_played: Option<Timestamp>,
-    /// Date first played in UTC (`TrackPlaysSkips` offset 20..24).
-    pub date_first_played_utc: Option<Timestamp>,
+    /// UTC timestamp when [`Track::has_been_played`] was set or synced (`TrackPlaysSkips` offset 20..24; stamped with `date_cloud_synced` on cloud library rebuilds).
+    pub date_has_been_played_modified: Option<Timestamp>,
     /// Date last skipped (`TrackPlaysSkips` offset 28..32).
     pub date_last_skipped: Option<Timestamp>,
     /// Release date (`TrackNumerics` offset 140..144; unwraps pre-1904 `u32` underflows when matching [`Track::year`]).
@@ -3831,7 +3831,7 @@ impl Track {
             date_suggestion_flag_modified: h.date_suggestion_flag_modified.to_utc(),
             disabled: h.checkbox_disabled != 0,
             skip_when_shuffling: h.checkbox_skip_when_shuffling != 0,
-            has_ever_been_played: h.has_ever_been_played != 0,
+            has_been_played: h.has_been_played != 0,
             remember_playback_position: h.checkbox_remember_playback_position != 0,
             show_composer_in_all_views: h.checkbox_show_composer_in_all_views != 0,
             use_work_and_movement: h.checkbox_use_work_and_movement != 0,
@@ -3952,7 +3952,7 @@ fn apply_track_plays_skips(track: &mut Track, ps: &TrackPlaysSkips, tz_offset_se
         track.skip_count = Some(ps.skip_count);
         track.true_skip_count = Some(ps.true_skip_count);
         track.date_last_played = ps.date_last_played.to_utc_with_offset(tz_offset_seconds);
-        track.date_first_played_utc = ps.date_first_played_utc.to_utc();
+        track.date_has_been_played_modified = ps.date_has_been_played_modified.to_utc();
         track.date_last_skipped = ps.date_last_skipped.to_utc_with_offset(tz_offset_seconds);
     }
 }

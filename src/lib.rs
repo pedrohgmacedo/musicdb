@@ -173,7 +173,7 @@ mod tests {
     #[test]
     fn test_suggestion_flag_and_smart_mappings() {
         assert_eq!(SuggestionFlag::from(0x0000), SuggestionFlag::Neutral);
-        assert_eq!(SuggestionFlag::from(0x0001), SuggestionFlag::Removed);
+        assert_eq!(SuggestionFlag::from(0x0001), SuggestionFlag::None);
         assert_eq!(SuggestionFlag::from(0x0002), SuggestionFlag::Favorite);
         assert_eq!(SuggestionFlag::from(0x0003), SuggestionFlag::SuggestLess);
         assert_eq!(SuggestionFlag::from(0x0101), SuggestionFlag::SuggestLess);
@@ -364,7 +364,7 @@ mod tests {
             unk_21_24: Unknown::new([1, 1, 0]),
             unk_24_27: Unknown::new([0; 3]),
             is_vbr: 0,
-            is_local_subrecord: 1,
+            unk_28_32: Unknown::new(1),
             is_itunes_matched: [0, 0],
             is_apple_music_catalog: 0,
             unk_35: Unknown::new(0),
@@ -438,7 +438,7 @@ mod tests {
         num_cloud.global_counter = 11;
         num_cloud.subrecord_kind = 3;
         num_cloud.track_data_id = 0x9000_0002;
-        num_cloud.is_local_subrecord = 0;
+        num_cloud.unk_28_32 = Unknown::new(0);
         num_cloud.local_artwork_state = 0;
         num_cloud.is_apple_music_catalog = 1;
         num_cloud.asset_container_kind = 2;
@@ -472,7 +472,7 @@ mod tests {
                     date_last_played: AppleTimestamp::new(3_800_000_000),
                     play_count: 12,
                     true_play_count: 15,
-                    date_first_played_utc: AppleTimestamp::new(3_790_000_000),
+                    date_has_been_played_modified: AppleTimestamp::new(3_790_000_000),
                     unk_24: Unknown::new(0),
                     date_last_skipped: AppleTimestamp::new(0),
                     skip_count: 1,
@@ -498,7 +498,7 @@ mod tests {
                 global_counter: 9,
                 unk_28_30: Unknown::new([0; 2]),
                 checkbox_skip_when_shuffling: 0,
-                has_ever_been_played: 1,
+                has_been_played: 1,
                 unk_32: Unknown::new(0),
                 is_cloud_synced: 1,
                 unk_34_38: Unknown::new([0, 1, 0, 0]),
@@ -863,7 +863,7 @@ mod tests {
         assert_eq!(t.genre.as_deref(), Some("Progressive Rock"));
         assert_eq!(t.file_type_fourcc.as_deref(), Some("M4A "));
         assert_eq!(t.codec_fourcc.as_deref(), Some("mp4a"));
-        assert!(t.has_ever_been_played);
+        assert!(t.has_been_played);
         assert_eq!(t.is_apple_digital_master, Some(true));
         assert_eq!(t.has_catalog_synced_lyrics, Some(true));
         assert_eq!(t.is_cloud_unavailable, Some(false));
@@ -883,7 +883,7 @@ mod tests {
             AppleTimestamp::new(3_800_000_000).to_utc_with_offset(-10_800)
         );
         assert_eq!(
-            t.date_first_played_utc,
+            t.date_has_been_played_modified,
             AppleTimestamp::new(3_790_000_000).to_utc()
         );
         assert_eq!(t.embedded_artwork, Some(EmbeddedArtworkKind::Embedded));

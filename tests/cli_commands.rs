@@ -79,7 +79,7 @@ fn make_track_item(spec: &TrackSpec<'_>) -> Vec<u8> {
     put_u32(&mut num, 0, spec.counter);
     put_u32(&mut num, 4, 1); // local subrecord
     put_u64(&mut num, 8, spec.pid);
-    put_u32(&mut num, 28, 1); // is_local_subrecord
+    put_u32(&mut num, 28, 1); // unk_28_32
     num[60..64].copy_from_slice(&44_100.0f32.to_le_bytes());
     put_u32(&mut num, 64, 0x4D34_4120); // "M4A "
     put_u16(&mut num, 78, 51); // MPEG-4 AAC

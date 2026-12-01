@@ -81,7 +81,7 @@ pub struct AlbumItemHeader {
     pub star_rating: u8,
     /// Offset 41: Star rating inheritance (0x01 = direct user rating, 0x20 = computed from tracks).
     pub star_rating_inheritance: u8,
-    /// Offset 42..44: Suggestion/like flag (0 = none, 1 = removed, 2 = favorite, 3 = suggest less).
+    /// Offset 42..44: Suggestion/like flag (`0` = neutral/undefined, `1` = none, `2` = favorite, `3` = suggest less; `0x0100` bit = locally modified).
     pub suggestion_flag: u16,
     /// Offset 44..64: Unknown 20 bytes (all zeros).
     pub unk_44_64: Unknown<[u8; 20]>,
