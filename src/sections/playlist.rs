@@ -74,7 +74,7 @@ pub struct PlaylistItemHeader {
     pub track_count: u32,
     /// Offset 20..22: Unknown 2 bytes.
     pub unk_20_22: Unknown<[u8; 2]>,
-    /// Offset 22..26: Playlist creation date (Apple timestamp).
+    /// Offset 22..26: Playlist creation date (Apple timestamp, local wall-clock seconds).
     pub date_created: AppleTimestamp,
     /// Offset 26..30: Global counter.
     pub global_counter: u32,
@@ -106,7 +106,7 @@ pub struct PlaylistItemHeader {
     pub unk_81: Unknown<u8>,
     /// Offset 82..138: Unknown 56 bytes.
     pub unk_82_138: Unknown<[u8; 56]>,
-    /// Offset 138..142: Playlist modification date (Apple timestamp).
+    /// Offset 138..142: Playlist modification date (Apple timestamp, local wall-clock seconds).
     pub date_modified: AppleTimestamp,
     /// Offset 142..174: Unknown 32 bytes.
     pub unk_142_174: Unknown<[u8; 32]>,
@@ -647,7 +647,7 @@ impl SmartPlaylistRule {
         reader.read_exact(&mut child_bytes)?;
 
         let child = Self::parse_rule_child(
-            field_id,
+            is_nested_rule_group,
             comparison_method,
             child_bytes,
             payload_offset,
@@ -667,16 +667,16 @@ impl SmartPlaylistRule {
     }
 
     fn parse_rule_child(
-        field_id: u32,
+        is_nested_rule_group: u32,
         comparison_method: u32,
         child_bytes: Vec<u8>,
         payload_offset: u64,
         depth: usize,
     ) -> BinResult<SmartRuleChild> {
-        let first_four = child_bytes.get(0..4);
-        if depth < MAX_SLST_NESTING_DEPTH
-            && (first_four == Some(b"SLst") || (field_id == 0 && child_bytes.len() < 4))
-        {
+        if is_nested_rule_group != 0 {
+            if depth >= MAX_SLST_NESTING_DEPTH {
+                return Ok(SmartRuleChild::Raw(child_bytes));
+            }
             if child_bytes.len() < 136 {
                 return Err(binrw::Error::Custom {
                     pos: payload_offset,
@@ -922,5 +922,35 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(least.selection_method_name(), "least recently favorited");
+    }
+
+    #[test]
+    fn string_rule_starting_with_slst_bytes_parses_as_string_not_nested_group() {
+        // U+534C U+7374 ("卌獴") encodes in UTF-16BE as b"SLst" — must dispatch on
+        // `is_nested_rule_group` rather than sniffing the child payload prefix.
+        let text = "\u{534C}\u{7374} Rush";
+        let utf16be: Vec<u8> = text.encode_utf16().flat_map(u16::to_be_bytes).collect();
+        assert_eq!(&utf16be[..4], b"SLst");
+
+        let mut raw = vec![0u8; 136 + 56 + utf16be.len()];
+        raw[0..4].copy_from_slice(b"SLst");
+        raw[8..12].copy_from_slice(&1u32.to_be_bytes()); // rule_count = 1
+        raw[136..140].copy_from_slice(&0x02u32.to_be_bytes()); // field_id = Title
+        raw[140..144].copy_from_slice(&0x0100_0002u32.to_be_bytes()); // STRING_MODE | CONTAINS
+        raw[144..148].copy_from_slice(&0u32.to_be_bytes()); // is_nested_rule_group = 0
+        raw[188..192].copy_from_slice(&u32::try_from(utf16be.len()).unwrap().to_be_bytes());
+        raw[192..].copy_from_slice(&utf16be);
+
+        let parsed = SlstSection::read_be(&mut Cursor::new(&raw))
+            .expect("UTF-16BE string rule starting with b\"SLst\" must parse cleanly");
+        assert_eq!(parsed.rules.len(), 1);
+        match &parsed.rules[0].child {
+            SmartRuleChild::StringUtf16Be { text: decoded, .. } => assert_eq!(decoded, text),
+            other => panic!("expected StringUtf16Be, got {other:?}"),
+        }
+
+        let mut out = Cursor::new(Vec::new());
+        parsed.write_be(&mut out).expect("round-trip SLst");
+        assert_eq!(out.into_inner(), raw);
     }
 }

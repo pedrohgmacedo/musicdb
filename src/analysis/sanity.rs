@@ -2733,7 +2733,7 @@ fn check_playlist_timestamps(c: &mut SanityCollector, playlist: &PlaylistItem, c
         "22..26",
         "date_created",
         h.date_created,
-        TimestampSpec::UTC,
+        TimestampSpec::LOCAL,
         ctx,
         None,
     );
@@ -2742,7 +2742,7 @@ fn check_playlist_timestamps(c: &mut SanityCollector, playlist: &PlaylistItem, c
         "138..142",
         "date_modified",
         h.date_modified,
-        TimestampSpec::UTC,
+        TimestampSpec::LOCAL,
         ctx,
         None,
     );

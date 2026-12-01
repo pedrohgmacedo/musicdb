@@ -71,7 +71,8 @@ impl AppleTimestamp {
     ///
     /// Use [`Self::to_utc_with_offset`] for fields that Apple Music stores in local wall-clock seconds
     /// (`TrackNumerics::date_added`, `TrackNumerics::date_modified`, `TrackPlaysSkips::date_last_played`,
-    /// `TrackPlaysSkips::date_last_skipped`, and `AlbumItemHeader::date_last_played`).
+    /// `TrackPlaysSkips::date_last_skipped`, `AlbumItemHeader::date_last_played`,
+    /// `PlaylistItemHeader::date_created`, and `PlaylistItemHeader::date_modified`).
     #[must_use]
     pub fn to_utc(self) -> Option<Timestamp> {
         self.to_utc_with_offset(0)

@@ -406,9 +406,15 @@ mod tests {
         out
     }
 
-    fn make_smart_rule_be(field_id: u32, unk_44: u32, child: &[u8]) -> Vec<u8> {
+    fn make_smart_rule_be(
+        field_id: u32,
+        is_nested_rule_group: u32,
+        unk_44: u32,
+        child: &[u8],
+    ) -> Vec<u8> {
         let mut out = vec![0u8; 56];
         out[0..4].copy_from_slice(&field_id.to_be_bytes());
+        out[8..12].copy_from_slice(&is_nested_rule_group.to_be_bytes());
         out[44..48].copy_from_slice(&unk_44.to_be_bytes());
         let child_size = u32::try_from(child.len()).expect("child_size");
         out[52..56].copy_from_slice(&child_size.to_be_bytes());
@@ -450,9 +456,9 @@ mod tests {
 
         let mut args = vec![0u8; 68];
         args[64..68].copy_from_slice(&1u32.to_be_bytes());
-        let inner_rule = make_smart_rule_be(2, 2, &args);
+        let inner_rule = make_smart_rule_be(2, 0, 2, &args);
         let inner_slst = make_slst_be(2, &inner_rule, 1);
-        let outer_rule = make_smart_rule_be(0, 1, &inner_slst);
+        let outer_rule = make_smart_rule_be(0, 0x0100_0000, 1, &inner_slst);
         let outer_slst = make_slst_be(1, &outer_rule, 1);
         let boma_slst = make_boma(0x00C9, &[0; 4], &outer_slst);
 

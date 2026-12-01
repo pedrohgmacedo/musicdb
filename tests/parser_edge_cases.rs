@@ -112,6 +112,7 @@ fn test_deeply_nested_slst_and_trailing_ipfa_roundtrip_without_overflow() {
         let mut outer = vec![0u8; 136 + 56];
         outer[0..4].copy_from_slice(b"SLst");
         outer[8..12].copy_from_slice(&1u32.to_be_bytes());
+        outer[144..148].copy_from_slice(&0x0100_0000u32.to_be_bytes()); // is_nested_rule_group
         outer[188..192].copy_from_slice(&child_len.to_be_bytes());
         outer.extend_from_slice(&payload);
         payload = outer;
@@ -287,10 +288,11 @@ fn test_truncated_known_hsma_child_and_malformed_slst_return_err() {
     let bad_c9 = make_boma_bytes(0x00C9, &trunc_slst);
     assert!(BomaSection::read_le(&mut Cursor::new(&bad_c9)).is_err());
 
-    // 4. Malformed nested SLst inside a SmartPlaylistRule (starts with "SLst", truncated < 136 bytes) returns Err
+    // 4. Malformed nested SLst inside a SmartPlaylistRule (is_nested_rule_group set, truncated < 136 bytes) returns Err
     let mut outer_slst = vec![0u8; 136 + 56 + 24];
     outer_slst[0..4].copy_from_slice(b"SLst");
     outer_slst[8..12].copy_from_slice(&1u32.to_be_bytes());
+    outer_slst[136 + 8..136 + 12].copy_from_slice(&0x0100_0000u32.to_be_bytes());
     outer_slst[136 + 52..136 + 56].copy_from_slice(&24u32.to_be_bytes());
     outer_slst[136 + 56..136 + 60].copy_from_slice(b"SLst");
     let bad_nested_c9 = make_boma_bytes(0x00C9, &outer_slst);

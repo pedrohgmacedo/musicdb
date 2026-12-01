@@ -3221,7 +3221,12 @@ impl From<RawLibraryFile> for Library {
                     );
                 }
                 HsmaChild::PlaylistList(l_pma) => {
-                    playlists.extend(l_pma.playlists.into_iter().map(Playlist::from_owned));
+                    playlists.extend(
+                        l_pma
+                            .playlists
+                            .into_iter()
+                            .map(|p| Playlist::from_owned_with_tz(p, tz)),
+                    );
                 }
                 HsmaChild::PendingCloudDeletions(dcma) => {
                     pending_cloud_deletions
@@ -3277,7 +3282,12 @@ impl From<&RawLibraryFile> for Library {
                     tracks.extend(ltma.tracks.iter().map(|t| Track::from_raw_with_tz(t, tz)));
                 }
                 HsmaChild::PlaylistList(l_pma) => {
-                    playlists.extend(l_pma.playlists.iter().map(Playlist::from));
+                    playlists.extend(
+                        l_pma
+                            .playlists
+                            .iter()
+                            .map(|p| Playlist::from_raw_with_tz(p, tz)),
+                    );
                 }
                 HsmaChild::PendingCloudDeletions(dcma) => {
                     pending_cloud_deletions
@@ -3710,7 +3720,7 @@ fn apply_artist_artwork_plist(artist: &mut Artist, raw_bytes: &[u8]) {
 
 fn apply_artist_string(artist: &mut Artist, subtype: u32, raw_bytes: Option<&[u8]>, val: String) {
     match subtype {
-        0x0190 | 0x0004 => artist.name = Some(val),
+        0x0190 => artist.name = Some(val),
         0x0191 => artist.sort_name = Some(val),
         0x0192 => apply_artist_artwork_plist(artist, raw_bytes.unwrap_or(val.as_bytes())),
         0x0193 => artist.cloud_artist_id = Some(val),
@@ -4294,7 +4304,7 @@ fn apply_track_cloud_plist(track: &mut Track, raw_bytes: &[u8]) {
 }
 
 impl Playlist {
-    fn from_header(h: &PlaylistItemHeader) -> Self {
+    fn from_header(h: &PlaylistItemHeader, tz_offset_seconds: i32) -> Self {
         Self {
             persistent_id: PersistentId::new(h.playlist_persistent_id),
             parent_persistent_id: (h.parent_persistent_id != 0)
@@ -4309,8 +4319,8 @@ impl Playlist {
             date_suggestion_flag_modified: h
                 .date_suggestion_flag_modified
                 .and_then(AppleTimestamp::to_utc),
-            date_created: h.date_created.to_utc(),
-            date_modified: h.date_modified.to_utc(),
+            date_created: h.date_created.to_utc_with_offset(tz_offset_seconds),
+            date_modified: h.date_modified.to_utc_with_offset(tz_offset_seconds),
             date_last_played: h.date_last_played.to_utc(),
             date_cloud_published: h.date_cloud_published.to_utc(),
             date_added: h.date_added.and_then(AppleTimestamp::to_utc),
@@ -4352,17 +4362,38 @@ impl Playlist {
             PlaylistKind::Distinguished
         } else if self.is_smart {
             PlaylistKind::Smart
-        } else if self.share_mode == PlaylistShareMode::SubscribedCatalog
-            || self.share_mode == PlaylistShareMode::Personalized
-            || self.subscribed_container_url.is_some()
-        {
+        } else if self.is_subscribed {
             PlaylistKind::SubscribedCatalog
         } else {
             PlaylistKind::Standard
         };
     }
 
-    fn from_owned(lpma: PlaylistItem) -> Self {
+    pub(crate) fn from_raw_with_tz(lpma: &PlaylistItem, tz_offset_seconds: i32) -> Self {
+        let h = &lpma.header;
+        let mut raw_smart_rules: Option<&SlstSection> = None;
+        let mut raw_smart_options: Option<&SmartPlaylistOptions> = None;
+        let initial_cap = usize::try_from(h.track_count)
+            .unwrap_or(0)
+            .min(lpma.bomas.len());
+        let mut track_persistent_ids = Vec::with_capacity(initial_cap);
+        let mut pl = Self::from_header(h, tz_offset_seconds);
+
+        for boma in &lpma.bomas {
+            apply_playlist_boma(
+                &mut pl,
+                boma,
+                &mut track_persistent_ids,
+                &mut raw_smart_rules,
+                &mut raw_smart_options,
+            );
+        }
+
+        pl.finalize_playlist(h, track_persistent_ids, raw_smart_rules, raw_smart_options);
+        pl
+    }
+
+    fn from_owned_with_tz(lpma: PlaylistItem, tz_offset_seconds: i32) -> Self {
         let h = &lpma.header;
         let mut raw_smart_rules: Option<Box<SlstSection>> = None;
         let mut raw_smart_options: Option<Box<SmartPlaylistOptions>> = None;
@@ -4370,7 +4401,7 @@ impl Playlist {
             .unwrap_or(0)
             .min(lpma.bomas.len());
         let mut track_persistent_ids = Vec::with_capacity(initial_cap);
-        let mut pl = Self::from_header(h);
+        let mut pl = Self::from_header(h, tz_offset_seconds);
 
         for boma in lpma.bomas {
             apply_playlist_boma_owned(
@@ -4392,29 +4423,13 @@ impl Playlist {
     }
 }
 
+/// Converts a single [`PlaylistItem`] without library timezone context (`timezone_offset_seconds = 0`).
+///
+/// Local-epoch timestamps (`date_created`, `date_modified`) are left unadjusted; use
+/// [`Library::from`] to apply `outer_header.timezone_offset_seconds`.
 impl From<&PlaylistItem> for Playlist {
     fn from(lpma: &PlaylistItem) -> Self {
-        let h = &lpma.header;
-        let mut raw_smart_rules: Option<&SlstSection> = None;
-        let mut raw_smart_options: Option<&SmartPlaylistOptions> = None;
-        let initial_cap = usize::try_from(h.track_count)
-            .unwrap_or(0)
-            .min(lpma.bomas.len());
-        let mut track_persistent_ids = Vec::with_capacity(initial_cap);
-        let mut pl = Self::from_header(h);
-
-        for boma in &lpma.bomas {
-            apply_playlist_boma(
-                &mut pl,
-                boma,
-                &mut track_persistent_ids,
-                &mut raw_smart_rules,
-                &mut raw_smart_options,
-            );
-        }
-
-        pl.finalize_playlist(h, track_persistent_ids, raw_smart_rules, raw_smart_options);
-        pl
+        Self::from_raw_with_tz(lpma, 0)
     }
 }
 
@@ -5181,7 +5196,7 @@ mod tests {
         };
         for pl in [
             Playlist::from(&pl_item),
-            Playlist::from_owned(pl_item.clone()),
+            Playlist::from_owned_with_tz(pl_item.clone(), 0),
         ] {
             assert_eq!(pl.universal_library_id.as_deref(), Some("pl.u-rush2112"));
             assert_eq!(
@@ -5374,7 +5389,7 @@ mod tests {
             date_added: Some(AppleTimestamp::new(3_786_912_000)),
             ..Default::default()
         };
-        let pl = Playlist::from_header(&header);
+        let pl = Playlist::from_header(&header, 0);
         assert_eq!(pl.date_suggestion_flag_modified, None);
         assert_eq!(
             pl.date_added.map(|t| t.to_string()),
@@ -5387,7 +5402,7 @@ mod tests {
             date_added: Some(AppleTimestamp::new(3_786_998_400)),
             ..Default::default()
         };
-        let pl2 = Playlist::from_header(&distinct);
+        let pl2 = Playlist::from_header(&distinct, 0);
         assert_eq!(
             pl2.date_suggestion_flag_modified.map(|t| t.to_string()),
             Some("2024-01-01T00:00:00Z".to_owned())
@@ -5396,6 +5411,91 @@ mod tests {
             pl2.date_added.map(|t| t.to_string()),
             Some("2024-01-02T00:00:00Z".to_owned())
         );
+    }
+
+    #[test]
+    fn playlist_timestamps_apply_tz_only_to_local_created_and_modified() {
+        // 2024-01-01 00:00:00 in UTC-3 (-10_800s) is 2024-01-01T03:00:00Z.
+        let ts = AppleTimestamp::new(3_786_912_000);
+        let header = PlaylistItemHeader {
+            header_size: 368,
+            date_created: ts,
+            date_modified: ts,
+            date_last_played: ts,
+            date_cloud_published: ts,
+            date_suggestion_flag_modified: Some(ts),
+            date_added: Some(ts),
+            ..Default::default()
+        };
+        let pl = Playlist::from_header(&header, -10_800);
+        assert_eq!(
+            pl.date_created.map(|t| t.to_string()),
+            Some("2024-01-01T03:00:00Z".to_owned())
+        );
+        assert_eq!(
+            pl.date_modified.map(|t| t.to_string()),
+            Some("2024-01-01T03:00:00Z".to_owned())
+        );
+        assert_eq!(
+            pl.date_last_played.map(|t| t.to_string()),
+            Some("2024-01-01T00:00:00Z".to_owned())
+        );
+        assert_eq!(
+            pl.date_cloud_published.map(|t| t.to_string()),
+            Some("2024-01-01T00:00:00Z".to_owned())
+        );
+        assert_eq!(
+            pl.date_suggestion_flag_modified.map(|t| t.to_string()),
+            Some("2024-01-01T00:00:00Z".to_owned())
+        );
+        assert_eq!(
+            pl.date_added.map(|t| t.to_string()),
+            Some("2024-01-01T00:00:00Z".to_owned())
+        );
+    }
+
+    #[test]
+    fn playlist_kind_uses_is_subscribed_flag_not_subscribed_container_url() {
+        let mut dict = plist::Dictionary::new();
+        dict.insert(
+            "subscribed-container-url".to_owned(),
+            plist::Value::String("https://music.apple.com/playlist/rush-classics".to_owned()),
+        );
+
+        // User-owned public/shared playlist with subscribed-container-url must remain Standard.
+        let user_shared = PlaylistItem {
+            header: PlaylistItemHeader {
+                is_subscribed_playlist: 0,
+                cloud_share_mode: 4, // SharedPublic
+                ..Default::default()
+            },
+            bomas: vec![make_binary_plist_boma(0x00CD, &dict)],
+        };
+        for pl in [
+            Playlist::from(&user_shared),
+            Playlist::from_owned_with_tz(user_shared.clone(), 0),
+        ] {
+            assert_eq!(pl.kind, PlaylistKind::Standard);
+            assert!(!pl.is_subscribed);
+            assert!(pl.subscribed_container_url.is_some());
+        }
+
+        // Subscribed catalog playlist (is_subscribed_playlist = 1) must classify as SubscribedCatalog.
+        let catalog_sub = PlaylistItem {
+            header: PlaylistItemHeader {
+                is_subscribed_playlist: 1,
+                cloud_share_mode: 2, // SubscribedCatalog
+                ..Default::default()
+            },
+            bomas: vec![make_binary_plist_boma(0x00CD, &dict)],
+        };
+        for pl in [
+            Playlist::from(&catalog_sub),
+            Playlist::from_owned_with_tz(catalog_sub.clone(), 0),
+        ] {
+            assert_eq!(pl.kind, PlaylistKind::SubscribedCatalog);
+            assert!(pl.is_subscribed);
+        }
     }
 
     #[test]
