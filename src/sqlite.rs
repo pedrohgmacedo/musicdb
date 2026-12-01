@@ -274,9 +274,13 @@ fn create_tables(conn: &Connection) -> Result<()> {
             cloud_status_raw INTEGER NOT NULL,
             cloud_album_id TEXT,
             cloud_artist_id TEXT,
+            cloud_artwork_url TEXT,
             cloud_artwork_token TEXT,
+            cloud_artwork_color_values TEXT,
             cloud_lyrics TEXT,
             cloud_lyrics_token TEXT,
+            cloud_universal_library_id TEXT,
+            redownload_params TEXT,
             content_rating INTEGER NOT NULL,
             content_advisory TEXT NOT NULL,
             media_kind INTEGER NOT NULL,
@@ -348,6 +352,12 @@ fn create_tables(conn: &Connection) -> Result<()> {
             author_social_profile_persistent_id TEXT,
             cloud_artwork_url TEXT,
             cloud_artwork_token TEXT,
+            version_hash TEXT,
+            motion_artwork_url TEXT,
+            motion_preview_frame_url TEXT,
+            motion_artwork_token TEXT,
+            cover_artwork_recipe TEXT,
+            group_sort_key TEXT,
             artwork_uuid TEXT,
             declared_track_count INTEGER NOT NULL,
             smart_live_updating INTEGER,
@@ -553,10 +563,10 @@ fn insert_artists(tx: &Transaction<'_>, lib: &Library) -> Result<()> {
 
 #[expect(
     clippy::too_many_lines,
-    reason = "full-row 139-column SQLite track binding"
+    reason = "full-row 143-column SQLite track binding"
 )]
 fn insert_tracks(tx: &Transaction<'_>, lib: &Library) -> Result<()> {
-    let placeholders: Vec<String> = (1..=139).map(|i| format!("?{i}")).collect();
+    let placeholders: Vec<String> = (1..=143).map(|i| format!("?{i}")).collect();
     let sql = format!(
         "INSERT INTO tracks (
             persistent_id, title, album, artist, album_artist, composer, genre,
@@ -589,7 +599,9 @@ fn insert_tracks(tx: &Transaction<'_>, lib: &Library) -> Result<()> {
             apple_music_store_artist_id, apple_music_store_album_artist_id,
             storefront_id, purchaser_email, purchaser_name, downloaded_status,
             downloaded_state, cloud_status, cloud_status_raw, cloud_album_id,
-            cloud_artist_id, cloud_artwork_token, cloud_lyrics, cloud_lyrics_token,
+            cloud_artist_id, cloud_artwork_url, cloud_artwork_token,
+            cloud_artwork_color_values, cloud_lyrics, cloud_lyrics_token,
+            cloud_universal_library_id, redownload_params,
             content_rating, content_advisory, media_kind, media_type,
             playback_start_ms, playback_stop_ms, play_count, true_play_count,
             skip_count, true_skip_count, date_added_utc, date_modified_utc,
@@ -715,9 +727,13 @@ fn insert_tracks(tx: &Transaction<'_>, lib: &Library) -> Result<()> {
             t.cloud_status.raw(),
             t.cloud_album_id,
             t.cloud_artist_id,
+            t.cloud_artwork_url,
             t.cloud_artwork_token,
+            t.cloud_artwork_color_values,
             t.cloud_lyrics,
             t.cloud_lyrics_token,
+            t.cloud_universal_library_id,
+            t.redownload_params,
             t.content_advisory.raw(),
             t.content_advisory.to_string(),
             t.media_type.raw(),
@@ -758,10 +774,10 @@ fn insert_tracks(tx: &Transaction<'_>, lib: &Library) -> Result<()> {
 
 #[expect(
     clippy::too_many_lines,
-    reason = "full-row 49-column SQLite playlist binding"
+    reason = "full-row 55-column SQLite playlist binding"
 )]
 fn insert_playlists(tx: &Transaction<'_>, lib: &Library) -> Result<()> {
-    let placeholders: Vec<String> = (1..=49).map(|i| format!("?{i}")).collect();
+    let placeholders: Vec<String> = (1..=55).map(|i| format!("?{i}")).collect();
     let sql = format!(
         "INSERT INTO playlists (
             persistent_id, parent_persistent_id, name, description, kind,
@@ -775,7 +791,10 @@ fn insert_playlists(tx: &Transaction<'_>, lib: &Library) -> Result<()> {
             artwork_cache_state, cloud_saga_id, universal_library_id,
             cloud_uuid, subscribed_container_url, owner_name, owner_id,
             author_social_profile_persistent_id, cloud_artwork_url,
-            cloud_artwork_token, artwork_uuid, declared_track_count,
+            cloud_artwork_token, version_hash, motion_artwork_url,
+            motion_preview_frame_url, motion_artwork_token,
+            cover_artwork_recipe, group_sort_key, artwork_uuid,
+            declared_track_count,
             smart_live_updating, smart_match_rules,
             smart_match_only_checked_items, smart_limit_count,
             smart_limit_unit, smart_limit_selection, smart_conjunction,
@@ -845,6 +864,12 @@ fn insert_playlists(tx: &Transaction<'_>, lib: &Library) -> Result<()> {
                 .map(|id| id.to_string()),
             p.cloud_artwork_url,
             p.cloud_artwork_token,
+            p.version_hash,
+            p.motion_artwork_url,
+            p.motion_preview_frame_url,
+            p.motion_artwork_token,
+            p.cover_artwork_recipe,
+            p.group_sort_key,
             p.artwork_uuid,
             p.declared_track_count,
             sp.map(|s| i32::from(s.live_updating)),

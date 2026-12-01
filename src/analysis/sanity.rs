@@ -3650,7 +3650,7 @@ fn check_xml_plist(
     let field = musicdb::sections::boma::boma_subtype_name(subtype);
     match plist::Value::from_reader_xml(Cursor::new(raw_bytes)) {
         Ok(val) => {
-            if matches!(subtype, 0x0036 | 0x00CD | 0x0135 | 0x0192) {
+            if matches!(subtype, 0x0036 | 0x0038 | 0x00CD | 0x0135 | 0x0192) {
                 check_plist_urls(c, &section, field, &val, ctx, "");
             }
         }
@@ -3682,7 +3682,7 @@ fn check_binary_plist(
     let field = musicdb::sections::boma::boma_subtype_name(subtype);
     match plist::Value::from_reader(Cursor::new(raw_bytes)) {
         Ok(val) => {
-            if matches!(subtype, 0x0036 | 0x00CD | 0x0135 | 0x0192) {
+            if matches!(subtype, 0x0036 | 0x0038 | 0x00CD | 0x0135 | 0x0192) {
                 check_plist_urls(c, &section, field, &val, ctx, "");
             }
         }

@@ -2613,12 +2613,20 @@ pub struct Track {
     pub cloud_album_id: Option<String>,
     /// Cloud artist identifier from `boma 0x0036` plist.
     pub cloud_artist_id: Option<String>,
+    /// Cloud artwork URL (`cloud-artwork-url` in `boma 0x0036` plist).
+    pub cloud_artwork_url: Option<String>,
     /// Cloud artwork token from `boma 0x0036` plist.
     pub cloud_artwork_token: Option<String>,
+    /// Cloud artwork color palette JSON (`cloud-artwork-color-values` in `boma 0x0036` plist).
+    pub cloud_artwork_color_values: Option<String>,
     /// Plain-text custom lyrics synced via iCloud (`cloud-lyrics` in `boma 0x0036` plist).
     pub cloud_lyrics: Option<String>,
     /// 64-character hex SHA-256 token for iCloud custom lyrics (`cloud-lyrics-token` in `boma 0x0036` plist).
     pub cloud_lyrics_token: Option<String>,
+    /// Universal iCloud library track ID (e.g., `"i.NJGlE1zTxJqKb3"`, from `"cloud-universal-libray-id"` or `"cloud-universal-library-id"` in `boma 0x0038` plist).
+    pub cloud_universal_library_id: Option<String>,
+    /// Cloud redownload parameters query string (e.g., `"sagaId=..."` or `"adamId=..."`, from `"redownload-params"` in `boma 0x0038` plist).
+    pub redownload_params: Option<String>,
     /// Content advisory rating (`itma` offset 59).
     pub content_advisory: ContentRating,
     /// Media kind (`itma` offset 108..112).
@@ -2770,6 +2778,18 @@ pub struct Playlist {
     pub cloud_artwork_url: Option<String>,
     /// Cloud artwork token from `boma 0x00CD`.
     pub cloud_artwork_token: Option<String>,
+    /// Cloud playlist version SHA-256 hash (`version-hash` in `boma 0x00CD`).
+    pub version_hash: Option<String>,
+    /// Animated motion artwork `.m3u8` URL (`motion-artwork-url` in `boma 0x00CD`).
+    pub motion_artwork_url: Option<String>,
+    /// Motion artwork static preview image URL (`motion-preview-frame-url` in `boma 0x00CD`).
+    pub motion_preview_frame_url: Option<String>,
+    /// Motion artwork token (`motion-artwork-token` in `boma 0x00CD`).
+    pub motion_artwork_token: Option<String>,
+    /// Cover artwork recipe JSON (`cover-artwork-recipe` in `boma 0x00CD`).
+    pub cover_artwork_recipe: Option<String>,
+    /// Personalized playlist group sort key (e.g., `"02_replay_77"`, from `group-sort-key` in `boma 0x00CD`).
+    pub group_sort_key: Option<String>,
     /// Artwork UUID in `artwork.sqlite` (`lpma` offset 263..279).
     pub artwork_uuid: Option<String>,
     /// Declared track count in `lpma` header (`lpma` offset 16..20).
@@ -3973,6 +3993,9 @@ fn apply_track_boma(track: &mut Track, boma: &BomaSection, tz_offset_seconds: i3
         BomaPayload::BinaryPlist { raw_bytes, .. } if boma.subtype == 0x0036 => {
             apply_track_cloud_plist(track, raw_bytes);
         }
+        BomaPayload::BinaryPlist { raw_bytes, .. } if boma.subtype == 0x0038 => {
+            apply_track_redownload_plist(track, raw_bytes);
+        }
         BomaPayload::RawStringUtf8 { text, raw_bytes } => {
             apply_track_string_boma(track, boma.subtype, Some(raw_bytes), text.clone());
         }
@@ -4002,6 +4025,9 @@ fn apply_track_boma_owned(track: &mut Track, boma: BomaSection, tz_offset_second
         }
         BomaPayload::BinaryPlist { raw_bytes, .. } if subtype == 0x0036 => {
             apply_track_cloud_plist(track, &raw_bytes);
+        }
+        BomaPayload::BinaryPlist { raw_bytes, .. } if subtype == 0x0038 => {
+            apply_track_redownload_plist(track, &raw_bytes);
         }
         BomaPayload::RawStringUtf8 { text, raw_bytes } => {
             apply_track_string_boma(track, subtype, Some(&raw_bytes), text);
@@ -4233,6 +4259,10 @@ fn apply_track_string_boma(track: &mut Track, subtype: u32, raw_bytes: Option<&[
             apply_track_cloud_plist(track, raw_bytes.unwrap_or(val.as_bytes()));
             return;
         }
+        0x0038 => {
+            apply_track_redownload_plist(track, raw_bytes.unwrap_or(val.as_bytes()));
+            return;
+        }
         other => {
             track
                 .extra_strings
@@ -4244,6 +4274,13 @@ fn apply_track_string_boma(track: &mut Track, subtype: u32, raw_bytes: Option<&[
     target.get_or_insert(val);
 }
 
+#[cfg(not(feature = "serde"))]
+fn plist_dict_str(dict: &plist::Dictionary, key: &str) -> Option<String> {
+    dict.get(key)
+        .and_then(plist::Value::as_string)
+        .map(str::to_owned)
+}
+
 #[cfg(feature = "serde")]
 #[derive(Default, serde::Deserialize)]
 #[serde(default)]
@@ -4252,8 +4289,12 @@ struct TrackCloudPlist {
     album_id: LossyPlistString,
     #[serde(rename = "cloud-artist-id")]
     artist_id: LossyPlistString,
+    #[serde(rename = "cloud-artwork-url")]
+    artwork_url: LossyPlistString,
     #[serde(rename = "cloud-artwork-token")]
     artwork_token: LossyPlistString,
+    #[serde(rename = "cloud-artwork-color-values")]
+    artwork_color_values: LossyPlistString,
     #[serde(rename = "cloud-lyrics")]
     lyrics: LossyPlistString,
     #[serde(rename = "cloud-lyrics-token")]
@@ -4269,8 +4310,14 @@ fn apply_track_cloud_plist(track: &mut Track, raw_bytes: &[u8]) {
         if let Some(v) = parsed.artist_id.0 {
             track.cloud_artist_id.get_or_insert(v);
         }
+        if let Some(v) = parsed.artwork_url.0 {
+            track.cloud_artwork_url.get_or_insert(v);
+        }
         if let Some(v) = parsed.artwork_token.0 {
             track.cloud_artwork_token.get_or_insert(v);
+        }
+        if let Some(v) = parsed.artwork_color_values.0 {
+            track.cloud_artwork_color_values.get_or_insert(v);
         }
         if let Some(v) = parsed.lyrics.0 {
             track.cloud_lyrics.get_or_insert(v);
@@ -4285,32 +4332,70 @@ fn apply_track_cloud_plist(track: &mut Track, raw_bytes: &[u8]) {
     if let Ok(plist::Value::Dictionary(dict)) =
         plist::Value::from_reader(std::io::Cursor::new(raw_bytes))
     {
-        if let Some(v) = dict.get("cloud-album-id").and_then(plist::Value::as_string) {
-            track.cloud_album_id.get_or_insert_with(|| v.to_owned());
+        if let Some(v) = plist_dict_str(&dict, "cloud-album-id") {
+            track.cloud_album_id.get_or_insert(v);
         }
-        if let Some(v) = dict
-            .get("cloud-artist-id")
-            .and_then(plist::Value::as_string)
-        {
-            track.cloud_artist_id.get_or_insert_with(|| v.to_owned());
+        if let Some(v) = plist_dict_str(&dict, "cloud-artist-id") {
+            track.cloud_artist_id.get_or_insert(v);
         }
-        if let Some(v) = dict
-            .get("cloud-artwork-token")
-            .and_then(plist::Value::as_string)
-        {
-            track
-                .cloud_artwork_token
-                .get_or_insert_with(|| v.to_owned());
+        if let Some(v) = plist_dict_str(&dict, "cloud-artwork-url") {
+            track.cloud_artwork_url.get_or_insert(v);
         }
-        if let Some(v) = dict.get("cloud-lyrics").and_then(plist::Value::as_string) {
-            track.cloud_lyrics.get_or_insert_with(|| v.to_owned());
+        if let Some(v) = plist_dict_str(&dict, "cloud-artwork-token") {
+            track.cloud_artwork_token.get_or_insert(v);
+        }
+        if let Some(v) = plist_dict_str(&dict, "cloud-artwork-color-values") {
+            track.cloud_artwork_color_values.get_or_insert(v);
+        }
+        if let Some(v) = plist_dict_str(&dict, "cloud-lyrics") {
+            track.cloud_lyrics.get_or_insert(v);
             track.has_custom_lyrics = true;
         }
-        if let Some(v) = dict
-            .get("cloud-lyrics-token")
-            .and_then(plist::Value::as_string)
+        if let Some(v) = plist_dict_str(&dict, "cloud-lyrics-token") {
+            track.cloud_lyrics_token.get_or_insert(v);
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+#[derive(Default, serde::Deserialize)]
+#[serde(default)]
+struct TrackRedownloadPlist {
+    // Apple Music literally spells this key "cloud-universal-libray-id"; also accept the corrected spelling.
+    #[serde(rename = "cloud-universal-libray-id")]
+    universal_libray_id: LossyPlistString,
+    #[serde(rename = "cloud-universal-library-id")]
+    universal_library_id: LossyPlistString,
+    #[serde(rename = "redownload-params")]
+    redownload_params: LossyPlistString,
+}
+
+fn apply_track_redownload_plist(track: &mut Track, raw_bytes: &[u8]) {
+    #[cfg(feature = "serde")]
+    if let Ok(parsed) = plist::from_bytes::<TrackRedownloadPlist>(raw_bytes) {
+        if let Some(v) = parsed
+            .universal_libray_id
+            .0
+            .or(parsed.universal_library_id.0)
         {
-            track.cloud_lyrics_token.get_or_insert_with(|| v.to_owned());
+            track.cloud_universal_library_id.get_or_insert(v);
+        }
+        if let Some(v) = parsed.redownload_params.0 {
+            track.redownload_params.get_or_insert(v);
+        }
+    }
+
+    #[cfg(not(feature = "serde"))]
+    if let Ok(plist::Value::Dictionary(dict)) =
+        plist::Value::from_reader(std::io::Cursor::new(raw_bytes))
+    {
+        if let Some(v) = plist_dict_str(&dict, "cloud-universal-libray-id")
+            .or_else(|| plist_dict_str(&dict, "cloud-universal-library-id"))
+        {
+            track.cloud_universal_library_id.get_or_insert(v);
+        }
+        if let Some(v) = plist_dict_str(&dict, "redownload-params") {
+            track.redownload_params.get_or_insert(v);
         }
     }
 }
@@ -4537,6 +4622,18 @@ struct PlaylistCloudPlist {
     cloud_artwork_url: LossyPlistString,
     #[serde(rename = "cloud-artwork-token")]
     cloud_artwork_token: LossyPlistString,
+    #[serde(rename = "version-hash")]
+    version_hash: LossyPlistString,
+    #[serde(rename = "motion-artwork-url")]
+    motion_artwork_url: LossyPlistString,
+    #[serde(rename = "motion-preview-frame-url")]
+    motion_preview_frame_url: LossyPlistString,
+    #[serde(rename = "motion-artwork-token")]
+    motion_artwork_token: LossyPlistString,
+    #[serde(rename = "cover-artwork-recipe")]
+    cover_artwork_recipe: LossyPlistString,
+    #[serde(rename = "group-sort-key")]
+    group_sort_key: LossyPlistString,
 }
 
 fn apply_playlist_cloud_plist(pl: &mut Playlist, raw_bytes: &[u8]) {
@@ -4551,6 +4648,12 @@ fn apply_playlist_cloud_plist(pl: &mut Playlist, raw_bytes: &[u8]) {
             pl.description = parsed.description.0;
             pl.cloud_artwork_url = parsed.cloud_artwork_url.0;
             pl.cloud_artwork_token = parsed.cloud_artwork_token.0;
+            pl.version_hash = parsed.version_hash.0;
+            pl.motion_artwork_url = parsed.motion_artwork_url.0;
+            pl.motion_preview_frame_url = parsed.motion_preview_frame_url.0;
+            pl.motion_artwork_token = parsed.motion_artwork_token.0;
+            pl.cover_artwork_recipe = parsed.cover_artwork_recipe.0;
+            pl.group_sort_key = parsed.group_sort_key.0;
         }
     }
 
@@ -4561,38 +4664,20 @@ fn apply_playlist_cloud_plist(pl: &mut Playlist, raw_bytes: &[u8]) {
         else {
             return;
         };
-        pl.universal_library_id = dict
-            .get("universal-library-id")
-            .and_then(plist::Value::as_string)
-            .map(str::to_owned);
-        pl.cloud_uuid = dict
-            .get("uuid")
-            .and_then(plist::Value::as_string)
-            .map(str::to_owned);
-        pl.subscribed_container_url = dict
-            .get("subscribed-container-url")
-            .and_then(plist::Value::as_string)
-            .map(str::to_owned);
-        pl.owner_name = dict
-            .get("ownerName")
-            .and_then(plist::Value::as_string)
-            .map(str::to_owned);
-        pl.owner_id = dict
-            .get("ownerID")
-            .and_then(plist::Value::as_string)
-            .map(str::to_owned);
-        pl.description = dict
-            .get("description")
-            .and_then(plist::Value::as_string)
-            .map(str::to_owned);
-        pl.cloud_artwork_url = dict
-            .get("cloud-artwork-url")
-            .and_then(plist::Value::as_string)
-            .map(str::to_owned);
-        pl.cloud_artwork_token = dict
-            .get("cloud-artwork-token")
-            .and_then(plist::Value::as_string)
-            .map(str::to_owned);
+        pl.universal_library_id = plist_dict_str(&dict, "universal-library-id");
+        pl.cloud_uuid = plist_dict_str(&dict, "uuid");
+        pl.subscribed_container_url = plist_dict_str(&dict, "subscribed-container-url");
+        pl.owner_name = plist_dict_str(&dict, "ownerName");
+        pl.owner_id = plist_dict_str(&dict, "ownerID");
+        pl.description = plist_dict_str(&dict, "description");
+        pl.cloud_artwork_url = plist_dict_str(&dict, "cloud-artwork-url");
+        pl.cloud_artwork_token = plist_dict_str(&dict, "cloud-artwork-token");
+        pl.version_hash = plist_dict_str(&dict, "version-hash");
+        pl.motion_artwork_url = plist_dict_str(&dict, "motion-artwork-url");
+        pl.motion_preview_frame_url = plist_dict_str(&dict, "motion-preview-frame-url");
+        pl.motion_artwork_token = plist_dict_str(&dict, "motion-artwork-token");
+        pl.cover_artwork_recipe = plist_dict_str(&dict, "cover-artwork-recipe");
+        pl.group_sort_key = plist_dict_str(&dict, "group-sort-key");
     }
 }
 
@@ -5142,29 +5227,47 @@ mod tests {
 
     #[test]
     fn binary_plist_boma_populates_track_cloud_fields() {
-        let mut dict = plist::Dictionary::new();
-        dict.insert(
+        let mut dict_36 = plist::Dictionary::new();
+        dict_36.insert(
             "cloud-album-id".to_owned(),
             plist::Value::String("l.rush-permanent-waves".to_owned()),
         );
-        dict.insert(
+        dict_36.insert(
             "cloud-artist-id".to_owned(),
             plist::Value::String("r.rush".to_owned()),
         );
-        dict.insert(
+        dict_36.insert(
+            "cloud-artwork-url".to_owned(),
+            plist::Value::String("https://example.invalid/rush/pw.jpg".to_owned()),
+        );
+        dict_36.insert(
             "cloud-artwork-token".to_owned(),
             plist::Value::String("tok-spirit-of-radio".to_owned()),
         );
-        dict.insert(
+        dict_36.insert(
+            "cloud-artwork-color-values".to_owned(),
+            plist::Value::String(r#"{"bgColor":"112128"}"#.to_owned()),
+        );
+        dict_36.insert(
             "cloud-lyrics-token".to_owned(),
             plist::Value::String("lyr-freewill".to_owned()),
+        );
+
+        let mut dict_38 = plist::Dictionary::new();
+        dict_38.insert(
+            "cloud-universal-libray-id".to_owned(),
+            plist::Value::String("i.rush2112".to_owned()),
+        );
+        dict_38.insert(
+            "redownload-params".to_owned(),
+            plist::Value::String("sagaId=2112".to_owned()),
         );
 
         let track_item = TrackItem {
             header: TrackItemHeader::default(),
             bomas: vec![
-                make_binary_plist_boma(0x0036, &dict),
-                make_binary_plist_boma(0x0038, &dict),
+                make_binary_plist_boma(0x0036, &dict_36),
+                make_binary_plist_boma(0x0038, &dict_38),
             ],
         };
         for track in [
@@ -5177,11 +5280,24 @@ mod tests {
             );
             assert_eq!(track.cloud_artist_id.as_deref(), Some("r.rush"));
             assert_eq!(
+                track.cloud_artwork_url.as_deref(),
+                Some("https://example.invalid/rush/pw.jpg")
+            );
+            assert_eq!(
                 track.cloud_artwork_token.as_deref(),
                 Some("tok-spirit-of-radio")
             );
+            assert_eq!(
+                track.cloud_artwork_color_values.as_deref(),
+                Some(r#"{"bgColor":"112128"}"#)
+            );
             assert_eq!(track.cloud_lyrics.as_deref(), None);
             assert_eq!(track.cloud_lyrics_token.as_deref(), Some("lyr-freewill"));
+            assert_eq!(
+                track.cloud_universal_library_id.as_deref(),
+                Some("i.rush2112")
+            );
+            assert_eq!(track.redownload_params.as_deref(), Some("sagaId=2112"));
             assert!(!track.has_custom_lyrics);
             assert!(!track.has_pending_cloud_lyrics);
             assert!(!track.extra_strings.contains_key("0x0036_plist_artwork"));
@@ -5253,6 +5369,30 @@ mod tests {
             "cloud-artwork-url".to_owned(),
             plist::Value::String("https://example.invalid/rush/2112.jpg".to_owned()),
         );
+        dict.insert(
+            "version-hash".to_owned(),
+            plist::Value::String("deadbeef2112".to_owned()),
+        );
+        dict.insert(
+            "motion-artwork-url".to_owned(),
+            plist::Value::String("https://example.invalid/rush/2112.m3u8".to_owned()),
+        );
+        dict.insert(
+            "motion-preview-frame-url".to_owned(),
+            plist::Value::String("https://example.invalid/rush/2112-preview.jpg".to_owned()),
+        );
+        dict.insert(
+            "motion-artwork-token".to_owned(),
+            plist::Value::String("tok-motion-2112".to_owned()),
+        );
+        dict.insert(
+            "cover-artwork-recipe".to_owned(),
+            plist::Value::String(r#"{"version":"1.0"}"#.to_owned()),
+        );
+        dict.insert(
+            "group-sort-key".to_owned(),
+            plist::Value::String("02_replay_76".to_owned()),
+        );
         let pl_item = PlaylistItem {
             header: PlaylistItemHeader::default(),
             bomas: vec![make_binary_plist_boma(0x00CD, &dict)],
@@ -5266,7 +5406,58 @@ mod tests {
                 pl.cloud_artwork_url.as_deref(),
                 Some("https://example.invalid/rush/2112.jpg")
             );
+            assert_eq!(pl.version_hash.as_deref(), Some("deadbeef2112"));
+            assert_eq!(
+                pl.motion_artwork_url.as_deref(),
+                Some("https://example.invalid/rush/2112.m3u8")
+            );
+            assert_eq!(
+                pl.motion_preview_frame_url.as_deref(),
+                Some("https://example.invalid/rush/2112-preview.jpg")
+            );
+            assert_eq!(pl.motion_artwork_token.as_deref(), Some("tok-motion-2112"));
+            assert_eq!(
+                pl.cover_artwork_recipe.as_deref(),
+                Some(r#"{"version":"1.0"}"#)
+            );
+            assert_eq!(pl.group_sort_key.as_deref(), Some("02_replay_76"));
         }
+    }
+
+    #[test]
+    fn xml_plist_0x0038_extracts_universal_id_and_redownload_params() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+    <key>cloud-universal-library-id</key><string>i.rush-hemispheres</string>
+    <key>redownload-params</key><string>adamId=1440812345</string>
+</dict></plist>"#;
+        let boma = BomaSection {
+            header_size: 20,
+            total_size: 20,
+            subtype: 0x0038,
+            unk_16_end: crate::sections::Unknown::new(crate::sections::TailBytes::from([0u8; 4])),
+            payload: BomaPayload::RawStringUtf8 {
+                raw_bytes: xml.as_bytes().to_vec(),
+                text: xml.to_owned(),
+            },
+        };
+        let track = Track::from(&TrackItem {
+            header: TrackItemHeader::default(),
+            bomas: vec![boma],
+        });
+        assert_eq!(
+            track.cloud_universal_library_id.as_deref(),
+            Some("i.rush-hemispheres")
+        );
+        assert_eq!(
+            track.redownload_params.as_deref(),
+            Some("adamId=1440812345")
+        );
+        assert!(
+            !track
+                .extra_strings
+                .contains_key("0x0038_plist_redownload_params")
+        );
     }
 
     #[test]
