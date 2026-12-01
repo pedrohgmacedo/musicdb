@@ -5191,9 +5191,21 @@ mod tests {
                     .contains_key("0x0038_plist_redownload_params")
             );
         }
+    }
+
+    #[test]
+    fn track_custom_lyrics_combines_local_pending_and_downloaded_states() {
+        let mut dict = plist::Dictionary::new();
+        dict.insert(
+            "cloud-lyrics-token".to_owned(),
+            plist::Value::String("lyr-freewill".to_owned()),
+        );
 
         // Pending cloud lyrics (`itma[255] == 1`) with token-only plist sets both flags.
-        let mut pending_item = track_item.clone();
+        let mut pending_item = TrackItem {
+            header: TrackItemHeader::default(),
+            bomas: vec![make_binary_plist_boma(0x0036, &dict)],
+        };
         pending_item.header.has_pending_cloud_lyrics = 1;
         for track in [
             Track::from_raw_with_tz(&pending_item, 0),
