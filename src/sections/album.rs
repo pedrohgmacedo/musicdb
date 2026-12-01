@@ -87,8 +87,12 @@ pub struct AlbumItemHeader {
     pub unk_44_64: Unknown<[u8; 20]>,
     /// Offset 64..72: Secondary Album Persistent ID (often matches `album_persistent_id` if imported from iTunes, or 0).
     pub album_persistent_id_2: u64,
-    /// Offset 72..96: Unknown 24 bytes (byte `85` / `unk_72_96[13]` is a verified 100% bijection across `2024`–`2026` libraries: `2` iff `boma 0x0136` `catalog_album_genre` is present and `0` otherwise; remaining 23 bytes are always zero).
-    pub unk_72_96: Unknown<[u8; 24]>,
+    /// Offset 72..85: Unknown 13 bytes (all zeros across observed libraries).
+    pub unk_72_85: Unknown<[u8; 13]>,
+    /// Offset 85: Catalog album genre presence flag (`2` iff `boma 0x0136` catalog album genre is present, `0` otherwise; verified 100% across `2024`–`2026` libraries and sign-out/in).
+    pub catalog_genre_flag: u8,
+    /// Offset 86..96: Unknown 10 bytes (all zeros across observed libraries).
+    pub unk_86_96: Unknown<[u8; 10]>,
     /// Offset 96..100: Suggestion flag modified date (Apple timestamp).
     pub date_suggestion_flag_modified: AppleTimestamp,
     /// Offset 100..104: Most recent last-played date of any track in the album (Apple timestamp).
@@ -149,7 +153,8 @@ impl VisitUnknowns for AlbumItemHeader {
                 (self.unk_27, 27),
                 (self.unk_28, 28),
                 (self.unk_44_64, 44),
-                (self.unk_72_96, 72),
+                (self.unk_72_85, 72),
+                (self.unk_86_96, 86),
                 (?self.unk_128_136, 128),
                 (tail: self.unk_tail, tail_start),
             ]

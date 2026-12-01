@@ -1448,6 +1448,27 @@ fn check_album(c: &mut SanityCollector, album: &AlbumItem, ids: &LibraryIdIndex)
         );
     }
     check_suggestion_flag(c, "iama", "42..44", h.suggestion_flag, &ctx);
+    let has_catalog_genre_boma = album.bomas.iter().any(|b| b.subtype == 0x0136);
+    if !matches!(h.catalog_genre_flag, 0 | 2) {
+        c.check_state_value(
+            "iama",
+            "85",
+            "catalog_genre_flag",
+            h.catalog_genre_flag.to_string(),
+            &ctx,
+            None,
+        );
+    } else if (h.catalog_genre_flag == 2) != has_catalog_genre_boma {
+        c.check_mirror_mismatch(
+            "iama",
+            "85",
+            "catalog_genre_flag",
+            if has_catalog_genre_boma { "2" } else { "0" },
+            &h.catalog_genre_flag.to_string(),
+            &ctx,
+            None,
+        );
+    }
     check_album_mirrors_and_refs(c, h, ids, &ctx);
     if let Some(raw) = h.catalog_album_type
         && matches!(CatalogAlbumType::from(raw), CatalogAlbumType::Unknown(_))
@@ -2600,6 +2621,17 @@ fn check_playlist_states_mirrors_and_refs(
             );
         }
     }
+    if (h.is_cloud_synced_flag != 0) != (h.is_cloud_synced != 0) {
+        c.check_mirror_mismatch(
+            "lpma",
+            "213",
+            "is_cloud_synced_flag",
+            &h.is_cloud_synced.to_string(),
+            &h.is_cloud_synced_flag.to_string(),
+            ctx,
+            None,
+        );
+    }
     check_playlist_refs(c, h, ids, ctx);
 }
 
@@ -2650,11 +2682,12 @@ fn check_playlist_refs(
 
 fn check_playlist_header_fields(c: &mut SanityCollector, playlist: &PlaylistItem, ctx: &str) {
     let h = &playlist.header;
-    let bools: [(&str, &str, u8); 7] = [
+    let bools: [(&str, &str, u8); 8] = [
         ("44", "is_master_playlist", h.is_master_playlist),
         ("49", "is_folder", h.is_folder),
         ("190", "ownership_flags[0]", h.ownership_flags[0]),
         ("191", "ownership_flags[1]", h.ownership_flags[1]),
+        ("213", "is_cloud_synced_flag", h.is_cloud_synced_flag),
         ("222", "is_cloud_shared", h.is_cloud_shared),
         ("260", "is_subscribed_playlist", h.is_subscribed_playlist),
         (
@@ -4551,6 +4584,7 @@ mod tests {
         master.playlist_persistent_id_2 = 0x1234_5678_9ABC_DEF0;
         master.cloud_playlist_saga_id_1 = 0x0F43_650D;
         master.cloud_playlist_saga_id_2 = 0x0F43_650D;
+        master.is_cloud_synced_flag = 1;
         master.is_cloud_synced = 1;
         master.cloud_playlist_saga_id_3 = 0x0F43_650D;
         check_playlist_states_mirrors_and_refs(&mut c, &master, &ids, "lpma[5]");
@@ -4561,6 +4595,7 @@ mod tests {
         bad_pl.playlist_persistent_id = 0xBBBB;
         bad_pl.playlist_persistent_id_2 = 0xCCCC;
         bad_pl.cloud_playlist_saga_id_1 = 0x10;
+        bad_pl.is_cloud_synced_flag = 1;
         bad_pl.is_cloud_synced = 1;
         bad_pl.cloud_playlist_saga_id_3 = 0x99;
         bad_pl.parent_persistent_id = 0xAAAA;

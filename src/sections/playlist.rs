@@ -126,8 +126,10 @@ pub struct PlaylistItemHeader {
     pub cloud_playlist_saga_id_2: u64,
     /// Offset 204..212: Signed-in Apple Store account ID (`dsid`, matches `hfma.apple_store_account_id`; 0 on system playlists or signed-out libraries).
     pub apple_store_account_id: u64,
-    /// Offset 212..214: Unknown 2 bytes (verified 100% bijection across `2024`–`2026` libraries including offline creations and dynamic sign-out/in flips: byte `212` is always `0` and byte `213` is `1` iff `is_cloud_synced == 1`, `0` otherwise).
-    pub unk_212_214: Unknown<[u8; 2]>,
+    /// Offset 212: Unknown byte (`0` across observed libraries).
+    pub unk_212: Unknown<u8>,
+    /// Offset 213: Cloud playlist sync flag mirror (`1` iff `is_cloud_synced == 1`, `0` otherwise; verified 100% statically and dynamically across sign-out/in).
+    pub is_cloud_synced_flag: u8,
     /// Offset 214..218: Cloud playlist sync flag (`1` when synced to iCloud Music Library, `0` otherwise).
     pub is_cloud_synced: u32,
     /// Offset 218..222: Low 32-bit copy of iCloud Music Library Playlist `sagaId` (`cloud_playlist_saga_id_1`).
@@ -158,7 +160,7 @@ pub struct PlaylistItemHeader {
     pub artwork_source_kind: u32,
     /// Offset 300..304: Artwork cache state bitfield matching `itma[328]`, `iAma[100]`, and `isma[52]` (`0` = none, `2` = observed transiently on a smart playlist in a previously-synced library opened while signed out before reverting to `0`, `5` = cached cover-artwork-recipe `loc_type=4`, `8` = cached custom uploaded `source_kind=102` or catalog URL `loc_type=2` artwork, `10` = pending/unrendered recipe in `artwork.sqlite`).
     pub artwork_cache_state: u32,
-    /// Offset 304..308: Cloud publish / artwork generation date (UTC Apple timestamp).
+    /// Offset 304..308: Cloud playlist modification / publish date (UTC Apple timestamp; matches server `Playlist Items Modified Date` and `Name or Description Modified Date`).
     pub date_cloud_published: AppleTimestamp,
     /// Offset 308..312: Cloud share / visibility mode (`0` = private user playlist, `1` = subscribed personalized playlist e.g. Replay, `2` = subscribed catalog playlist, `4` = public shared user playlist on profile).
     pub cloud_share_mode: u32,
@@ -224,7 +226,7 @@ impl VisitUnknowns for PlaylistItemHeader {
                 (self.unk_142_174, 142),
                 (self.unk_186_flags, 186),
                 (self.unk_192, 192),
-                (self.unk_212_214, 212),
+                (self.unk_212, 212),
                 (self.unk_225_256, 225),
                 (self.unk_261, 261),
                 (self.unk_279, 279),
