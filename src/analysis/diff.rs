@@ -743,6 +743,12 @@ fn collect_track_flag_changes(ta: &Track, tb: &Track, changes: &mut Vec<String>)
     );
     cmp_hl_field(
         changes,
+        "has_pending_cloud_lyrics",
+        &ta.has_pending_cloud_lyrics,
+        &tb.has_pending_cloud_lyrics,
+    );
+    cmp_hl_field(
+        changes,
         "has_unsynced_local_changes",
         &ta.has_unsynced_local_changes,
         &tb.has_unsynced_local_changes,
@@ -790,6 +796,7 @@ fn collect_track_stat_changes(ta: &Track, tb: &Track, changes: &mut Vec<String>)
         &ta.custom_lyrics_hash,
         &tb.custom_lyrics_hash,
     );
+    cmp_hl_field(changes, "cloud_lyrics", &ta.cloud_lyrics, &tb.cloud_lyrics);
     cmp_hl_field(
         changes,
         "cloud_lyrics_token",

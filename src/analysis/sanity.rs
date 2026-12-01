@@ -1900,7 +1900,11 @@ fn check_track_booleans(c: &mut SanityCollector, track: &TrackItem, ctx: &str) {
             "has_playback_or_bounds_activity",
             h.has_playback_or_bounds_activity,
         ),
-        ("255", "has_custom_lyrics", h.has_custom_lyrics),
+        (
+            "255",
+            "has_pending_cloud_lyrics",
+            h.has_pending_cloud_lyrics,
+        ),
     ];
     for (offset, field, raw) in fields {
         c.check_bool("itma", offset, field, u32::from(raw), ctx, None);

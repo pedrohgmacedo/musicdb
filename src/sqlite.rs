@@ -245,6 +245,7 @@ fn create_tables(conn: &Connection) -> Result<()> {
             purchased INTEGER NOT NULL,
             has_custom_lyrics INTEGER NOT NULL,
             has_local_custom_lyrics INTEGER NOT NULL,
+            has_pending_cloud_lyrics INTEGER NOT NULL,
             has_unsynced_local_changes INTEGER NOT NULL,
             custom_lyrics_hash INTEGER,
             has_catalog_synced_lyrics INTEGER,
@@ -274,6 +275,7 @@ fn create_tables(conn: &Connection) -> Result<()> {
             cloud_album_id TEXT,
             cloud_artist_id TEXT,
             cloud_artwork_token TEXT,
+            cloud_lyrics TEXT,
             cloud_lyrics_token TEXT,
             content_rating INTEGER NOT NULL,
             content_advisory TEXT NOT NULL,
@@ -551,10 +553,10 @@ fn insert_artists(tx: &Transaction<'_>, lib: &Library) -> Result<()> {
 
 #[expect(
     clippy::too_many_lines,
-    reason = "full-row 137-column SQLite track binding"
+    reason = "full-row 139-column SQLite track binding"
 )]
 fn insert_tracks(tx: &Transaction<'_>, lib: &Library) -> Result<()> {
-    let placeholders: Vec<String> = (1..=137).map(|i| format!("?{i}")).collect();
+    let placeholders: Vec<String> = (1..=139).map(|i| format!("?{i}")).collect();
     let sql = format!(
         "INSERT INTO tracks (
             persistent_id, title, album, artist, album_artist, composer, genre,
@@ -577,7 +579,7 @@ fn insert_tracks(tx: &Transaction<'_>, lib: &Library) -> Result<()> {
             show_composer_in_all_views, use_work_and_movement,
             album_is_compilation, part_of_gapless_album, playlist_only, purchased,
             has_custom_lyrics, has_local_custom_lyrics,
-            has_unsynced_local_changes, custom_lyrics_hash,
+            has_pending_cloud_lyrics, has_unsynced_local_changes, custom_lyrics_hash,
             has_catalog_synced_lyrics, is_itunes_matched,
             is_apple_music_catalog, is_apple_digital_master,
             is_cloud_unavailable, is_available_in_catalog, audio_traits_raw,
@@ -587,7 +589,7 @@ fn insert_tracks(tx: &Transaction<'_>, lib: &Library) -> Result<()> {
             apple_music_store_artist_id, apple_music_store_album_artist_id,
             storefront_id, purchaser_email, purchaser_name, downloaded_status,
             downloaded_state, cloud_status, cloud_status_raw, cloud_album_id,
-            cloud_artist_id, cloud_artwork_token, cloud_lyrics_token,
+            cloud_artist_id, cloud_artwork_token, cloud_lyrics, cloud_lyrics_token,
             content_rating, content_advisory, media_kind, media_type,
             playback_start_ms, playback_stop_ms, play_count, true_play_count,
             skip_count, true_skip_count, date_added_utc, date_modified_utc,
@@ -684,6 +686,7 @@ fn insert_tracks(tx: &Transaction<'_>, lib: &Library) -> Result<()> {
             i32::from(t.purchased),
             i32::from(t.has_custom_lyrics),
             i32::from(t.has_local_custom_lyrics),
+            i32::from(t.has_pending_cloud_lyrics),
             i32::from(t.has_unsynced_local_changes),
             t.custom_lyrics_hash,
             t.has_catalog_synced_lyrics.map(i32::from),
@@ -713,6 +716,7 @@ fn insert_tracks(tx: &Transaction<'_>, lib: &Library) -> Result<()> {
             t.cloud_album_id,
             t.cloud_artist_id,
             t.cloud_artwork_token,
+            t.cloud_lyrics,
             t.cloud_lyrics_token,
             t.content_advisory.raw(),
             t.content_advisory.to_string(),

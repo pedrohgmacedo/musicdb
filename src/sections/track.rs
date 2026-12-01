@@ -189,8 +189,8 @@ pub struct TrackItemHeader {
     pub unk_252_254: Unknown<u16>,
     /// Offset 254: Cloud sync state (2 = synced to iCloud Music Library, 3 = purchased, 0 = unsynced local error).
     pub cloud_sync_state: u8,
-    /// Offset 255: Custom lyrics flag (1 = track has custom lyrics / `cloud-lyrics-token` in `boma 0x0036`, 0 = none).
-    pub has_custom_lyrics: u8,
+    /// Offset 255: Pending cloud custom lyrics download flag (`1` iff `boma 0x0036` carries `cloud-lyrics-token` while `cloud-lyrics` text is not yet cached locally, `0` once `cloud-lyrics` is present or when no cloud custom lyrics exist).
+    pub has_pending_cloud_lyrics: u8,
     /// Offset 256..272: Default Artwork UUID in `artwork.sqlite` (16 bytes).
     pub artwork_uuid: [u8; 16],
     /// Offset 272..280: Secondary Track Persistent ID (or 0).

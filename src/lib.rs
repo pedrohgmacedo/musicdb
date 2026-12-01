@@ -556,7 +556,7 @@ mod tests {
                 apple_store_account_id: 0,
                 unk_252_254: Unknown::new(0),
                 cloud_sync_state: 2,
-                has_custom_lyrics: 0,
+                has_pending_cloud_lyrics: 0,
                 artwork_uuid: [0x22; 16],
                 track_persistent_id_2: 0xDD00_0000_0000_0004,
                 title_sort_order: 1000,

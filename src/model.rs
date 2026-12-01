@@ -2559,10 +2559,12 @@ pub struct Track {
     pub playlist_only: bool,
     /// Whether the track was purchased from the iTunes Store.
     pub purchased: bool,
-    /// Whether custom lyrics exist for this track (`itma` offset 255).
+    /// Whether custom lyrics exist for this track (set locally via `itma` offset 44, cached in `boma 0x0036` `cloud-lyrics`, or pending download via `itma` offset 255).
     pub has_custom_lyrics: bool,
     /// Whether custom lyrics were set locally (`itma` offset 44).
     pub has_local_custom_lyrics: bool,
+    /// Whether iCloud custom lyrics are pending download (`itma` offset 255: `1` when `cloud-lyrics-token` is synced before `cloud-lyrics` text has been cached locally).
+    pub has_pending_cloud_lyrics: bool,
     /// Whether local metadata edits are pending iCloud sync (`itma` offset 46).
     pub has_unsynced_local_changes: bool,
     /// Checksum/hash of custom lyrics (`TrackNumerics` offset 124..128).
@@ -2613,7 +2615,9 @@ pub struct Track {
     pub cloud_artist_id: Option<String>,
     /// Cloud artwork token from `boma 0x0036` plist.
     pub cloud_artwork_token: Option<String>,
-    /// Cloud lyrics token from `boma 0x0036` plist.
+    /// Plain-text custom lyrics synced via iCloud (`cloud-lyrics` in `boma 0x0036` plist).
+    pub cloud_lyrics: Option<String>,
+    /// 64-character hex SHA-256 token for iCloud custom lyrics (`cloud-lyrics-token` in `boma 0x0036` plist).
     pub cloud_lyrics_token: Option<String>,
     /// Content advisory rating (`itma` offset 59).
     pub content_advisory: ContentRating,
@@ -3835,8 +3839,9 @@ impl Track {
             part_of_gapless_album: h.checkbox_part_of_gapless_album != 0,
             playlist_only: h.playlist_only != 0,
             purchased: h.cloud_sync_state == 3 || h.purchased_album_group != 0,
-            has_custom_lyrics: h.has_custom_lyrics != 0 || h.has_local_custom_lyrics != 0,
+            has_custom_lyrics: h.has_pending_cloud_lyrics != 0 || h.has_local_custom_lyrics != 0,
             has_local_custom_lyrics: h.has_local_custom_lyrics != 0,
+            has_pending_cloud_lyrics: h.has_pending_cloud_lyrics != 0,
             has_unsynced_local_changes: h.has_unsynced_local_changes != 0,
             cloud_saga_id,
             audio_traits: AudioTraits::from_bits_retain(h.audio_traits),
@@ -4267,7 +4272,11 @@ fn apply_track_cloud_plist(track: &mut Track, raw_bytes: &[u8]) {
         if let Some(v) = parsed.artwork_token.0 {
             track.cloud_artwork_token.get_or_insert(v);
         }
-        if let Some(v) = parsed.lyrics.0.or(parsed.lyrics_token.0) {
+        if let Some(v) = parsed.lyrics.0 {
+            track.cloud_lyrics.get_or_insert(v);
+            track.has_custom_lyrics = true;
+        }
+        if let Some(v) = parsed.lyrics_token.0 {
             track.cloud_lyrics_token.get_or_insert(v);
         }
     }
@@ -4293,9 +4302,12 @@ fn apply_track_cloud_plist(track: &mut Track, raw_bytes: &[u8]) {
                 .cloud_artwork_token
                 .get_or_insert_with(|| v.to_owned());
         }
+        if let Some(v) = dict.get("cloud-lyrics").and_then(plist::Value::as_string) {
+            track.cloud_lyrics.get_or_insert_with(|| v.to_owned());
+            track.has_custom_lyrics = true;
+        }
         if let Some(v) = dict
-            .get("cloud-lyrics")
-            .or_else(|| dict.get("cloud-lyrics-token"))
+            .get("cloud-lyrics-token")
             .and_then(plist::Value::as_string)
         {
             track.cloud_lyrics_token.get_or_insert_with(|| v.to_owned());
@@ -5043,10 +5055,9 @@ mod tests {
         );
         assert_eq!(track.cloud_artist_id.as_deref(), Some("r.geddy&alex&neil"));
         assert_eq!(track.cloud_artwork_token.as_deref(), Some("tok-yyz"));
-        assert_eq!(
-            track.cloud_lyrics_token.as_deref(),
-            Some("preferred-lyrics")
-        );
+        assert_eq!(track.cloud_lyrics.as_deref(), Some("preferred-lyrics"));
+        assert_eq!(track.cloud_lyrics_token.as_deref(), Some("fallback-token"));
+        assert!(track.has_custom_lyrics);
         assert!(!track.extra_strings.contains_key("0x0036_plist_artwork"));
 
         // Truncated plist must not commit partially-parsed fields.
@@ -5169,13 +5180,53 @@ mod tests {
                 track.cloud_artwork_token.as_deref(),
                 Some("tok-spirit-of-radio")
             );
+            assert_eq!(track.cloud_lyrics.as_deref(), None);
             assert_eq!(track.cloud_lyrics_token.as_deref(), Some("lyr-freewill"));
+            assert!(!track.has_custom_lyrics);
+            assert!(!track.has_pending_cloud_lyrics);
             assert!(!track.extra_strings.contains_key("0x0036_plist_artwork"));
             assert!(
                 !track
                     .extra_strings
                     .contains_key("0x0038_plist_redownload_params")
             );
+        }
+
+        // Pending cloud lyrics (`itma[255] == 1`) with token-only plist sets both flags.
+        let mut pending_item = track_item.clone();
+        pending_item.header.has_pending_cloud_lyrics = 1;
+        for track in [
+            Track::from_raw_with_tz(&pending_item, 0),
+            Track::from_owned_with_tz(pending_item, 0),
+        ] {
+            assert!(track.has_pending_cloud_lyrics);
+            assert!(track.has_custom_lyrics);
+            assert_eq!(track.cloud_lyrics, None);
+            assert_eq!(track.cloud_lyrics_token.as_deref(), Some("lyr-freewill"));
+        }
+
+        // Downloaded cloud lyrics (`cloud-lyrics` key) sets `has_custom_lyrics` even when `itma[255] == 0`.
+        dict.insert(
+            "cloud-lyrics".to_owned(),
+            plist::Value::String(
+                "If you choose not to decide, you still have made a choice".to_owned(),
+            ),
+        );
+        let downloaded_item = TrackItem {
+            header: TrackItemHeader::default(),
+            bomas: vec![make_binary_plist_boma(0x0036, &dict)],
+        };
+        for track in [
+            Track::from_raw_with_tz(&downloaded_item, 0),
+            Track::from_owned_with_tz(downloaded_item, 0),
+        ] {
+            assert!(!track.has_pending_cloud_lyrics);
+            assert!(track.has_custom_lyrics);
+            assert_eq!(
+                track.cloud_lyrics.as_deref(),
+                Some("If you choose not to decide, you still have made a choice")
+            );
+            assert_eq!(track.cloud_lyrics_token.as_deref(), Some("lyr-freewill"));
         }
     }
 
