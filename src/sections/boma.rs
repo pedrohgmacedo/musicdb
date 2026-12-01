@@ -522,18 +522,83 @@ impl BinRead for BomaSection {
     }
 }
 
+/// Returns `true` for `boma` subtypes that Apple encodes as a 16-byte-header [`BomaStringSection`].
+///
+/// Dispatching explicitly on `boma.subtype` rather than globally sniffing arbitrary payloads prevents
+/// undocumented binary `boma`s (such as `0x01F6` or `0x01FF`) from ever being misclassified as strings.
+const fn is_string_section_subtype(subtype: u32) -> bool {
+    matches!(
+        subtype,
+        0x0002 // title
+            | 0x0003 // album
+            | 0x0004 // artist
+            | 0x0005 // genre
+            | 0x0006 // kind
+            | 0x0007 // equalizer
+            | 0x0008 // comments
+            | 0x000B // file_url (UTF-8)
+            | 0x000C // composer
+            | 0x000E // grouping
+            | 0x0010 // extended_text_10
+            | 0x0012 // episode_description
+            | 0x0013 // extended_text_13
+            | 0x0016 // episode_synopsis
+            | 0x0018 // series_title
+            | 0x0019 // episode_number
+            | 0x001B // album_artist
+            | 0x001C // content_rating_str
+            | 0x001D // plist_asset_info (UTF-8 wrapped in BomaStringSection)
+            | 0x001E // sort_title
+            | 0x001F // sort_album
+            | 0x0020 // sort_artist
+            | 0x0021 // sort_album_artist
+            | 0x0022 // sort_composer
+            | 0x002B // isrc
+            | 0x002E // copyright
+            | 0x0033 // series_synopsis
+            | 0x0034 // itunes_store_flavor
+            | 0x003B // purchaser_email
+            | 0x003C // purchaser_name
+            | 0x003F // work_name
+            | 0x0040 // movement_name
+            | 0x0043 // legacy_file_path
+            | 0x0053 // sort_show
+            | 0x00C8 // playlist_name
+            | 0x012C // album_title
+            | 0x012D // album_artist_12d
+            | 0x012E // album_artist_12e
+            | 0x012F // series_title_12f
+            | 0x0133 // cloud_album_id
+            | 0x0134 // album_editorial_notes
+            | 0x0136 // catalog_album_genre
+            | 0x0190 // artist_name
+            | 0x0191 // sort_artist_name
+            | 0x0193 // cloud_artist_id
+            | 0x01F4 // cloud_sync_session_id
+            | 0x01F8 // media_folder_uri
+            | 0x01FE // cloud_library_id
+            | 0x0201 // library_view_version_vector
+            | 0x02BE // app_song_title
+            | 0x02BF // app_song_artist
+            | 0x0320 // social_profile_id
+            | 0x0321 // social_profile_name
+            | 0x0322 // social_profile_handle
+            | 0x0323 // social_profile_avatar_id
+            | 0x0324 // social_profile_avatar_url
+    )
+}
+
 fn read_boma_payload<R: Read + Seek>(
     reader: &mut R,
     subtype: u32,
     payload_len: usize,
 ) -> BinResult<BomaPayload> {
-    const STACK_IPFA_CAP: usize = 128;
-
     let payload_pos = reader.stream_position()?;
 
-    // Fast path 1: fixed-header structured subtypes read directly from `reader` (zero Vec allocation
-    // for standard sizes; forward-compatible trailing bytes preserved in `unk_tail`).
+    // Dispatch strictly on the explicit `boma.subtype` wire tag rather than globally sniffing bytes.
     match subtype {
+        // Fixed-header structured subtypes (zero Vec allocation for standard sizes; forward-compatible
+        // trailing bytes preserved in `unk_tail`).
         0x0001 if payload_len >= 364 => {
             let mut val = TrackNumerics::read_le(reader)?;
             if let Some(tail_len) = payload_len.checked_sub(364)
@@ -541,7 +606,7 @@ fn read_boma_payload<R: Read + Seek>(
             {
                 val.unk_tail = Unknown::new(TailBytes::read_exact_len(reader, tail_len)?);
             }
-            return Ok(BomaPayload::TrackNumerics(Box::new(val)));
+            Ok(BomaPayload::TrackNumerics(Box::new(val)))
         }
         0x0017 if payload_len >= 52 => {
             let mut val = TrackPlaysSkips::read_le(reader)?;
@@ -550,7 +615,7 @@ fn read_boma_payload<R: Read + Seek>(
             {
                 val.unk_tail = Unknown::new(TailBytes::read_exact_len(reader, tail_len)?);
             }
-            return Ok(BomaPayload::TrackPlaysSkips(val));
+            Ok(BomaPayload::TrackPlaysSkips(val))
         }
         0x0024 if payload_len >= 84 => {
             let mut val = VideoInfo::read_le(reader)?;
@@ -559,7 +624,7 @@ fn read_boma_payload<R: Read + Seek>(
             {
                 val.unk_tail = Unknown::new(TailBytes::read_exact_len(reader, tail_len)?);
             }
-            return Ok(BomaPayload::VideoInfo(Box::new(val)));
+            Ok(BomaPayload::VideoInfo(Box::new(val)))
         }
         0x00CA if payload_len >= 112 => {
             let mut val = SmartPlaylistOptions::read_le(reader)?;
@@ -568,27 +633,45 @@ fn read_boma_payload<R: Read + Seek>(
             {
                 val.unk_tail = Unknown::new(TailBytes::read_exact_len(reader, tail_len)?);
             }
-            return Ok(BomaPayload::SmartPlaylistOptions(Box::new(val)));
+            Ok(BomaPayload::SmartPlaylistOptions(Box::new(val)))
         }
-        // Known raw binary `plma` subtypes: bypass `BomaStringSection` heuristic detection so
-        // binary headers whose leading words happen to match `(1|2, payload_len - 16)` are never
-        // misclassified as structured strings.
-        // - `0x01F6` (20 B): raw binary library instance blob (`[0x00, 0x01, 0x00, <17 unique bytes>]`;
-        //   present even on brand-new offline libraries and stable across sign-out/in).
-        // - `0x01FF` (44 B): library persistent ID reference (`0..4 = 1u32`, `4..8 = 0u32`,
-        //   `8..16 = plma.library_persistent_id`, `16..24 = plma.library_persistent_id_2` (`0` on fresh
-        //   libraries), `24..44 = [0; 20]`).
-        // Note: `0x01F4` (`cloud_sync_session_id`) and `0x01FE` (`cloud_library_id`) are standard
-        // UTF-16LE `BomaStringSection` payloads (32 lowercase hex chars) and parse via the string path.
-        0x01F6 | 0x01FF => {
-            let mut raw_bytes = vec![0u8; payload_len];
-            reader.read_exact(&mut raw_bytes)?;
-            return Ok(BomaPayload::Unknown { subtype, raw_bytes });
+        // Magic-tagged structured subtypes (`SLst`, `ipfa`, `IPfa`).
+        0x00C9 | 0x00CE | 0x00DA => {
+            read_magic_structured_boma(reader, subtype, payload_len, payload_pos)
         }
-        _ => {}
+        // Known 16-byte-header structured string subtypes.
+        s if is_string_section_subtype(s) => read_boma_string_section(reader, subtype, payload_len),
+        // Known CFPropertyList subtypes (XML UTF-8 in <= v22, `bplist00` binary plist in >= v23.1).
+        0x0036 | 0x0038 | 0x00CD | 0x0135 | 0x0192 | 0x02BC | 0x03CC => {
+            read_boma_plist_payload(reader, subtype, payload_len)
+        }
+        // Known path / macOS bookmark subtypes (macOS `book` vs Windows raw UTF-8 / UTF-16LE).
+        0x0042 | 0x01FC | 0x01FD | 0x0200 => read_boma_path_payload(reader, subtype, payload_len),
+        // All other / undocumented binary subtypes (including `0x01F6`, `0x01FF`, and future subtypes):
+        // preserve losslessly as `Unknown` without sniffing payload bytes.
+        _ => read_boma_unknown(reader, subtype, payload_len),
     }
+}
 
-    // Fast path 2: small stack-buffered `ipfa` (68 B) / `IPfa` (32 B) playlist items (zero Vec allocation).
+fn read_boma_unknown<R: Read>(
+    reader: &mut R,
+    subtype: u32,
+    payload_len: usize,
+) -> BinResult<BomaPayload> {
+    let mut raw_bytes = vec![0u8; payload_len];
+    reader.read_exact(&mut raw_bytes)?;
+    Ok(BomaPayload::Unknown { subtype, raw_bytes })
+}
+
+fn read_magic_structured_boma<R: Read>(
+    reader: &mut R,
+    subtype: u32,
+    payload_len: usize,
+    payload_pos: u64,
+) -> BinResult<BomaPayload> {
+    const STACK_IPFA_CAP: usize = 128;
+
+    // Fast path: small stack-buffered `ipfa` (68 B) / `IPfa` (32 B) playlist items (zero Vec alloc).
     if matches!(subtype, 0x00CE if (52..=STACK_IPFA_CAP).contains(&payload_len))
         || matches!(subtype, 0x00DA if (24..=STACK_IPFA_CAP).contains(&payload_len))
     {
@@ -598,29 +681,25 @@ fn read_boma_payload<R: Read + Seek>(
             if let Some(structured) = parse_structured_boma_payload(subtype, slice, payload_pos)? {
                 return Ok(structured);
             }
-            return Ok(parse_unstructured_boma_payload(subtype, slice.to_vec()));
+            return Ok(BomaPayload::Unknown {
+                subtype,
+                raw_bytes: slice.to_vec(),
+            });
         }
     }
 
-    // Rare variable-length structured payloads (`SLst`, oversized `ipfa`/`IPfa`).
-    if matches!(subtype, 0x00C9 | 0x00CE | 0x00DA) {
-        let mut payload_bytes = vec![0u8; payload_len];
-        reader.read_exact(&mut payload_bytes)?;
-        if let Some(structured) =
-            parse_structured_boma_payload(subtype, &payload_bytes, payload_pos)?
-        {
-            return Ok(structured);
-        }
-        return Ok(parse_unstructured_boma_payload(subtype, payload_bytes));
+    let mut payload_bytes = vec![0u8; payload_len];
+    reader.read_exact(&mut payload_bytes)?;
+    if let Some(structured) = parse_structured_boma_payload(subtype, &payload_bytes, payload_pos)? {
+        return Ok(structured);
     }
-
-    read_boma_string_or_unstructured(reader, subtype, payload_len)
+    Ok(BomaPayload::Unknown {
+        subtype,
+        raw_bytes: payload_bytes,
+    })
 }
 
 fn parse_boma_string_header(bytes: &[u8], payload_len: usize) -> Option<(u32, u32, u32, u32)> {
-    if bytes.get(0..4) == Some(b"book") {
-        return None;
-    }
     let encoding = read_u32_le(bytes, 0)?;
     let string_byte_len = read_u32_le(bytes, 4)?;
     let parent_subtype_counter = read_u32_le(bytes, 8)?;
@@ -657,13 +736,13 @@ fn build_boma_string_section(
     })
 }
 
-fn read_boma_string_or_unstructured<R: Read>(
+fn read_boma_string_section<R: Read>(
     reader: &mut R,
     subtype: u32,
     payload_len: usize,
 ) -> BinResult<BomaPayload> {
-    // Fast path 3: peek the 16-byte `BomaStringSection` header on the stack so `raw_string_bytes`
-    // is allocated once and read directly without an intermediate `payload_bytes` copy.
+    // Peek the 16-byte `BomaStringSection` header on the stack so `raw_string_bytes` is allocated
+    // once and read directly without an intermediate `payload_bytes` copy.
     if payload_len >= 16 {
         let mut head = [0u8; 16];
         reader.read_exact(&mut head)?;
@@ -673,19 +752,77 @@ fn read_boma_string_or_unstructured<R: Read>(
             return Ok(build_boma_string_section(str_header, raw_string_bytes));
         }
 
-        let mut payload_bytes = vec![0u8; payload_len];
-        if let Some(dst_head) = payload_bytes.get_mut(..16) {
+        let mut raw_bytes = vec![0u8; payload_len];
+        if let Some(dst_head) = raw_bytes.get_mut(..16) {
             dst_head.copy_from_slice(&head);
         }
-        if let Some(dst_tail) = payload_bytes.get_mut(16..) {
+        if let Some(dst_tail) = raw_bytes.get_mut(16..) {
             reader.read_exact(dst_tail)?;
         }
-        return Ok(parse_unstructured_boma_payload(subtype, payload_bytes));
+        return Ok(BomaPayload::Unknown { subtype, raw_bytes });
     }
 
+    read_boma_unknown(reader, subtype, payload_len)
+}
+
+fn read_boma_plist_payload<R: Read>(
+    reader: &mut R,
+    subtype: u32,
+    payload_len: usize,
+) -> BinResult<BomaPayload> {
     let mut payload_bytes = vec![0u8; payload_len];
     reader.read_exact(&mut payload_bytes)?;
-    Ok(parse_unstructured_boma_payload(subtype, payload_bytes))
+    // Scoped CFPropertyList format check: Apple writes either XML UTF-8 (<= v22) or `bplist00` (>= v23.1).
+    if payload_bytes.starts_with(b"bplist00") {
+        return Ok(BomaPayload::BinaryPlist {
+            subtype,
+            raw_bytes: payload_bytes,
+        });
+    }
+    let text = String::from_utf8_lossy(&payload_bytes).into_owned();
+    Ok(BomaPayload::RawStringUtf8 {
+        text,
+        raw_bytes: payload_bytes,
+    })
+}
+
+fn read_boma_path_payload<R: Read>(
+    reader: &mut R,
+    subtype: u32,
+    payload_len: usize,
+) -> BinResult<BomaPayload> {
+    let mut payload_bytes = vec![0u8; payload_len];
+    reader.read_exact(&mut payload_bytes)?;
+    // Scoped platform format check: macOS writes `book` bookmark aliases, while Windows writes
+    // raw UTF-8 (`0x01FC`) or UTF-16LE (`0x01FD`, `0x0200`) filesystem paths.
+    if payload_bytes.len() >= 8 && payload_bytes.get(0..4) == Some(b"book") {
+        let (extracted_path, components) = parse_book_components(&payload_bytes);
+        return Ok(BomaPayload::Book {
+            extracted_path,
+            components,
+            raw_bytes: payload_bytes,
+        });
+    }
+    match subtype {
+        0x01FC => {
+            let text = String::from_utf8_lossy(&payload_bytes).into_owned();
+            Ok(BomaPayload::RawStringUtf8 {
+                text,
+                raw_bytes: payload_bytes,
+            })
+        }
+        0x01FD | 0x0200 if payload_bytes.len().is_multiple_of(2) => {
+            let text = decode_utf16le(&payload_bytes);
+            Ok(BomaPayload::RawStringUtf16Le {
+                text,
+                raw_bytes: payload_bytes,
+            })
+        }
+        _ => Ok(BomaPayload::Unknown {
+            subtype,
+            raw_bytes: payload_bytes,
+        }),
+    }
 }
 
 fn parse_structured_boma_payload(
@@ -743,55 +880,6 @@ fn parse_structured_boma_payload(
         _ => None,
     };
     Ok(parsed)
-}
-
-fn parse_unstructured_boma_payload(subtype: u32, payload_bytes: Vec<u8>) -> BomaPayload {
-    // Check if it's a macOS `book` structure
-    if payload_bytes.len() >= 8 && payload_bytes.get(0..4) == Some(b"book") {
-        let (extracted_path, components) = parse_book_components(&payload_bytes);
-        return BomaPayload::Book {
-            extracted_path,
-            components,
-            raw_bytes: payload_bytes,
-        };
-    }
-
-    if let Some(str_header) = parse_boma_string_header(&payload_bytes, payload_bytes.len())
-        && let Some(raw_slice) = payload_bytes.get(16..)
-    {
-        return build_boma_string_section(str_header, raw_slice.to_vec());
-    }
-
-    if payload_bytes.starts_with(b"bplist00") {
-        return BomaPayload::BinaryPlist {
-            subtype,
-            raw_bytes: payload_bytes,
-        };
-    }
-
-    // Check known Raw String subtypes
-    match subtype {
-        0x0036 | 0x0038 | 0x00CD | 0x0192 | 0x01FC | 0x02BC | 0x03CC => {
-            let text = String::from_utf8_lossy(&payload_bytes).into_owned();
-            return BomaPayload::RawStringUtf8 {
-                text,
-                raw_bytes: payload_bytes,
-            };
-        }
-        0x01FD | 0x0200 if payload_bytes.len().is_multiple_of(2) => {
-            let text = decode_utf16le(&payload_bytes);
-            return BomaPayload::RawStringUtf16Le {
-                text,
-                raw_bytes: payload_bytes,
-            };
-        }
-        _ => {}
-    }
-
-    BomaPayload::Unknown {
-        subtype,
-        raw_bytes: payload_bytes,
-    }
 }
 
 fn decode_utf16le(bytes: &[u8]) -> String {
@@ -946,7 +1034,7 @@ mod tests {
         raw.extend_from_slice(b"boma");
         raw.extend_from_slice(&20u32.to_le_bytes());
         raw.extend_from_slice(&total_size.to_le_bytes());
-        raw.extend_from_slice(&0x0099u32.to_le_bytes());
+        raw.extend_from_slice(&0x0002u32.to_le_bytes()); // known string subtype (title)
         raw.extend_from_slice(&[0u8; 4]);
         raw.extend_from_slice(&payload);
 
@@ -955,6 +1043,51 @@ mod tests {
         let mut out = Cursor::new(Vec::new());
         parsed.write_le(&mut out).expect("round-trip boma");
         assert_eq!(out.into_inner(), raw);
+    }
+
+    #[test]
+    fn unknown_boma_subtype_is_never_sniffed_as_string_plist_or_book() {
+        let wrap_unknown = |payload: &[u8]| -> Vec<u8> {
+            let total_size = u32::try_from(20 + payload.len()).expect("total_size");
+            let mut raw = Vec::with_capacity(20 + payload.len());
+            raw.extend_from_slice(b"boma");
+            raw.extend_from_slice(&20u32.to_le_bytes());
+            raw.extend_from_slice(&total_size.to_le_bytes());
+            raw.extend_from_slice(&0x0099u32.to_le_bytes()); // unknown subtype
+            raw.extend_from_slice(&[0u8; 4]);
+            raw.extend_from_slice(payload);
+            raw
+        };
+
+        // 1. Mimics a valid UTF-16LE BomaStringSection header (`encoding = 1, len = 8`)
+        let mut fake_str = Vec::new();
+        fake_str.extend_from_slice(&1u32.to_le_bytes());
+        fake_str.extend_from_slice(&8u32.to_le_bytes());
+        fake_str.extend_from_slice(&0u32.to_le_bytes());
+        fake_str.extend_from_slice(&0u32.to_le_bytes());
+        fake_str.extend_from_slice(b"R\0u\0s\0h\0");
+
+        // 2. Mimics a binary plist prefix (`bplist00...`)
+        let fake_bplist = b"bplist00\x00\x00\x00\x00".to_vec();
+
+        // 3. Mimics a macOS `book` bookmark prefix (`book...`)
+        let fake_book = b"book\x00\x00\x00\x00\x00\x00\x00\x00".to_vec();
+
+        for payload in [fake_str, fake_bplist, fake_book] {
+            let raw = wrap_unknown(&payload);
+            let parsed = BomaSection::read_le(&mut Cursor::new(&raw)).expect("parse unknown boma");
+            assert!(
+                matches!(
+                    &parsed.payload,
+                    BomaPayload::Unknown { subtype: 0x0099, raw_bytes } if raw_bytes == &payload
+                ),
+                "unknown subtype must not be globally sniffed; got {:?}",
+                parsed.payload
+            );
+            let mut out = Cursor::new(Vec::new());
+            parsed.write_le(&mut out).expect("round-trip unknown boma");
+            assert_eq!(out.into_inner(), raw);
+        }
     }
 
     fn append_book_record(data: &mut Vec<u8>, data_type: u32, payload: &[u8]) -> u32 {
