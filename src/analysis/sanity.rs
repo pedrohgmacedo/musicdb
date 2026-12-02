@@ -3134,12 +3134,7 @@ fn check_slst_relative_rule(
             subcontext: Some(sub.to_string()),
         });
     }
-    let unit = match args.arg_2 {
-        86_400 | 1 => RelativeTimeUnit::Days,
-        604_800 | 2 => RelativeTimeUnit::Weeks,
-        2_628_000 | 3 => RelativeTimeUnit::Months,
-        other => RelativeTimeUnit::Unknown(other),
-    };
+    let unit = RelativeTimeUnit::from(args.arg_2);
     if matches!(unit, RelativeTimeUnit::Unknown(_)) {
         c.check_enum_fallthrough(
             "SmartPlaylistRuleArguments",

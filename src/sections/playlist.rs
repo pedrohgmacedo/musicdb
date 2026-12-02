@@ -355,7 +355,7 @@ pub struct SmartPlaylistOptions {
     pub is_genius: u8,
     /// Offset 15: Unknown byte.
     pub unk_15: Unknown<u8>,
-    /// Offset 16: Unknown byte (`7` / `0x07` on standard smart playlists — including `limit_selection_method == 0x15` recently added, falsifying a mirror of `limit_selection_method`; `123` / `0x7B` on `"Favourite Songs"`).
+    /// Offset 16: Unknown byte (`7` / `0x07` on every non-`"Favourite Songs"` smart playlist and folder — including `limit_selection_method == 0x15` recently added, `0x19` most played, and `0x1A` recently played; `123` / `0x7B` exclusively on `"Favourite Songs"`, matching its `limit_selection_method == 0x7B`; candidate secondary/default sort-column ID vs. bitflag pending sweep).
     pub unk_16: Unknown<u8>,
     /// Offset 17..112: Remaining 95 bytes.
     pub unk_17_112: Unknown<[u8; 95]>,
@@ -841,7 +841,7 @@ impl SmartPlaylistRule {
             0x09 => "Kind",
             0x0A => "Date Modified",
             0x0B => "Track Number",
-            0x0C | 0x1C => "Size",
+            0x0C => "Size",
             0x0D => "Time",
             0x0E => "Comments",
             0x10 => "Date Added",
@@ -859,7 +859,6 @@ impl SmartPlaylistRule {
             0x29 => "Purchased",
             0x36 => "Description",
             0x37 => "Category",
-            0x39 | 0x5A => "Album Rating",
             0x3C => "Media Kind",
             0x44 => "Skips",
             0x45 => "Last Skipped",
@@ -871,11 +870,12 @@ impl SmartPlaylistRule {
             0x52 => "Sort Composer",
             0x53 => "Sort Show",
             0x59 => "Video Rating",
+            0x5A => "Album Rating",
             0x85 => "Location",
             0x86 => "Cloud Status",
             0x9A => "Favorite",
             0x9C => "Album Favorite",
-            0x9E | 0x9F => "Work",
+            0x9F => "Work",
             0xA0 => "Movement Name",
             0xA1 => "Movement Number",
             0xA4 => "Has Video",

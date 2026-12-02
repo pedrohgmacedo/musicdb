@@ -1298,13 +1298,13 @@ pub enum DistinguishedPlaylistKind {
     MusicVideos,
     /// `48`: Classical Music system playlist.
     ClassicalMusic,
-    /// `49` / `61`: Favourite Songs system playlist.
+    /// `61`: Favourite Songs system playlist.
     FavoriteSongs,
     /// `63`: Internal `Hidden Cloud PlaylistOnly Tracks` container.
     HiddenCloudPlaylistOnlyTracks,
     /// `64`: TV & Movies system playlist.
     TvAndMovies,
-    /// `65` / `66`: Downloaded music system playlist.
+    /// `65`: Downloaded music system playlist.
     Downloaded,
     /// Any other raw distinguished kind value.
     Other(u16),
@@ -1357,10 +1357,10 @@ impl From<u16> for DistinguishedPlaylistKind {
             44 => Self::RecentlyAdded,
             47 => Self::MusicVideos,
             48 => Self::ClassicalMusic,
-            49 | 61 => Self::FavoriteSongs,
+            61 => Self::FavoriteSongs,
             63 => Self::HiddenCloudPlaylistOnlyTracks,
             64 => Self::TvAndMovies,
-            65 | 66 => Self::Downloaded,
+            65 => Self::Downloaded,
             other => Self::Other(other),
         }
     }
@@ -1670,7 +1670,7 @@ pub enum SmartField {
     DateModified,
     /// `0x0B`: Track number on disc.
     TrackNumber,
-    /// `0x0C` / `0x1C`: File size.
+    /// `0x0C`: File size.
     Size,
     /// `0x0D`: Track duration.
     Time,
@@ -1706,7 +1706,7 @@ pub enum SmartField {
     Description,
     /// `0x37`: Category text.
     Category,
-    /// `0x39` / `0x5A`: Album star rating.
+    /// `0x5A`: Album star rating.
     AlbumRating,
     /// `0x3C`: Media kind bitmask.
     MediaKind,
@@ -1738,7 +1738,7 @@ pub enum SmartField {
     Favorite,
     /// `0x9C`: Album favorite / suggest-less flag.
     AlbumFavorite,
-    /// `0x9E` / `0x9F`: Classical work name.
+    /// `0x9F`: Classical work name.
     Work,
     /// `0xA0`: Classical movement name.
     MovementName,
@@ -1763,7 +1763,7 @@ impl From<u32> for SmartField {
             0x09 => Self::Kind,
             0x0A => Self::DateModified,
             0x0B => Self::TrackNumber,
-            0x0C | 0x1C => Self::Size,
+            0x0C => Self::Size,
             0x0D => Self::Time,
             0x0E => Self::Comments,
             0x10 => Self::DateAdded,
@@ -1781,7 +1781,6 @@ impl From<u32> for SmartField {
             0x29 => Self::Purchased,
             0x36 => Self::Description,
             0x37 => Self::Category,
-            0x39 | 0x5A => Self::AlbumRating,
             0x3C => Self::MediaKind,
             0x44 => Self::Skips,
             0x45 => Self::LastSkipped,
@@ -1793,11 +1792,12 @@ impl From<u32> for SmartField {
             0x52 => Self::SortComposer,
             0x53 => Self::SortShow,
             0x59 => Self::VideoRating,
+            0x5A => Self::AlbumRating,
             0x85 => Self::Location,
             0x86 => Self::CloudStatus,
             0x9A => Self::Favorite,
             0x9C => Self::AlbumFavorite,
-            0x9E | 0x9F => Self::Work,
+            0x9F => Self::Work,
             0xA0 => Self::MovementName,
             0xA1 => Self::MovementNumber,
             0xA4 => Self::HasVideo,
@@ -1999,6 +1999,17 @@ pub enum RelativeTimeUnit {
     Months,
     /// Unrecognized raw unit value.
     Unknown(i64),
+}
+
+impl From<i64> for RelativeTimeUnit {
+    fn from(seconds_per_unit: i64) -> Self {
+        match seconds_per_unit {
+            86_400 => Self::Days,
+            604_800 => Self::Weeks,
+            2_628_000 => Self::Months,
+            other => Self::Unknown(other),
+        }
+    }
 }
 
 impl fmt::Display for RelativeTimeUnit {
@@ -4794,12 +4805,7 @@ fn decode_smart_rule_arguments(
         } else {
             0
         };
-        let unit = match args.arg_2 {
-            86_400 | 1 => RelativeTimeUnit::Days,
-            604_800 | 2 => RelativeTimeUnit::Weeks,
-            2_628_000 | 3 => RelativeTimeUnit::Months,
-            other => RelativeTimeUnit::Unknown(other),
-        };
+        let unit = RelativeTimeUnit::from(args.arg_2);
         return SmartRuleValue::RelativeTime {
             amount,
             unit,
@@ -5058,9 +5064,8 @@ fn decode_sort_field_value(v: &plist::Value) -> Option<String> {
     } else {
         v.as_signed_integer().map(|code| match code {
             0 => "PlaylistOrder".to_owned(),
-            102 => "AlbumByArtist".to_owned(),
-            104 => "Artist".to_owned(),
-            106 => "Title".to_owned(),
+            102 => "Title".to_owned(),
+            106 => "Artist".to_owned(),
             117 => "Album".to_owned(),
             1027 => "CloudOrArtist".to_owned(),
             25_001 => "Custom".to_owned(),
@@ -6069,5 +6074,98 @@ mod tests {
             mismatch.date_released,
             AppleTimestamp::new(3_000_000_000).to_utc()
         );
+    }
+
+    #[test]
+    fn decode_sort_field_value_matches_verified_plist_codes() {
+        assert_eq!(
+            decode_sort_field_value(&plist::Value::Integer(102.into())).as_deref(),
+            Some("Title")
+        );
+        assert_eq!(
+            decode_sort_field_value(&plist::Value::Integer(106.into())).as_deref(),
+            Some("Artist")
+        );
+        assert_eq!(
+            decode_sort_field_value(&plist::Value::Integer(104.into())).as_deref(),
+            Some("SortField(104)")
+        );
+    }
+
+    #[test]
+    fn smart_field_and_section_field_name_parity_without_unverified_aliases() {
+        // Verified Apple Music field IDs stay mapped.
+        assert_eq!(SmartField::from(0x0C), SmartField::Size);
+        assert_eq!(SmartField::from(0x5A), SmartField::AlbumRating);
+        assert_eq!(SmartField::from(0x9F), SmartField::Work);
+
+        // Unverified speculative first-commit OR aliases must surface as Unknown, not shadow real IDs.
+        assert_eq!(SmartField::from(0x1C), SmartField::Unknown(0x1C));
+        assert_eq!(SmartField::from(0x39), SmartField::Unknown(0x39));
+        assert_eq!(SmartField::from(0x9E), SmartField::Unknown(0x9E));
+
+        // Unverified DistinguishedPlaylistKind aliases must surface as Other.
+        assert_eq!(
+            DistinguishedPlaylistKind::from(61),
+            DistinguishedPlaylistKind::FavoriteSongs
+        );
+        assert_eq!(
+            DistinguishedPlaylistKind::from(65),
+            DistinguishedPlaylistKind::Downloaded
+        );
+        assert_eq!(
+            DistinguishedPlaylistKind::from(49),
+            DistinguishedPlaylistKind::Other(49)
+        );
+        assert_eq!(
+            DistinguishedPlaylistKind::from(66),
+            DistinguishedPlaylistKind::Other(66)
+        );
+
+        // RelativeTimeUnit only decodes proven raw second counts.
+        let rel = |arg_2: i64| {
+            let rule = make_arg_rule(
+                0x17,
+                0x0000_0200,
+                crate::sections::SmartPlaylistRuleArguments {
+                    arg_1: -7,
+                    arg_2,
+                    ..Default::default()
+                },
+            );
+            match decode_smart_rule(&rule) {
+                SmartRuleNode::Condition(SmartCondition {
+                    value: SmartRuleValue::RelativeTime { unit, .. },
+                    ..
+                }) => unit,
+                other => panic!("unexpected rule node: {other:?}"),
+            }
+        };
+        assert_eq!(rel(86_400), RelativeTimeUnit::Days);
+        assert_eq!(rel(604_800), RelativeTimeUnit::Weeks);
+        assert_eq!(rel(2_628_000), RelativeTimeUnit::Months);
+        assert_eq!(rel(1), RelativeTimeUnit::Unknown(1));
+        assert_eq!(rel(2), RelativeTimeUnit::Unknown(2));
+        assert_eq!(rel(3), RelativeTimeUnit::Unknown(3));
+
+        // Parity between SmartField::from(id) and SmartPlaylistRule::field_name() across 0x01..=0xFF.
+        for id in 1u32..=0xFF {
+            let rule = SmartPlaylistRule {
+                field_id: id,
+                comparison_method: 0,
+                is_nested_rule_group: 0,
+                unk_12_44: crate::sections::Unknown::new([0; 32]),
+                unk_44: crate::sections::Unknown::new(0),
+                unk_48: crate::sections::Unknown::new(0),
+                child_size: 0,
+                child: SmartRuleChild::Raw(Vec::new()),
+            };
+            let is_known_model = !matches!(SmartField::from(id), SmartField::Unknown(_));
+            let is_known_section = rule.field_name() != "Unknown";
+            assert_eq!(
+                is_known_model, is_known_section,
+                "SmartField vs SmartPlaylistRule::field_name mismatch for field_id 0x{id:02X}"
+            );
+        }
     }
 }
