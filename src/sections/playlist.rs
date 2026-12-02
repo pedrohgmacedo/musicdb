@@ -562,13 +562,33 @@ pub enum SmartRuleChild {
     Arguments(SmartPlaylistRuleArguments),
     /// UTF-16 Big-Endian string argument.
     StringUtf16Be {
-        /// Decoded UTF-16BE string value.
-        text: String,
         /// Exact raw UTF-16BE payload bytes.
         raw_bytes: Vec<u8>,
     },
     /// Fallback raw bytes if a rule child does not match the above.
     Raw(Vec<u8>),
+}
+
+impl SmartRuleChild {
+    /// Decodes the UTF-16BE string value if this child is [`SmartRuleChild::StringUtf16Be`].
+    #[must_use]
+    pub fn decode_text(&self) -> Option<String> {
+        let Self::StringUtf16Be { raw_bytes } = self else {
+            return None;
+        };
+        Some(
+            char::decode_utf16(
+                raw_bytes
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .copied()
+                    .map(u16::from_be_bytes),
+            )
+            .map(|r| r.unwrap_or(char::REPLACEMENT_CHARACTER))
+            .collect(),
+        )
+    }
 }
 
 /// 68-byte Big-Endian arguments block for a `SmartPlaylistRule`.
@@ -711,18 +731,7 @@ impl SmartPlaylistRule {
             && child_bytes.len().is_multiple_of(2)
         {
             // String comparisons in SLst have `SmartOperatorFlags::STRING_MODE` (0x01000000) set
-            let text: String = char::decode_utf16(
-                child_bytes
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .copied()
-                    .map(u16::from_be_bytes),
-            )
-            .map(|r| r.unwrap_or(char::REPLACEMENT_CHARACTER))
-            .collect();
             return Ok(SmartRuleChild::StringUtf16Be {
-                text,
                 raw_bytes: child_bytes,
             });
         }
@@ -946,10 +955,11 @@ mod tests {
         let parsed = SlstSection::read_be(&mut Cursor::new(&raw))
             .expect("UTF-16BE string rule starting with b\"SLst\" must parse cleanly");
         assert_eq!(parsed.rules.len(), 1);
-        match &parsed.rules[0].child {
-            SmartRuleChild::StringUtf16Be { text: decoded, .. } => assert_eq!(decoded, text),
-            other => panic!("expected StringUtf16Be, got {other:?}"),
-        }
+        assert!(matches!(
+            &parsed.rules[0].child,
+            SmartRuleChild::StringUtf16Be { .. }
+        ));
+        assert_eq!(parsed.rules[0].child.decode_text().as_deref(), Some(text));
 
         let mut out = Cursor::new(Vec::new());
         parsed.write_be(&mut out).expect("round-trip SLst");

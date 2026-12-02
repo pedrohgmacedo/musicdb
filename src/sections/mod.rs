@@ -9,9 +9,11 @@
 //! [`RawLibraryFile`] and serialize it back out, you are responsible for maintaining all binary
 //! invariants yourself:
 //!
-//! 1. **Raw byte buffers are the wire source of truth:** [`BomaStringSection::raw_string_bytes`]
-//!    and `raw_bytes` fields on [`BomaPayload`] variants are what [`binrw::BinWrite`] emits —
-//!    decoded views (`text`, `extracted_path`, `components`) are ignored during serialization.
+//! 1. **Raw byte buffers are the wire source of truth:** [`BomaStringSection::raw_string_bytes`],
+//!    `raw_bytes` fields on [`BomaPayload`] / [`SmartRuleChild`] variants, etc. are what
+//!    [`binrw::BinWrite`] emits. String text is decoded on demand via [`BomaStringSection::decode_text`],
+//!    [`BomaSection::decode_text`], and [`SmartRuleChild::decode_text`]; on [`BomaPayload::Book`],
+//!    the derived `extracted_path` and `components` views are ignored during serialization.
 //! 2. **Framing sizes and counts are written verbatim:** `header_size`, `total_size`,
 //!    `total_size_64`, `boma_count`, `string_byte_len`, `track_count`, `file_size`, etc. are
 //!    **not** recomputed from children. Resizing a payload or adding/removing items without

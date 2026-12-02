@@ -76,11 +76,30 @@ pub struct BomaStringSection {
     pub parent_subtype_counter: u32,
     /// Offset 12..16: Unknown 4 bytes (typically 0).
     pub unk_12: Unknown<u32>,
-    /// Decoded string view of `raw_string_bytes` (ignored by [`BinWrite`]; mutate
-    /// `raw_string_bytes` and `string_byte_len` if changing serialized wire bytes).
-    pub text: String,
     /// Exact raw bytes of the string emitted by [`BinWrite`] for 100% lossless round-trip serialization.
     pub raw_string_bytes: Vec<u8>,
+}
+
+impl BomaStringSection {
+    /// Decodes `raw_string_bytes` according to `encoding` (`1` = UTF-16LE, otherwise UTF-8 lossy).
+    #[must_use]
+    pub fn decode_text(&self) -> String {
+        if self.encoding == 1 {
+            decode_utf16le(&self.raw_string_bytes)
+        } else {
+            String::from_utf8_lossy(&self.raw_string_bytes).into_owned()
+        }
+    }
+
+    /// Consumes this string section and decodes it into a [`String`], reusing `raw_string_bytes`
+    /// without copying when `encoding != 1` and the bytes are valid UTF-8.
+    pub(crate) fn into_decoded_text(self) -> String {
+        if self.encoding == 1 {
+            decode_utf16le(&self.raw_string_bytes)
+        } else {
+            decode_utf8_owned(self.raw_string_bytes)
+        }
+    }
 }
 
 impl VisitUnknowns for BomaStringSection {
@@ -112,15 +131,11 @@ pub enum BomaPayload {
     StringSection(BomaStringSection),
     /// Raw UTF-8 string without 16-byte string header (e.g., XML plists `0x36`, `0x38`, `0xCD`, `0x192`, `0x1FC`).
     RawStringUtf8 {
-        /// Decoded UTF-8 view of `raw_bytes` (ignored by [`BinWrite`]).
-        text: String,
         /// Exact raw payload bytes emitted by [`BinWrite`].
         raw_bytes: Vec<u8>,
     },
     /// Raw UTF-16LE string without 16-byte string header (e.g., `0x1FD`, `0x200` on Windows).
     RawStringUtf16Le {
-        /// Decoded UTF-16LE view of `raw_bytes` (ignored by [`BinWrite`]).
-        text: String,
         /// Exact raw payload bytes emitted by [`BinWrite`].
         raw_bytes: Vec<u8>,
     },
@@ -150,6 +165,34 @@ pub enum BomaPayload {
     },
 }
 
+impl BomaPayload {
+    /// Decodes the string value if this payload holds a string (`StringSection`, `RawStringUtf8`,
+    /// `RawStringUtf16Le`, or `Book` with an extracted path).
+    #[must_use]
+    pub fn decode_text(&self) -> Option<String> {
+        match self {
+            Self::StringSection(s) => Some(s.decode_text()),
+            Self::RawStringUtf8 { raw_bytes } => {
+                Some(String::from_utf8_lossy(raw_bytes).into_owned())
+            }
+            Self::RawStringUtf16Le { raw_bytes } => Some(decode_utf16le(raw_bytes)),
+            Self::Book { extracted_path, .. } => extracted_path.clone(),
+            _ => None,
+        }
+    }
+
+    /// Consumes this payload and returns its decoded string, reusing `raw_bytes` where possible.
+    pub(crate) fn into_decoded_text(self) -> Option<String> {
+        match self {
+            Self::StringSection(s) => Some(s.into_decoded_text()),
+            Self::RawStringUtf8 { raw_bytes } => Some(decode_utf8_owned(raw_bytes)),
+            Self::RawStringUtf16Le { raw_bytes } => Some(decode_utf16le(&raw_bytes)),
+            Self::Book { extracted_path, .. } => extracted_path,
+            _ => None,
+        }
+    }
+}
+
 impl BomaSection {
     /// Returns the human-readable name of the `boma` subtype.
     #[must_use]
@@ -157,27 +200,16 @@ impl BomaSection {
         boma_subtype_name(self.subtype)
     }
 
-    /// Extracts the string value if this `boma` holds a string (`StringSection`, `RawStringUtf8`, `RawStringUtf16Le`, or `Book`).
+    /// Decodes the string value if this `boma` holds a string (`StringSection`, `RawStringUtf8`,
+    /// `RawStringUtf16Le`, or `Book`).
     #[must_use]
-    pub fn as_str(&self) -> Option<&str> {
-        match &self.payload {
-            BomaPayload::StringSection(s) => Some(&s.text),
-            BomaPayload::RawStringUtf8 { text, .. }
-            | BomaPayload::RawStringUtf16Le { text, .. } => Some(text),
-            BomaPayload::Book { extracted_path, .. } => extracted_path.as_deref(),
-            _ => None,
-        }
+    pub fn decode_text(&self) -> Option<String> {
+        self.payload.decode_text()
     }
 
-    /// Consumes this `boma` section and returns its decoded string without cloning, if applicable.
+    /// Consumes this `boma` section and returns its decoded string, reusing owned UTF-8 buffers where possible.
     pub(crate) fn into_string(self) -> Option<String> {
-        match self.payload {
-            BomaPayload::StringSection(s) => Some(s.text),
-            BomaPayload::RawStringUtf8 { text, .. }
-            | BomaPayload::RawStringUtf16Le { text, .. } => Some(text),
-            BomaPayload::Book { extracted_path, .. } => extracted_path,
-            _ => None,
-        }
+        self.payload.into_decoded_text()
     }
 }
 
@@ -721,17 +753,11 @@ fn build_boma_string_section(
     raw_string_bytes: Vec<u8>,
 ) -> BomaPayload {
     let (encoding, string_byte_len, parent_subtype_counter, unk_12) = header;
-    let text = if encoding == 1 {
-        decode_utf16le(&raw_string_bytes)
-    } else {
-        String::from_utf8_lossy(&raw_string_bytes).into_owned()
-    };
     BomaPayload::StringSection(BomaStringSection {
         encoding,
         string_byte_len,
         parent_subtype_counter,
         unk_12: Unknown::new(unk_12),
-        text,
         raw_string_bytes,
     })
 }
@@ -779,9 +805,7 @@ fn read_boma_plist_payload<R: Read>(
             raw_bytes: payload_bytes,
         });
     }
-    let text = String::from_utf8_lossy(&payload_bytes).into_owned();
     Ok(BomaPayload::RawStringUtf8 {
-        text,
         raw_bytes: payload_bytes,
     })
 }
@@ -804,17 +828,11 @@ fn read_boma_path_payload<R: Read>(
         });
     }
     match subtype {
-        0x01FC => {
-            let text = String::from_utf8_lossy(&payload_bytes).into_owned();
-            Ok(BomaPayload::RawStringUtf8 {
-                text,
-                raw_bytes: payload_bytes,
-            })
-        }
+        0x01FC => Ok(BomaPayload::RawStringUtf8 {
+            raw_bytes: payload_bytes,
+        }),
         0x01FD | 0x0200 if payload_bytes.len().is_multiple_of(2) => {
-            let text = decode_utf16le(&payload_bytes);
             Ok(BomaPayload::RawStringUtf16Le {
-                text,
                 raw_bytes: payload_bytes,
             })
         }
@@ -880,6 +898,13 @@ fn parse_structured_boma_payload(
         _ => None,
     };
     Ok(parsed)
+}
+
+fn decode_utf8_owned(bytes: Vec<u8>) -> String {
+    match String::from_utf8(bytes) {
+        Ok(s) => s,
+        Err(err) => String::from_utf8_lossy(err.as_bytes()).into_owned(),
+    }
 }
 
 fn decode_utf16le(bytes: &[u8]) -> String {
@@ -1229,5 +1254,39 @@ mod tests {
         cyclic.extend_from_slice(&4u32.to_le_bytes()); // next_toc_rel = 4 (cycle!)
         cyclic.extend_from_slice(&u32::MAX.to_le_bytes()); // absurd entry_count
         assert_eq!(parse_book_components(&cyclic), (None, Vec::new()));
+    }
+
+    #[test]
+    fn decode_text_reflects_raw_bytes_as_single_source_of_truth() {
+        let mut s = BomaStringSection {
+            encoding: 1,
+            string_byte_len: 10,
+            parent_subtype_counter: 1,
+            unk_12: Unknown::new(0),
+            raw_string_bytes: "Limelight"
+                .encode_utf16()
+                .flat_map(u16::to_le_bytes)
+                .collect(),
+        };
+        assert_eq!(s.decode_text(), "Limelight");
+        s.raw_string_bytes = "YYZ".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        s.string_byte_len = 6;
+        assert_eq!(s.decode_text(), "YYZ");
+        assert_eq!(s.clone().into_decoded_text(), "YYZ");
+
+        let utf8 = BomaPayload::RawStringUtf8 {
+            raw_bytes: b"Red Barchetta".to_vec(),
+        };
+        assert_eq!(utf8.decode_text().as_deref(), Some("Red Barchetta"));
+        assert_eq!(utf8.into_decoded_text().as_deref(), Some("Red Barchetta"));
+
+        let utf16 = BomaPayload::RawStringUtf16Le {
+            raw_bytes: "Subdivisions"
+                .encode_utf16()
+                .flat_map(u16::to_le_bytes)
+                .collect(),
+        };
+        assert_eq!(utf16.decode_text().as_deref(), Some("Subdivisions"));
+        assert_eq!(utf16.into_decoded_text().as_deref(), Some("Subdivisions"));
     }
 }

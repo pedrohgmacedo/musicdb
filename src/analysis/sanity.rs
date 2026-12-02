@@ -3379,24 +3379,27 @@ fn check_bomas(
                         None,
                     );
                 }
+                let text = s.decode_text();
                 check_boma_string(
                     c,
                     parent,
                     boma.subtype,
-                    &s.text,
+                    &text,
                     &s.raw_string_bytes,
                     s.encoding == 1,
                     ctx,
                 );
             }
-            BomaPayload::RawStringUtf8 { text, raw_bytes } => {
-                check_boma_string(c, parent, boma.subtype, text, raw_bytes, false, ctx);
+            BomaPayload::RawStringUtf8 { raw_bytes } => {
+                let text = String::from_utf8_lossy(raw_bytes);
+                check_boma_string(c, parent, boma.subtype, &text, raw_bytes, false, ctx);
                 if matches!(boma.subtype, 0x001D | 0x0036 | 0x0038 | 0x00CD | 0x0192) {
                     check_xml_plist(c, parent, boma.subtype, raw_bytes, ctx);
                 }
             }
-            BomaPayload::RawStringUtf16Le { text, raw_bytes } => {
-                check_boma_string(c, parent, boma.subtype, text, raw_bytes, true, ctx);
+            BomaPayload::RawStringUtf16Le { raw_bytes } => {
+                let text = boma.decode_text().unwrap_or_default();
+                check_boma_string(c, parent, boma.subtype, &text, raw_bytes, true, ctx);
             }
             BomaPayload::BinaryPlist { subtype, raw_bytes } => {
                 check_binary_plist(c, parent, *subtype, raw_bytes, ctx);
@@ -3840,24 +3843,28 @@ fn is_weird_char(ch: char) -> bool {
         || (code & 0xFFFE) == 0xFFFE
 }
 
-fn find_boma_str(bomas: &[BomaSection], subtype: u32) -> Option<&str> {
+fn find_boma_str(bomas: &[BomaSection], subtype: u32) -> Option<String> {
     if matches!(subtype, 0x003B | 0x003C) {
         return None;
     }
     bomas
         .iter()
         .find(|b| b.subtype == subtype)
-        .and_then(BomaSection::as_str)
+        .and_then(BomaSection::decode_text)
 }
 
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "callers pass owned Option<String> directly from find_boma_str"
+)]
 fn format_item_context(
     section: &str,
     persistent_id: u64,
-    primary: Option<&str>,
-    secondary: Option<&str>,
+    primary: Option<String>,
+    secondary: Option<String>,
 ) -> String {
     let id = PersistentId(persistent_id);
-    match (primary, secondary) {
+    match (primary.as_deref(), secondary.as_deref()) {
         (Some(p), Some(s)) if !p.is_empty() && !s.is_empty() => {
             format!("{section}[{id}] ({p:?} — {s})")
         }

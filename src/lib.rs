@@ -45,7 +45,6 @@ mod tests {
                 string_byte_len,
                 parent_subtype_counter: 1,
                 unk_12: Unknown(0),
-                text: text.to_string(),
                 raw_string_bytes,
             }),
         }
@@ -751,7 +750,7 @@ mod tests {
             .expect("parsed local TrackNumerics");
         assert_eq!(parsed_local_num.is_local_video, 0);
         assert_eq!(
-            parsed_plma.bomas[0].as_str(),
+            parsed_plma.bomas[0].decode_text().as_deref(),
             Some("2112aabbccddeeff0011223344556677")
         );
         assert!(matches!(
@@ -759,7 +758,7 @@ mod tests {
             BomaPayload::Unknown { subtype: 0x01F6, raw_bytes } if raw_bytes.len() == 20
         ));
         assert_eq!(
-            parsed_plma.bomas[2].as_str(),
+            parsed_plma.bomas[2].decode_text().as_deref(),
             Some("1981fedcba9876543210abcdef012345")
         );
         assert!(matches!(
@@ -1062,7 +1061,6 @@ mod tests {
                 string_byte_len: 0,
                 parent_subtype_counter: 0,
                 unk_12: Unknown::new(0),
-                text: String::new(),
                 raw_string_bytes: Vec::new(),
             }),
         );
@@ -1257,7 +1255,6 @@ mod tests {
                 string_byte_len: 0,
                 parent_subtype_counter: 0,
                 unk_12: Unknown::new(0),
-                text: String::new(),
                 raw_string_bytes: Vec::new(),
             },
             "boma::str",

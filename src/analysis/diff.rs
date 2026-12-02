@@ -463,10 +463,11 @@ fn append_added_boma_info(out: &mut String, boma: &BomaSection) {
                 "\n      [boma 0x{:04X} ({})]: {:?}",
                 boma.subtype,
                 boma.subtype_name(),
-                s.text
+                s.decode_text()
             );
         }
-        BomaPayload::RawStringUtf8 { text, .. } | BomaPayload::RawStringUtf16Le { text, .. } => {
+        BomaPayload::RawStringUtf8 { .. } | BomaPayload::RawStringUtf16Le { .. } => {
+            let text = boma.decode_text().unwrap_or_default();
             let _ = write!(
                 out,
                 "\n      [boma 0x{:04X} ({})]: {text:?}",

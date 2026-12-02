@@ -299,9 +299,9 @@ fn inspect_album_bomas(album: &musicdb::sections::AlbumItem, report: &mut Corpus
     let mut artist = None;
     for b in &album.bomas {
         if b.subtype == 0x012C {
-            title = b.as_str();
+            title = b.decode_text();
         } else if b.subtype == 0x012D {
-            artist = b.as_str();
+            artist = b.decode_text();
         }
     }
     for b in &album.bomas {
@@ -325,12 +325,12 @@ fn inspect_album_bomas(album: &musicdb::sections::AlbumItem, report: &mut Corpus
             report.boma_0136_total += 1;
             if let BomaPayload::StringSection(s) = &b.payload {
                 *report.boma_0136_encodings.entry(s.encoding).or_insert(0) += 1;
-                if artist == Some("Rush") && report.boma_0136_rush_samples.len() < 8 {
+                if artist.as_deref() == Some("Rush") && report.boma_0136_rush_samples.len() < 8 {
                     report.boma_0136_rush_samples.push(format!(
                         "Rush - {:?} (store_id={:?}): 0x0136={:?}",
-                        title.unwrap_or("?"),
+                        title.as_deref().unwrap_or("?"),
                         album.header.apple_music_store_album_id,
-                        s.text
+                        s.decode_text()
                     ));
                 }
             }
@@ -358,12 +358,12 @@ fn collect_track_genres_and_clouds_by_album(raw: &RawLibraryFile) -> AlbumTrackG
                     .bomas
                     .iter()
                     .find(|b| b.subtype == 0x0005)
-                    .and_then(BomaSection::as_str);
+                    .and_then(BomaSection::decode_text);
                 if let Some(g) = genre {
                     track_genres_by_album
                         .entry(album_pid)
                         .or_default()
-                        .insert(g.to_owned());
+                        .insert(g);
                 }
                 track_cloud_by_album
                     .entry(album_pid)
@@ -401,28 +401,28 @@ fn inspect_album_0136_vs_tracks(raw: &RawLibraryFile, report: &mut CorpusAuditRe
                 .bomas
                 .iter()
                 .find(|b| b.subtype == 0x012C)
-                .and_then(BomaSection::as_str);
+                .and_then(BomaSection::decode_text);
             let artist = a
                 .bomas
                 .iter()
                 .find(|b| b.subtype == 0x012D)
-                .and_then(BomaSection::as_str);
+                .and_then(BomaSection::decode_text);
             let cloud_id = a
                 .bomas
                 .iter()
                 .find(|b| b.subtype == 0x0133)
-                .and_then(BomaSection::as_str);
+                .and_then(BomaSection::decode_text);
             let val_0136 = a
                 .bomas
                 .iter()
                 .find(|b| b.subtype == 0x0136)
-                .and_then(BomaSection::as_str);
+                .and_then(BomaSection::decode_text);
             let store_id = a.header.apple_music_store_album_id.unwrap_or(0);
             let has_cloud_or_store = cloud_id.is_some() || store_id != 0;
             let t_genres = track_genres_by_album.get(&pid).cloned().unwrap_or_default();
             let t_clouds = track_cloud_by_album.get(&pid).cloned().unwrap_or_default();
 
-            if let Some(g_album) = val_0136 {
+            if let Some(g_album) = &val_0136 {
                 with_0136 += 1;
                 if has_cloud_or_store {
                     with_0136_has_cloud += 1;
@@ -434,8 +434,8 @@ fn inspect_album_0136_vs_tracks(raw: &RawLibraryFile, report: &mut CorpusAuditRe
                     if diff_samples.len() < 12 {
                         diff_samples.push(format!(
                             "DIFF [{pid:016X}] {:?} - {:?} | store={store_id} cloud={cloud_id:?} | iama::0x0136={g_album:?} vs track::0x0005={t_genres:?} (cloud_states={t_clouds:?})",
-                            artist.unwrap_or("?"),
-                            title.unwrap_or("?"),
+                            artist.as_deref().unwrap_or("?"),
+                            title.as_deref().unwrap_or("?"),
                         ));
                     }
                 }
@@ -447,16 +447,16 @@ fn inspect_album_0136_vs_tracks(raw: &RawLibraryFile, report: &mut CorpusAuditRe
                 if missing_samples.len() < 8 {
                     missing_samples.push(format!(
                         "NO_0136 [{pid:016X}] {:?} - {:?} | store={store_id} cloud={cloud_id:?} | track::0x0005={t_genres:?} (cloud_states={t_clouds:?})",
-                        artist.unwrap_or("?"),
-                        title.unwrap_or("?"),
+                        artist.as_deref().unwrap_or("?"),
+                        title.as_deref().unwrap_or("?"),
                     ));
                 }
             }
 
-            if artist.is_some_and(|ar| ar.contains("Rush")) {
+            if artist.as_deref().is_some_and(|ar| ar.contains("Rush")) {
                 rush_rows.push(format!(
                     "RUSH [{pid:016X}] {:?} | store={store_id} cloud={cloud_id:?} | iama::0x0136={val_0136:?} vs track::0x0005={t_genres:?} (cloud_states={t_clouds:?})",
-                    title.unwrap_or("?"),
+                    title.as_deref().unwrap_or("?"),
                 ));
             }
         }
@@ -566,14 +566,14 @@ fn inspect_playlist(label: &str, p: &PlaylistItem, report: &mut CorpusAuditRepor
         .bomas
         .iter()
         .find(|b| b.subtype == 0x00C8)
-        .and_then(BomaSection::as_str)
-        .unwrap_or("<unnamed>");
+        .and_then(BomaSection::decode_text)
+        .unwrap_or_else(|| "<unnamed>".to_owned());
     let dk = p.header.distinguished_kind.to_le_bytes();
     let dk_bytes = [*p.header.unk_78, dk[0], dk[1], *p.header.unk_81];
     let entry = report
         .distinguished_bytes_hist
         .entry(dk_bytes)
-        .or_insert_with(|| (0, name.to_string()));
+        .or_insert_with(|| (0, name));
     entry.0 += 1;
 
     for b in &p.bomas {

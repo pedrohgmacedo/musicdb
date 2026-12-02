@@ -3383,8 +3383,8 @@ fn apply_plma_string(subtype: u32, val: String, meta: &mut LibraryMetadata) {
 fn populate_plma_metadata(plma: &LibraryMasterSection, meta: &mut LibraryMetadata) {
     apply_plma_header(&plma.header, meta);
     for boma in &plma.bomas {
-        if let Some(s) = boma.as_str() {
-            apply_plma_string(boma.subtype, s.to_owned(), meta);
+        if let Some(s) = boma.decode_text() {
+            apply_plma_string(boma.subtype, s, meta);
         }
     }
 }
@@ -3461,8 +3461,8 @@ impl From<&SocialProfileItem> for SocialProfile {
             ..Self::default()
         };
         for boma in &isma.bomas {
-            if let Some(s) = boma.as_str() {
-                apply_social_boma_string(&mut profile, boma.subtype, s.to_owned());
+            if let Some(s) = boma.decode_text() {
+                apply_social_boma_string(&mut profile, boma.subtype, s);
             }
         }
         profile
@@ -3525,8 +3525,8 @@ impl Album {
                     &mut album.motion_preview_frame_url,
                     &mut album.motion_artwork_token,
                 );
-            } else if let Some(s) = boma.as_str() {
-                apply_album_string(&mut album, boma.subtype, s.to_owned());
+            } else if let Some(s) = boma.decode_text() {
+                apply_album_string(&mut album, boma.subtype, s);
             }
         }
         album
@@ -3746,11 +3746,11 @@ fn apply_artist_artwork_plist(artist: &mut Artist, raw_bytes: &[u8]) {
     }
 }
 
-fn apply_artist_string(artist: &mut Artist, subtype: u32, raw_bytes: Option<&[u8]>, val: String) {
+fn apply_artist_string(artist: &mut Artist, subtype: u32, val: String) {
     match subtype {
         0x0190 => artist.name = Some(val),
         0x0191 => artist.sort_name = Some(val),
-        0x0192 => apply_artist_artwork_plist(artist, raw_bytes.unwrap_or(val.as_bytes())),
+        0x0192 => apply_artist_artwork_plist(artist, val.as_bytes()),
         0x0193 => artist.cloud_artist_id = Some(val),
         _ => {}
     }
@@ -3783,16 +3783,16 @@ impl Artist {
         for boma in i_ama.bomas {
             let subtype = boma.subtype;
             match boma.payload {
-                BomaPayload::BinaryPlist { raw_bytes, .. } if subtype == 0x0192 => {
+                BomaPayload::BinaryPlist { raw_bytes, .. }
+                | BomaPayload::RawStringUtf8 { raw_bytes }
+                    if subtype == 0x0192 =>
+                {
                     apply_artist_artwork_plist(&mut artist, &raw_bytes);
-                }
-                BomaPayload::RawStringUtf8 { text, raw_bytes } => {
-                    apply_artist_string(&mut artist, subtype, Some(&raw_bytes), text);
                 }
                 payload => {
                     let owned_boma = BomaSection { payload, ..boma };
                     if let Some(s) = owned_boma.into_string() {
-                        apply_artist_string(&mut artist, subtype, None, s);
+                        apply_artist_string(&mut artist, subtype, s);
                     }
                 }
             }
@@ -3806,15 +3806,15 @@ impl From<&ArtistItem> for Artist {
         let mut artist = Self::from_header(&i_ama.header);
         for boma in &i_ama.bomas {
             match &boma.payload {
-                BomaPayload::BinaryPlist { raw_bytes, .. } if boma.subtype == 0x0192 => {
+                BomaPayload::BinaryPlist { raw_bytes, .. }
+                | BomaPayload::RawStringUtf8 { raw_bytes }
+                    if boma.subtype == 0x0192 =>
+                {
                     apply_artist_artwork_plist(&mut artist, raw_bytes);
                 }
-                BomaPayload::RawStringUtf8 { text, raw_bytes } => {
-                    apply_artist_string(&mut artist, boma.subtype, Some(raw_bytes), text.clone());
-                }
                 _ => {
-                    if let Some(s) = boma.as_str() {
-                        apply_artist_string(&mut artist, boma.subtype, None, s.to_owned());
+                    if let Some(s) = boma.decode_text() {
+                        apply_artist_string(&mut artist, boma.subtype, s);
                     }
                 }
             }
@@ -3996,20 +3996,22 @@ fn apply_track_boma(track: &mut Track, boma: &BomaSection, tz_offset_seconds: i3
                 track.book_path.clone_from(extracted_path);
             }
         }
-        BomaPayload::BinaryPlist { raw_bytes, .. } if boma.subtype == 0x0036 => {
+        BomaPayload::BinaryPlist { raw_bytes, .. } | BomaPayload::RawStringUtf8 { raw_bytes }
+            if boma.subtype == 0x0036 =>
+        {
             apply_track_cloud_plist(track, raw_bytes);
         }
-        BomaPayload::BinaryPlist { raw_bytes, .. } if boma.subtype == 0x0038 => {
+        BomaPayload::BinaryPlist { raw_bytes, .. } | BomaPayload::RawStringUtf8 { raw_bytes }
+            if boma.subtype == 0x0038 =>
+        {
             apply_track_redownload_plist(track, raw_bytes);
         }
-        BomaPayload::RawStringUtf8 { text, raw_bytes } => {
-            apply_track_string_boma(track, boma.subtype, Some(raw_bytes), text.clone());
-        }
-        BomaPayload::StringSection(s) => {
-            apply_track_string_boma(track, boma.subtype, None, s.text.clone());
-        }
-        BomaPayload::RawStringUtf16Le { text, .. } => {
-            apply_track_string_boma(track, boma.subtype, None, text.clone());
+        BomaPayload::RawStringUtf8 { .. }
+        | BomaPayload::StringSection(_)
+        | BomaPayload::RawStringUtf16Le { .. } => {
+            if let Some(s) = boma.decode_text() {
+                apply_track_string_boma(track, boma.subtype, s);
+            }
         }
         _ => {}
     }
@@ -4029,20 +4031,23 @@ fn apply_track_boma_owned(track: &mut Track, boma: BomaSection, tz_offset_second
                 track.book_path = extracted_path;
             }
         }
-        BomaPayload::BinaryPlist { raw_bytes, .. } if subtype == 0x0036 => {
+        BomaPayload::BinaryPlist { raw_bytes, .. } | BomaPayload::RawStringUtf8 { raw_bytes }
+            if subtype == 0x0036 =>
+        {
             apply_track_cloud_plist(track, &raw_bytes);
         }
-        BomaPayload::BinaryPlist { raw_bytes, .. } if subtype == 0x0038 => {
+        BomaPayload::BinaryPlist { raw_bytes, .. } | BomaPayload::RawStringUtf8 { raw_bytes }
+            if subtype == 0x0038 =>
+        {
             apply_track_redownload_plist(track, &raw_bytes);
         }
-        BomaPayload::RawStringUtf8 { text, raw_bytes } => {
-            apply_track_string_boma(track, subtype, Some(&raw_bytes), text);
-        }
-        BomaPayload::StringSection(s) => {
-            apply_track_string_boma(track, subtype, None, s.text);
-        }
-        BomaPayload::RawStringUtf16Le { text, .. } => {
-            apply_track_string_boma(track, subtype, None, text);
+        payload @ (BomaPayload::RawStringUtf8 { .. }
+        | BomaPayload::StringSection(_)
+        | BomaPayload::RawStringUtf16Le { .. }) => {
+            let owned_boma = BomaSection { payload, ..boma };
+            if let Some(s) = owned_boma.into_string() {
+                apply_track_string_boma(track, subtype, s);
+            }
         }
         _ => {}
     }
@@ -4230,7 +4235,7 @@ fn extra_string_key(subtype: u32) -> String {
     }
 }
 
-fn apply_track_string_boma(track: &mut Track, subtype: u32, raw_bytes: Option<&[u8]>, val: String) {
+fn apply_track_string_boma(track: &mut Track, subtype: u32, val: String) {
     let target = match subtype {
         0x0002 => &mut track.title,
         0x0003 => &mut track.album,
@@ -4262,11 +4267,11 @@ fn apply_track_string_boma(track: &mut Track, subtype: u32, raw_bytes: Option<&[
         0x0043 => &mut track.legacy_file_path,
         0x0053 => &mut track.sort_show,
         0x0036 => {
-            apply_track_cloud_plist(track, raw_bytes.unwrap_or(val.as_bytes()));
+            apply_track_cloud_plist(track, val.as_bytes());
             return;
         }
         0x0038 => {
-            apply_track_redownload_plist(track, raw_bytes.unwrap_or(val.as_bytes()));
+            apply_track_redownload_plist(track, val.as_bytes());
             return;
         }
         other => {
@@ -4566,9 +4571,9 @@ fn apply_playlist_boma<'a>(
         }
         _ => {
             if boma.subtype == 0x00C8
-                && let Some(s) = boma.as_str()
+                && let Some(s) = boma.decode_text()
             {
-                pl.name = Some(s.to_owned());
+                pl.name = Some(s);
             } else if boma.subtype == 0x00CD
                 && let BomaPayload::RawStringUtf8 { raw_bytes, .. }
                 | BomaPayload::BinaryPlist { raw_bytes, .. } = &boma.payload
@@ -4753,7 +4758,9 @@ fn decode_smart_rule(rule: &SmartPlaylistRule) -> SmartRuleNode {
     let field = SmartField::from(rule.field_id);
     let operator = SmartOperator::from(rule.comparison_method);
     let value = match &rule.child {
-        SmartRuleChild::StringUtf16Be { text, .. } => SmartRuleValue::Text { text: text.clone() },
+        SmartRuleChild::StringUtf16Be { .. } => SmartRuleValue::Text {
+            text: rule.child.decode_text().unwrap_or_default(),
+        },
         SmartRuleChild::Arguments(args) => decode_smart_rule_arguments(field, operator, args),
         SmartRuleChild::Raw(bytes) => SmartRuleValue::Raw {
             hex: bytes_to_lower_hex(bytes),
@@ -5493,7 +5500,6 @@ mod tests {
             unk_16_end: crate::sections::Unknown::new(crate::sections::TailBytes::from([0u8; 4])),
             payload: BomaPayload::RawStringUtf8 {
                 raw_bytes: xml.as_bytes().to_vec(),
-                text: xml.to_owned(),
             },
         };
         let track = Track::from(&TrackItem {
@@ -5540,7 +5546,6 @@ mod tests {
         plist::Value::Dictionary(dict)
             .to_writer_xml(&mut xml_bytes)
             .expect("encode xml plist");
-        let xml_text = String::from_utf8(xml_bytes.clone()).expect("utf8 xml");
         let art_item_xml = ArtistItem {
             header: ArtistItemHeader::default(),
             bomas: vec![BomaSection {
@@ -5551,7 +5556,6 @@ mod tests {
                     [0u8; 4],
                 )),
                 payload: BomaPayload::RawStringUtf8 {
-                    text: xml_text,
                     raw_bytes: xml_bytes,
                 },
             }],
@@ -5978,7 +5982,6 @@ mod tests {
                         [0u8; 4],
                     )),
                     payload: BomaPayload::RawStringUtf8 {
-                        text: "Rush In Rio".to_owned(),
                         raw_bytes: b"Rush In Rio".to_vec(),
                     },
                 },
