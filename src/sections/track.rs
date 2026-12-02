@@ -75,7 +75,7 @@ pub struct TrackItemHeader {
     pub checkbox_skip_when_shuffling: u8,
     /// Offset 31: Played-state flag (`1` iff `TrackPlaysSkips::date_has_been_played_modified` is non-zero across 1,008,305/1,008,305 verified tracks; persists across play-count resets, though some historical played tracks have both unset).
     pub has_been_played: u8,
-    /// Offset 32: Unknown byte (`1` on local `.mp4` video and purchased cloud videos, `0` on audio and catalog subscription videos).
+    /// Offset 32: Unknown byte (`1` on `2026-11-23` local `.mp4` video and purchased cloud videos; `0` on audio, catalog subscription videos, and 4 fresh offline sandbox local `.mp4`/`.m4v` videos).
     pub unk_32: Unknown<u8>,
     /// Offset 33: Cloud-synced track flag (`1` on iCloud-synced and Purchased cloud tracks where `cloud_sync_state != 0`, `0` on `LocalOnly` and `Error/Ineligible` tracks).
     pub is_cloud_synced: u8,
@@ -91,7 +91,7 @@ pub struct TrackItemHeader {
     pub checkbox_disabled: u8,
     /// Offset 43: Unknown byte (typically 0).
     pub unk_43: Unknown<u8>,
-    /// Offset 44: Local custom lyrics flag (1 = custom lyrics set locally in Get Info -> Lyrics, 0 = none).
+    /// Offset 44: Pending cloud custom-lyrics upload flag (`1` when custom lyrics are edited locally in Get Info -> Lyrics on an already-cloud-synced track and pending iCloud push; `0` once synced or on offline `LocalOnly` tracks whose local lyrics write `TrackNumerics::custom_lyrics_hash` with `itma[44] == 0`).
     pub has_local_custom_lyrics: u8,
     /// Offset 45: Unknown byte.
     pub unk_45: Unknown<u8>,
@@ -339,7 +339,7 @@ pub struct TrackNumerics {
     pub is_local_mp3: u8,
     /// Offset 41: Local video asset flag (`1` on local/downloaded video `subrecord_kind == 1` such as `.m4v` and DRM-free `.mp4`, `0` on audio and cloud `subrecord_kind == 3`).
     pub is_local_video: u8,
-    /// Offset 42..54: Unknown 12 bytes (bytes `42, 43, 44, 52, 53` are always zero; offset 45 = `[3]` is `1` iff `subrecord_kind == 3 || date_released != 0 || unk_116_cloud_timestamp != 0 || store_track_adam_id != 0` in modern libraries; offset 46 = `[4]` is `1` on 720p/1080p local video `subrecord_kind == 1` in modern libraries; offset 47 = `[5]` is `0` on `LocalOnly` `cloud_status == 0` and `1` on cloud-evaluated tracks, remaining invariant on `kind == 1` across sign-out/in; offset 48 = `[6]` is `1` on a legacy matched MP3 with trailing `APEv2` and `3` on downloaded HLS Dolby Atmos `.movpkg` — also flipping `0 -> 3` when opened signed-out; offset 49 = `[7]` is `2` iff iCloud-synced and `0` on `LocalOnly`/`Error`, remaining invariant on `kind == 1` across sign-out/in; offset 50 = `[8]` is `2` on local-origin tracks vs `3` on catalog tracks except 3 NLA `0`; offset 51 = `[9]` equals `TrackNumerics[56]` (`unk_55_59[1]`) across 100% of verified records and encodes 5-tier cloud provenance: `0` = `LocalOnly`, `2` = `Uploaded`, `3` = `Matched`/`Error`, `4` = `AppleMusic`/`NLA` in library or user playlist, `5` = `AppleMusic`/`NLA` subscribed catalog playlist-only; legacy `kind == 1` cloud fields at offsets `39, 50, 51, 56, 320..328, 340..356` clear on sign-out and are not rewritten onto `kind == 1` in format `23.1`, where `kind == 3` owns them).
+    /// Offset 42..54: Unknown 12 bytes (bytes `42, 43, 44, 52, 53` are always zero; offset 45 = `[3]` is `1` iff `subrecord_kind == 3 || date_released != 0 || unk_116_cloud_timestamp != 0 || store_track_adam_id != 0` in modern libraries; offset 46 = `[4]` is `1` on all local video `subrecord_kind == 1` including SD 480p, 720p, and 1080p in modern libraries, falsifying `is_hd_video`; offset 47 = `[5]` is `0` on `LocalOnly` `cloud_status == 0` and `1` on cloud-evaluated tracks, remaining invariant on `kind == 1` across sign-out/in; offset 48 = `[6]` is `0` on stereo MP3/AAC/WAV/AIFF and 24-bit/48 kHz ALAC, `1` on 5.1 Surround AAC and a legacy matched MP3 with trailing `APEv2`, `2` on Hi-Res `> 48 kHz` ALAC (24-bit/96 kHz and 24-bit/192 kHz), and `3` on signed-out/broken HLS `.movpkg`; offset 49 = `[7]` is `2` iff iCloud-synced and `0` on `LocalOnly`/`Error`, remaining invariant on `kind == 1` across sign-out/in; offset 50 = `[8]` is `2` on local-origin tracks vs `3` on catalog tracks except 3 NLA `0`; offset 51 = `[9]` equals `TrackNumerics[56]` (`unk_55_59[1]`) across 100% of verified records and encodes 5-tier cloud provenance: `0` = `LocalOnly`, `2` = `Uploaded`, `3` = `Matched`/`Error`, `4` = `AppleMusic`/`NLA` in library or user playlist, `5` = `AppleMusic`/`NLA` subscribed catalog playlist-only; legacy `kind == 1` cloud fields at offsets `39, 50, 51, 56, 320..328, 340..356` clear on sign-out and are not rewritten onto `kind == 1` in format `23.1`, where `kind == 3` owns them).
     pub unk_42_54: Unknown<[u8; 12]>,
     /// Offset 54: Cloud/source asset container or Apple Store flavor ID (`1` = MP3/MPEG audio, `2` = `"2:256"` M4A/AAC audio, `18` = `"18:1080p"` 1080p HD video matching `boma 0x0034` `itunes_store_flavor`; `0` on undownloaded video / `.movpkg` / local `subrecord_kind == 1`).
     pub asset_container_kind: u8,
@@ -363,8 +363,8 @@ pub struct TrackNumerics {
     pub container_format_kind: u16,
     /// Offset 80..82: Signed 16-bit artwork source/status indicator (`-1` / `0xFFFF` = embedded artwork scanned in local file, `1` = cloud/catalog artwork on `subrecord_kind == 3`, `128` / `0x0080` = auto-extracted video poster frame on local `.mp4` without cover art, `0` = none/unscanned).
     pub has_embedded_artwork: i16,
-    /// Offset 82..84: Local file artwork state (`2` on most local downloaded file subrecords, `0` on cloud/catalog subrecords and observed `0` on local ALAC `.m4a`).
-    pub local_artwork_state: u16,
+    /// Offset 82..84: Audio channel count on local downloaded file subrecords (`2` = stereo across MP3/AAC/M4V/MP4/WAV/AIFF, `6` = 5.1 surround AAC; `0` on cloud `subrecord_kind == 3`, local ALAC `container_format_kind == 60`, and HLS `.movpkg` `container_format_kind == 4`).
+    pub audio_channel_count: u16,
     /// Offset 84..88: Total size in bytes of all attached artworks.
     pub artwork_total_size_bytes: u32,
     /// Offset 88..92: Bit rate in kbps (matches iTunes XML `Bit Rate`).
@@ -532,8 +532,8 @@ pub struct TrackPlaysSkips {
     pub true_play_count: u32,
     /// Offset 20..24: UTC timestamp when `itma.has_been_played` was set or synced (Apple UTC timestamp; 100% bijection with `itma.has_been_played == 1`; stamped with `date_cloud_synced` on cloud library rebuilds rather than original first play date).
     pub date_has_been_played_modified: AppleTimestamp,
-    /// Offset 24..28: Unknown 4 bytes.
-    pub unk_24: Unknown<u32>,
+    /// Offset 24..28: Saved playback bookmark position in milliseconds when "Remember playback position" (`itma.checkbox_remember_playback_position`) is enabled (`0` when no bookmark is saved).
+    pub playback_bookmark_ms: u32,
     /// Offset 28..32: Last skipped date (Apple timestamp).
     pub date_last_skipped: AppleTimestamp,
     /// Offset 32..36: Skip count.
@@ -556,7 +556,6 @@ impl VisitUnknowns for TrackPlaysSkips {
             visitor,
             "TrackPlaysSkips",
             [
-                (self.unk_24, 24),
                 (self.unk_40, 40),
                 (self.unk_44_52, 44),
                 (tail: self.unk_tail, 52),
@@ -578,29 +577,29 @@ pub struct VideoInfo {
     pub width: u32,
     /// Offset 8..12: Unknown (typically `1`; video track ID or track count).
     pub unk_8: Unknown<u32>,
-    /// Offset 12..16: Video codec `FourCC` in little-endian (e.g. `0x61766331` = `"avc1"`).
+    /// Offset 12..16: Video codec `FourCC` in little-endian (e.g. `0x61766331` = `"avc1"`, `0x68766331` = `"hvc1"`).
     pub codec_fourcc: u32,
-    /// Offset 16..20: Unknown 4 bytes (observed `0` on DRM-free 720p `.mp4` and `6060` on `FairPlay` 1080p `.m4v`).
+    /// Offset 16..20: Unknown 4 bytes (observed `0` on DRM-free `.mp4`/`.m4v` and `6060` on `FairPlay` 1080p `.m4v`).
     pub unk_16: Unknown<u32>,
-    /// Offset 20..24: Video stream bit rate metric in kbps (e.g. `5153` matching exact average kbps on a 1080p `.m4v`; observed `975` on a 5s 1482 kbps local 720p `.mp4`, so Apple Music's calculation on short/local MP4s needs further verification).
+    /// Offset 20..24: Video stream bit rate metric in kbps (matches exact average kbps on `.m4v` such as `5153` on 1080p H.264 and `2500` on 1080p HEVC; on short local `.mp4` imports equals `floor(video_bps * dur / (dur + 2.60) / 1000)`).
     pub video_bit_rate_kbps: u32,
-    /// Offset 24..28: Unknown 4 bytes (matches `video_bit_rate_kbps` on all observed files: `975`, `5153`, `5791`; likely target/average video bit rate).
+    /// Offset 24..28: Unknown 4 bytes (matches `video_bit_rate_kbps` on all observed files: `487`, `975`, `1203`, `2500`, `2796`, `5153`, `5791`; likely target/average video bit rate).
     pub unk_24: Unknown<u32>,
     /// Offset 28..32: Unknown 4 bytes (observed `0`).
     pub unk_28: Unknown<u32>,
-    /// Offset 32..36: H.264/AVC `profile_idc` from `avcC` (e.g. `100` = High Profile).
+    /// Offset 32..36: Video codec profile ID (`avcC` `profile_idc` for H.264: `77` = Main, `100` = High; `hvcC` `general_profile_idc` for HEVC: `1` = Main).
     pub avc_profile_idc: u32,
-    /// Offset 36..40: H.264/AVC `level_idc` from `avcC` (e.g. `31` = Level 3.1, `40` = Level 4.0, `41` = Level 4.1).
+    /// Offset 36..40: Video codec level ID (`avcC` `level_idc` for H.264: `30` = 3.0, `31` = 3.1, `40` = 4.0, `41` = 4.1, `42` = 4.2; `hvcC` `general_level_idc` for HEVC: `120` = Level 4.0).
     pub avc_level_idc: u32,
-    /// Offset 40..44: Unknown signed int (observed `-1` / `0xFFFFFFFF`).
+    /// Offset 40..44: Unknown signed int (`-1` / `0xFFFFFFFF` on all observed H.264/AVC videos; `0` on HEVC `"hvc1"` — candidate for HEVC `general_tier_flag`).
     pub unk_40: Unknown<i32>,
-    /// Offset 44..48: Video frame rate in millihertz (`fps * 1000`, e.g. `25000` for 25.000 fps, `29970` for 29.970 fps, `30416` for 30.416 fps).
+    /// Offset 44..48: Video frame rate in millihertz (`fps * 1000`, e.g. `24000`, `25000`, `29970`, `30000`, `60000`).
     pub frame_rate_milli: u32,
     /// Offset 48..52: Video color bit depth from `VisualSampleEntry` (e.g. `24`).
     pub color_bit_depth: u32,
-    /// Offset 52..56: Unknown 4 bytes (observed `256` on both 25 fps 1080p and 29.97 fps 720p Windows videos, and `30000` in AME docs; not frame rate).
+    /// Offset 52..56: Unknown 4 bytes (observed `256` on all observed Windows H.264 and HEVC videos, and `30000` in AME docs; not frame rate).
     pub unk_52: Unknown<u32>,
-    /// Offset 56..84: Unknown 28 bytes (first `u32` observed as `29970` on a 29.970 fps local 720p `.mp4` and `17500` / `0x0000445C` on a 25 fps 1080p `.m4v`, remaining 24 bytes zeros).
+    /// Offset 56..84: Unknown 28 bytes (first `u32` matches `frame_rate_milli` on all 4 observed local `.mp4` videos — `24000`, `29970`, `30000`, `60000` — vs `16500` on 25 fps HEVC `.m4v` and `17500` on 25 fps H.264 `.m4v`; remaining 24 bytes zeros).
     pub unk_56_84: Unknown<[u8; 28]>,
     /// Offset 84..end: Forward-compatible trailing bytes when a `0x0024` payload exceeds 84 bytes.
     #[br(default)]

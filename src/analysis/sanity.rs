@@ -2279,9 +2279,9 @@ fn check_track_numerics_states_and_mirrors(
         ),
         (
             "82..84",
-            "local_artwork_state",
-            u32::from(n.local_artwork_state),
-            matches!(n.local_artwork_state, 0 | 2),
+            "audio_channel_count",
+            u32::from(n.audio_channel_count),
+            matches!(n.audio_channel_count, 0 | 1 | 2 | 4 | 6 | 8),
         ),
         (
             "100..104",
@@ -3247,7 +3247,10 @@ fn check_artwork_states(
     f: ArtworkStateFields<'_>,
     ctx: &str,
 ) {
-    if !matches!(f.source_kind, 0 | 6 | 12 | 13 | 45 | 63 | 70 | 101 | 102) {
+    if !matches!(
+        f.source_kind,
+        0 | 6 | 12 | 13 | 45 | 60 | 63 | 70 | 101 | 102
+    ) {
         c.check_state_value(
             section,
             f.source_offset,
@@ -4426,6 +4429,29 @@ mod tests {
         let opts = fixed_opts(false);
         let mut c = SanityCollector::new(&opts, 0);
 
+        // Valid 5.1 surround channel count (6) and local custom playlist cover (60) must not warn.
+        let mut valid_num = TrackNumerics::default();
+        valid_num.subrecord_kind = 1;
+        valid_num.container_format_kind = 51;
+        valid_num.audio_channel_count = 6;
+        check_track_numerics(&mut c, &valid_num, "itma[2112-5.1]", None, None);
+        check_artwork_states(
+            &mut c,
+            "lpma",
+            ArtworkStateFields {
+                source_offset: "296..300",
+                source_kind: 60,
+                cache_offset: "300..304",
+                cache_state: 8,
+                size_offset: "316..320",
+                size_kind: 1,
+                format_offset: "320..324",
+                image_format: 2,
+            },
+            "lpma[2112-custom-cover]",
+        );
+        assert_eq!(c.total_warnings, 0);
+
         let mut num = TrackNumerics::default();
         num.subrecord_kind = 3;
         num.downloaded_audio_traits = u32::from(AudioTraits::LOSSLESS.bits());
@@ -4433,7 +4459,7 @@ mod tests {
         num.catalog_lyrics_state = 9;
         num.container_format_kind = 77;
         num.has_embedded_artwork = 42;
-        num.local_artwork_state = 5;
+        num.audio_channel_count = 5;
         num.drm_platform = 9;
         num.cloud_codec_kind = 9;
         check_track_numerics(&mut c, &num, "itma[2112]", None, None);

@@ -778,6 +778,36 @@ fn collect_track_stat_changes(ta: &Track, tb: &Track, changes: &mut Vec<String>)
         &ta.volume_adjustment,
         &tb.volume_adjustment,
     );
+    collect_track_playback_changes(ta, tb, changes);
+    cmp_hl_field(
+        changes,
+        "custom_lyrics_hash",
+        &ta.custom_lyrics_hash,
+        &tb.custom_lyrics_hash,
+    );
+    cmp_hl_field(changes, "cloud_lyrics", &ta.cloud_lyrics, &tb.cloud_lyrics);
+    cmp_hl_field(
+        changes,
+        "cloud_lyrics_token",
+        &ta.cloud_lyrics_token,
+        &tb.cloud_lyrics_token,
+    );
+    cmp_hl_field(changes, "star_rating", &ta.star_rating, &tb.star_rating);
+    cmp_hl_field(
+        changes,
+        "suggestion_flag",
+        &ta.suggestion_flag,
+        &tb.suggestion_flag,
+    );
+    cmp_hl_field(
+        changes,
+        "date_modified",
+        &ta.date_modified,
+        &tb.date_modified,
+    );
+}
+
+fn collect_track_playback_changes(ta: &Track, tb: &Track, changes: &mut Vec<String>) {
     cmp_hl_field(
         changes,
         "playback_start_ms",
@@ -792,16 +822,15 @@ fn collect_track_stat_changes(ta: &Track, tb: &Track, changes: &mut Vec<String>)
     );
     cmp_hl_field(
         changes,
-        "custom_lyrics_hash",
-        &ta.custom_lyrics_hash,
-        &tb.custom_lyrics_hash,
+        "playback_bookmark_ms",
+        &ta.playback_bookmark_ms,
+        &tb.playback_bookmark_ms,
     );
-    cmp_hl_field(changes, "cloud_lyrics", &ta.cloud_lyrics, &tb.cloud_lyrics);
     cmp_hl_field(
         changes,
-        "cloud_lyrics_token",
-        &ta.cloud_lyrics_token,
-        &tb.cloud_lyrics_token,
+        "universal_playback_position_key",
+        &ta.universal_playback_position_key,
+        &tb.universal_playback_position_key,
     );
     cmp_hl_field(changes, "play_count", &ta.play_count, &tb.play_count);
     cmp_hl_field(
@@ -816,19 +845,6 @@ fn collect_track_stat_changes(ta: &Track, tb: &Track, changes: &mut Vec<String>)
         "true_skip_count",
         &ta.true_skip_count,
         &tb.true_skip_count,
-    );
-    cmp_hl_field(changes, "star_rating", &ta.star_rating, &tb.star_rating);
-    cmp_hl_field(
-        changes,
-        "suggestion_flag",
-        &ta.suggestion_flag,
-        &tb.suggestion_flag,
-    );
-    cmp_hl_field(
-        changes,
-        "date_modified",
-        &ta.date_modified,
-        &tb.date_modified,
     );
 }
 

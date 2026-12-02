@@ -279,6 +279,7 @@ fn create_tables(conn: &Connection) -> Result<()> {
             cloud_artwork_color_values TEXT,
             cloud_lyrics TEXT,
             cloud_lyrics_token TEXT,
+            universal_playback_position_key TEXT,
             cloud_universal_library_id TEXT,
             redownload_params TEXT,
             content_rating INTEGER NOT NULL,
@@ -287,6 +288,7 @@ fn create_tables(conn: &Connection) -> Result<()> {
             media_type TEXT NOT NULL,
             playback_start_ms INTEGER NOT NULL,
             playback_stop_ms INTEGER NOT NULL,
+            playback_bookmark_ms INTEGER,
             play_count INTEGER,
             true_play_count INTEGER,
             skip_count INTEGER,
@@ -563,10 +565,10 @@ fn insert_artists(tx: &Transaction<'_>, lib: &Library) -> Result<()> {
 
 #[expect(
     clippy::too_many_lines,
-    reason = "full-row 143-column SQLite track binding"
+    reason = "full-row 145-column SQLite track binding"
 )]
 fn insert_tracks(tx: &Transaction<'_>, lib: &Library) -> Result<()> {
-    let placeholders: Vec<String> = (1..=143).map(|i| format!("?{i}")).collect();
+    let placeholders: Vec<String> = (1..=145).map(|i| format!("?{i}")).collect();
     let sql = format!(
         "INSERT INTO tracks (
             persistent_id, title, album, artist, album_artist, composer, genre,
@@ -601,9 +603,10 @@ fn insert_tracks(tx: &Transaction<'_>, lib: &Library) -> Result<()> {
             downloaded_state, cloud_status, cloud_status_raw, cloud_album_id,
             cloud_artist_id, cloud_artwork_url, cloud_artwork_token,
             cloud_artwork_color_values, cloud_lyrics, cloud_lyrics_token,
-            cloud_universal_library_id, redownload_params,
-            content_rating, content_advisory, media_kind, media_type,
-            playback_start_ms, playback_stop_ms, play_count, true_play_count,
+            universal_playback_position_key, cloud_universal_library_id,
+            redownload_params, content_rating, content_advisory, media_kind,
+            media_type, playback_start_ms, playback_stop_ms,
+            playback_bookmark_ms, play_count, true_play_count,
             skip_count, true_skip_count, date_added_utc, date_modified_utc,
             date_last_played_utc, date_has_been_played_modified_utc, date_last_skipped_utc,
             date_released_utc, date_purchased_utc, date_cloud_synced_utc,
@@ -732,6 +735,7 @@ fn insert_tracks(tx: &Transaction<'_>, lib: &Library) -> Result<()> {
             t.cloud_artwork_color_values,
             t.cloud_lyrics,
             t.cloud_lyrics_token,
+            t.universal_playback_position_key,
             t.cloud_universal_library_id,
             t.redownload_params,
             t.content_advisory.raw(),
@@ -740,6 +744,7 @@ fn insert_tracks(tx: &Transaction<'_>, lib: &Library) -> Result<()> {
             t.media_type.to_string(),
             t.playback_start_ms,
             t.playback_stop_ms,
+            t.playback_bookmark_ms,
             t.play_count,
             t.true_play_count,
             t.skip_count,

@@ -22,7 +22,7 @@ pub struct LibraryMasterHeader {
     pub date_cloud_synced: AppleTimestamp,
     /// Offset 20..24: Unknown 4 bytes — previously misidentified as `date_last_modified`. Always `0` when Sync Library is off (`cloud_library_state != 1`). When Sync Library is on, holds a future Apple-epoch timestamp: `hfma.date_modified` (in local clock) plus `+9m30s..+9m58s` on normal saves, or `+6.6..+7.7 days` immediately after a full cloud library rebuild (likely a scheduled next cloud refresh deadline, not last-modified).
     pub unk_20: Unknown<u32>,
-    /// Offset 24: Checkbox "Settings -> General -> Show -> Songs list checkboxes" (0 or 1).
+    /// Offset 24: Legacy checkbox "Settings -> General -> Show -> Songs list checkboxes" (`0` or `1`; remains `0` on Windows Apple Music v1.7 where this UI toggle lives outside `.musicdb`).
     pub checkbox_show_song_list_checkboxes: u8,
     /// Offset 25..46: Unknown 21 bytes.
     pub unk_25_46: Unknown<[u8; 21]>,
@@ -60,19 +60,19 @@ pub struct LibraryMasterHeader {
     pub unk_136: Unknown<u32>,
     /// Offset 140..144: Unknown 4 bytes.
     pub unk_140: Unknown<u32>,
-    /// Offset 144..148: Unknown 4 bytes (`0x0001_0000` on fresh blank libraries vs `0x0101_0000` — byte `147 = 1` — on mature libraries).
+    /// Offset 144..148: Unknown 4 bytes (`0` on brand-new v1.7.0.156 offline libraries, `0x0001_0000` on older blank libraries, `0x0101_0000` — byte `147 = 1` — on mature libraries).
     pub unk_144: Unknown<u32>,
     /// Offset 148: Checkbox "Settings -> Files -> Keep Music Media folder organized" (0 or 1).
     pub checkbox_keep_media_folder_organized: u8,
     /// Offset 149..160: Unknown 11 bytes.
     pub unk_149_160: Unknown<[u8; 11]>,
-    /// Offset 160..174: Unknown 14 bytes (present when `header_size >= 174`; observed constant `[0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]` across 2024–2026 and fresh libraries).
+    /// Offset 160..174: Unknown 14 bytes (present when `header_size >= 174`; observed `[0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]` on mature 2024–2026 libraries and `[0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]` — byte `162 = 2` — on brand-new v1.7.0.156 offline libraries).
     #[br(if(header_size >= 174))]
     pub unk_160_174: Option<Unknown<[u8; 14]>>,
     /// Offset 174..178: Cloud sync schema version (present when `header_size >= 178`; monotonically increases across Apple Music releases, e.g. `7 -> 9 -> 10 -> 11` across v1.4.6–v1.7.0, when Sync Library is on; resets to `0` whenever Sync Library is off or never synced).
     #[br(if(header_size >= 178))]
     pub cloud_sync_schema_version: Option<u32>,
-    /// Offset 178..182: Local library schema version (present when `header_size >= 182`; monotonically increases across Apple Music releases, e.g. `4 -> 5 -> 8` across v1.4.6–v1.7.0; initialized on fresh offline libraries and persists on sign-out).
+    /// Offset 178..182: Local library schema version (present when `header_size >= 182`; monotonically increases across Apple Music releases, e.g. `4 -> 5 -> 8` across v1.4.6–v1.7.0; `0` on brand-new v1.7.0.156 offline libraries and persists on sign-out).
     #[br(if(header_size >= 182))]
     pub local_schema_version: Option<u32>,
     /// Offset 182..186: iCloud Music Library (Sync Library) ~7-day lease expiration timestamp (UTC Apple timestamp; tracks `date_account_lease_expires` within seconds when Sync Library is on, advances independently offline, and is `0` whenever Sync Library is off — even when signed in online; present when `header_size >= 186`).

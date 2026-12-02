@@ -2623,6 +2623,8 @@ pub struct Track {
     pub cloud_lyrics: Option<String>,
     /// 64-character hex SHA-256 token for iCloud custom lyrics (`cloud-lyrics-token` in `boma 0x0036` plist).
     pub cloud_lyrics_token: Option<String>,
+    /// Universal Playback Position sync key (`upp-key` in `boma 0x0036` plist, written when saving a playback bookmark).
+    pub universal_playback_position_key: Option<String>,
     /// Universal iCloud library track ID (e.g., `"i.NJGlE1zTxJqKb3"`, from `"cloud-universal-libray-id"` or `"cloud-universal-library-id"` in `boma 0x0038` plist).
     pub cloud_universal_library_id: Option<String>,
     /// Cloud redownload parameters query string (e.g., `"sagaId=..."` or `"adamId=..."`, from `"redownload-params"` in `boma 0x0038` plist).
@@ -2635,6 +2637,8 @@ pub struct Track {
     pub playback_start_ms: u32,
     /// Custom playback stop offset in milliseconds (`itma` offset 152..156).
     pub playback_stop_ms: u32,
+    /// Saved playback bookmark position in milliseconds (`TrackPlaysSkips` offset 24..28; `None` when `0` or absent).
+    pub playback_bookmark_ms: Option<u32>,
     /// User-visible play count (`TrackPlaysSkips` offset 12..16).
     pub play_count: Option<u32>,
     /// Cumulative play count unaffected by GUI resets (`TrackPlaysSkips` offset 16..20).
@@ -3969,6 +3973,8 @@ fn apply_track_plays_skips(track: &mut Track, ps: &TrackPlaysSkips, tz_offset_se
     if track.play_count.is_none() {
         track.play_count = Some(ps.play_count);
         track.true_play_count = Some(ps.true_play_count);
+        track.playback_bookmark_ms =
+            (ps.playback_bookmark_ms != 0).then_some(ps.playback_bookmark_ms);
         track.skip_count = Some(ps.skip_count);
         track.true_skip_count = Some(ps.true_skip_count);
         track.date_last_played = ps.date_last_played.to_utc_with_offset(tz_offset_seconds);
@@ -4299,6 +4305,8 @@ struct TrackCloudPlist {
     lyrics: LossyPlistString,
     #[serde(rename = "cloud-lyrics-token")]
     lyrics_token: LossyPlistString,
+    #[serde(rename = "upp-key")]
+    upp_key: LossyPlistString,
 }
 
 fn apply_track_cloud_plist(track: &mut Track, raw_bytes: &[u8]) {
@@ -4325,6 +4333,9 @@ fn apply_track_cloud_plist(track: &mut Track, raw_bytes: &[u8]) {
         }
         if let Some(v) = parsed.lyrics_token.0 {
             track.cloud_lyrics_token.get_or_insert(v);
+        }
+        if let Some(v) = parsed.upp_key.0 {
+            track.universal_playback_position_key.get_or_insert(v);
         }
     }
 
@@ -4353,6 +4364,9 @@ fn apply_track_cloud_plist(track: &mut Track, raw_bytes: &[u8]) {
         }
         if let Some(v) = plist_dict_str(&dict, "cloud-lyrics-token") {
             track.cloud_lyrics_token.get_or_insert(v);
+        }
+        if let Some(v) = plist_dict_str(&dict, "upp-key") {
+            track.universal_playback_position_key.get_or_insert(v);
         }
     }
 }
@@ -5355,6 +5369,47 @@ mod tests {
                 Some("If you choose not to decide, you still have made a choice")
             );
             assert_eq!(track.cloud_lyrics_token.as_deref(), Some("lyr-freewill"));
+        }
+    }
+
+    #[test]
+    fn track_playback_bookmark_and_upp_key_populate_borrowed_and_owned() {
+        let mut dict = plist::Dictionary::new();
+        dict.insert(
+            "upp-key".to_owned(),
+            plist::Value::String("2112deadbeef00001981cafebabe0001".to_owned()),
+        );
+        let ps = TrackPlaysSkips {
+            playback_bookmark_ms: 19_247,
+            ..TrackPlaysSkips::default()
+        };
+        let ps_boma = BomaSection {
+            header_size: 20,
+            total_size: 20 + 52,
+            subtype: 0x0017,
+            unk_16_end: crate::sections::Unknown::new(crate::sections::TailBytes::from([0u8; 4])),
+            payload: BomaPayload::TrackPlaysSkips(ps),
+        };
+        let header = TrackItemHeader {
+            checkbox_remember_playback_position: 1,
+            has_been_played: 1,
+            ..TrackItemHeader::default()
+        };
+        let item = TrackItem {
+            header,
+            bomas: vec![ps_boma, make_binary_plist_boma(0x0036, &dict)],
+        };
+        for track in [
+            Track::from_raw_with_tz(&item, 0),
+            Track::from_owned_with_tz(item, 0),
+        ] {
+            assert!(track.remember_playback_position);
+            assert!(track.has_been_played);
+            assert_eq!(track.playback_bookmark_ms, Some(19_247));
+            assert_eq!(
+                track.universal_playback_position_key.as_deref(),
+                Some("2112deadbeef00001981cafebabe0001")
+            );
         }
     }
 

@@ -118,9 +118,9 @@ pub struct PlaylistItemHeader {
     pub date_last_played: AppleTimestamp,
     /// Offset 186..190: Unknown flags (typically `00 00 00 01` or `01 00 00 01`).
     pub unk_186_flags: Unknown<[u8; 4]>,
-    /// Offset 190..192: Ownership / origin flags (`[1, 1]` = user-created playlist/folder, `[0, 0]` = subscribed external playlist, `[0, 1]` = system smart playlist, `[1, 0]` = Favourite Songs).
+    /// Offset 190..192: Ownership / origin flags (`[191] = 1` on locally writable library/user playlists, `0` on subscribed `[0, 0]` and `"Favourite Songs"` `[1, 0]`; `[190] = 1` on cloud-backed user playlists `[1, 1]` and `"Favourite Songs"` `[1, 0]`, `0` on system playlists and offline-only user playlists/folders `[0, 1]`).
     pub ownership_flags: [u8; 2],
-    /// Offset 192..196: Unknown u32 (`46` on `"Downloaded"` and `"Loved"`, `6` on `"Music"`, `0` on other playlists; all 3 non-zero playlists are sorted by Artist/Album Artist, while sidecar `Playlist_*.plist` only carries `LibraryPage_ViewAs = 11`).
+    /// Offset 192..196: Unknown u32 (`46` on `"Downloaded"` and `"Loved"`, `6` on `"Music"`, `0` on other playlists; falsified as UI sort column — sorting playlists by Title/Artist leaves `unk_192 == 0` and writes `LibraryPage_View_SortingPrimary` / `SortingReverse` to `preferences/Playlist_<pid>.plist`).
     pub unk_192: Unknown<u32>,
     /// Offset 196..204: iCloud Music Library Playlist `sagaId` repeated.
     pub cloud_playlist_saga_id_2: u64,
@@ -156,9 +156,9 @@ pub struct PlaylistItemHeader {
     pub playlist_persistent_id_2: u64,
     /// Offset 288..296: Unknown 8 bytes (64-bit artwork content hash on macOS; 0 on Windows).
     pub unk_288_296: Unknown<[u8; 8]>,
-    /// Offset 296..300: Artwork source kind in `artwork.sqlite` (`item_to_artwork.source_kind`; 63 = Cloud Playlist Cover Recipe, 102 = Custom/Uploaded Playlist Cover Artwork).
+    /// Offset 296..300: Artwork source kind in `artwork.sqlite` (`item_to_artwork.source_kind`; `60` = local user-selected custom playlist cover, `63` = cloud/catalog/iCloud-synced playlist artwork or cover recipe, `102` = auto-generated track-mosaic playlist artwork).
     pub artwork_source_kind: u32,
-    /// Offset 300..304: Artwork cache state bitfield matching `itma[328]`, `iAma[100]`, and `isma[52]` (`0` = none, `2` = observed transiently on a smart playlist in a previously-synced library opened while signed out before reverting to `0`, `5` = cached cover-artwork-recipe `loc_type=4`, `8` = cached custom uploaded `source_kind=102` or catalog URL `loc_type=2` artwork, `10` = pending/unrendered recipe in `artwork.sqlite`).
+    /// Offset 300..304: Artwork cache state bitfield matching `itma[328]`, `iAma[100]`, and `isma[52]` (`0` = none, `2` = observed transiently on a smart playlist in a previously-synced library opened while signed out before reverting to `0`, `5` = cached cover-artwork-recipe `loc_type=4`, `8` = cached local custom `source_kind=60`, auto-generated mosaic `source_kind=102`, or catalog URL `loc_type=2` artwork, `10` = pending/unrendered recipe in `artwork.sqlite`).
     pub artwork_cache_state: u32,
     /// Offset 304..308: Cloud playlist modification / publish date (UTC Apple timestamp; matches server `Playlist Items Modified Date` and `Name or Description Modified Date`).
     pub date_cloud_published: AppleTimestamp,
@@ -355,7 +355,7 @@ pub struct SmartPlaylistOptions {
     pub is_genius: u8,
     /// Offset 15: Unknown byte.
     pub unk_15: Unknown<u8>,
-    /// Offset 16: Smart playlist sort/selection field ID (`7` / `0x07` on standard smart playlists, `123` / `0x7B` on `"Favourite Songs"` matching its `limit_selection_method`).
+    /// Offset 16: Unknown byte (`7` / `0x07` on standard smart playlists — including `limit_selection_method == 0x15` recently added, falsifying a mirror of `limit_selection_method`; `123` / `0x7B` on `"Favourite Songs"`).
     pub unk_16: Unknown<u8>,
     /// Offset 17..112: Remaining 95 bytes.
     pub unk_17_112: Unknown<[u8; 95]>,
@@ -578,7 +578,7 @@ pub enum SmartRuleChild {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SmartPlaylistRuleArguments {
-    /// Offset 0..8: Primary comparison value (integer, timestamp, enum value, or playlist persistent ID).
+    /// Offset 0..8: Primary comparison value (integer, local wall-clock Apple-epoch timestamp — e.g. `23:59:59` local for "is after" date rules, enum value, or playlist persistent ID).
     pub arg_0: i64,
     /// Offset 8..16: Relative time unit multiplier or secondary parameter (typically `1`).
     pub arg_1: i64,

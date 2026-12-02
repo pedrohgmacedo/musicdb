@@ -387,7 +387,7 @@ mod tests {
             artwork_count: 1,
             container_format_kind: 51,
             has_embedded_artwork: -1,
-            local_artwork_state: 2,
+            audio_channel_count: 2,
             artwork_total_size_bytes: 120_000,
             bit_rate: 256,
             date_added: AppleTimestamp::new(3_800_000_000),
@@ -441,7 +441,7 @@ mod tests {
         num_cloud.subrecord_kind = 3;
         num_cloud.track_data_id = 0x9000_0002;
         num_cloud.unk_28_32 = Unknown::new(0);
-        num_cloud.local_artwork_state = 0;
+        num_cloud.audio_channel_count = 0;
         num_cloud.is_apple_music_catalog = 1;
         num_cloud.asset_container_kind = 2;
         num_cloud.catalog_lyrics_state = 1;
@@ -475,7 +475,7 @@ mod tests {
                     play_count: 12,
                     true_play_count: 15,
                     date_has_been_played_modified: AppleTimestamp::new(3_790_000_000),
-                    unk_24: Unknown::new(0),
+                    playback_bookmark_ms: 0,
                     date_last_skipped: AppleTimestamp::new(0),
                     skip_count: 1,
                     true_skip_count: 1,
