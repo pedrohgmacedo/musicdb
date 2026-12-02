@@ -17,7 +17,9 @@
 //! 2. **Framing sizes and counts are written verbatim:** `header_size`, `total_size`,
 //!    `total_size_64`, `boma_count`, `string_byte_len`, `track_count`, `file_size`, etc. are
 //!    **not** recomputed from children. Resizing a payload or adding/removing items without
-//!    updating every enclosing header produces invalid framing.
+//!    updating every enclosing header produces invalid framing. Call
+//!    [`RawLibraryFile::validate_framing`] to check these invariants before serializing a
+//!    hand-edited tree.
 //! 3. **Cross-file Apple Music state:** Apple Music couples `Library.musicdb` with
 //!    `revision_hash`, `Library Preferences.musicdb`, `artwork.sqlite`, and iCloud Music Library
 //!    sync state — always work on a backup before feeding modified files to Apple Music.
@@ -41,6 +43,7 @@ pub mod timestamp;
 /// `ltma`, `itma`, and `TrackNumerics` track binary structures.
 pub mod track;
 pub mod unknown;
+mod validate;
 
 use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -73,6 +76,7 @@ pub use track::{
 };
 pub use unknown::{TailBytes, Unknown, UnknownSpan, UnknownValue, UnknownVisitor, VisitUnknowns};
 use unknown::{read_unknown_tail, visit_unknowns};
+pub use validate::FramingIssue;
 
 /// Returns the number of bytes remaining from the current cursor position to the end of `reader`.
 pub(crate) fn remaining_stream_bytes<R: Seek>(reader: &mut R) -> BinResult<u64> {
@@ -764,6 +768,42 @@ impl RawLibraryFile {
             sections,
             trailing_bytes,
         })
+    }
+
+    /// Validates internal binary framing sizes and child counts against the exact bytes that
+    /// [`Self::to_raw_bytes`] would emit.
+    ///
+    /// Returns an empty `Vec` when every framing header (`hfma`, `hsma`, list headers, item
+    /// headers, `boma`, `BomaStringSection`, `ipfa`/`IPfa`, `SLst`, `SmartPlaylistRule`, `dCma`,
+    /// `LPma`) matches its serialized size and child count. Does **not** check
+    /// `outer_header.file_size` or `outer_header.file_size_mirror` (which store the encrypted and
+    /// compressed disk size and are updated by [`Self::to_encrypted_bytes`]).
+    ///
+    /// This check is intentionally opt-in: [`Self::to_raw_bytes`] and [`Self::to_encrypted_bytes`]
+    /// remain verbatim so lossless round-tripping and deliberate malformed-input testing still work.
+    ///
+    /// # Examples
+    /// ```
+    /// use musicdb::RawLibraryFile;
+    ///
+    /// let mut raw = RawLibraryFile::from_raw_bytes(&{
+    ///     let mut bytes = Vec::new();
+    ///     bytes.extend_from_slice(b"hfma");
+    ///     bytes.extend_from_slice(&160u32.to_le_bytes());
+    ///     bytes.resize(160, 0);
+    ///     bytes
+    /// })
+    /// .expect("parse minimal header");
+    /// assert!(raw.validate_framing().is_empty());
+    ///
+    /// raw.outer_header.hsma_count = 1;
+    /// let issues = raw.validate_framing();
+    /// assert_eq!(issues.len(), 1);
+    /// assert_eq!(issues[0].field, "hsma_count");
+    /// ```
+    #[must_use]
+    pub fn validate_framing(&self) -> Vec<FramingIssue> {
+        validate::validate_raw_library(self)
     }
 
     /// Serializes the `RawLibraryFile` back into raw (uncompressed, unencrypted) bytes.

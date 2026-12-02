@@ -691,6 +691,7 @@ mod tests {
         let decrypted_raw = decrypt_and_decompress_bytes(&encrypted_musicdb, DEFAULT_MUSICDB_KEY)
             .expect("decrypt synthetic");
         let parsed_raw = RawLibraryFile::from_raw_bytes(&decrypted_raw).expect("parse synthetic");
+        assert_eq!(parsed_raw.validate_framing(), Vec::new());
         assert_eq!(
             RawLibraryFile::from_encrypted_bytes(&encrypted_musicdb).expect("from_encrypted_bytes"),
             parsed_raw

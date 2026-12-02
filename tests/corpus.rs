@@ -414,6 +414,13 @@ fn test_all_verified_corpus_musicdb_files_parse_and_roundtrip_losslessly() {
             .unwrap_or_else(|e| panic!("decrypt {}: {e}", path.display()));
         let parsed = musicdb::RawLibraryFile::from_raw_bytes(&raw_bytes)
             .unwrap_or_else(|e| panic!("parse {}: {e}", path.display()));
+        let framing_issues = parsed.validate_framing();
+        assert!(
+            framing_issues.is_empty(),
+            "unexpected framing issues on {}: {:?}",
+            path.display(),
+            framing_issues
+        );
         let reserialized = parsed
             .to_raw_bytes()
             .unwrap_or_else(|e| panic!("serialize {}: {e}", path.display()));
