@@ -9,8 +9,6 @@ A Rust library and CLI for decoding Apple Music `.musiclibrary` bundles (`Librar
 - **Library (`musicdb`)**: decrypts and parses the binary format into a lossless raw AST, then projects it into a clean domain model (`Library`, `Track`, `Album`, `Artist`, `Playlist`, …).
 - **CLI (`musicdb` binary, `src/main.rs`)**: inspection, JSON/SQLite export, and reverse-engineering tools.
 
-Apple Music's binary format is reverse-engineered and still evolving, so the crate lives intentionally at **0.x**. That gives us the freedom to keep refining the API cleanly while staying honest about what is proven versus still being decoded.
-
 ## Our three north stars
 
 Every design, parsing, and reverse-engineering choice in this repo flows from three invariants:
@@ -27,11 +25,11 @@ Parts of the repo predate this guide, so apply the Boy Scout rule:
 
 ## Definition of done
 
-Checks are tiered by what they catch so day-to-day work stays fast while heavy real-corpus verification runs right when it matters — and automatically across release boundaries. Only call a task done once every applicable gate has actually run and passed; if something blocks you, report it plainly.
+Only call a task done once every applicable gate has actually run and passed; if something blocks you, report it plainly.
 
 ### 1. Fast gate (before every code commit)
 
-Run this gate **before every code commit** (not just once at the end of a multi-commit task) so no red commit enters history or breaks CI if pushed mid-session. It mirrors `.github/workflows/ci.yml`:
+Run **before every code commit** (mirrors `.github/workflows/ci.yml`):
 
 ```sh
 cargo fmt --all
@@ -47,42 +45,29 @@ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --no-default-features
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features
 ```
 
-Locally, `tests/corpus.rs` runs fast targeted real-corpus regressions. CI runs without the private corpus and acts as our multi-OS, lint, doc, feature-matrix, and synthetic-test canary. The exhaustive multi-file corpus round-trip test stays `#[ignore]` so debug runs don't repeat it 3× on every commit.
-
 ### 2. Wire-format round-trip sweep (parser, crypto, or corpus changes)
 
-Run **once in `--release`** whenever you touch `src/sections/`, `src/crypto.rs`, parsing/crypto dependencies (`binrw`, `aes`, `cipher`, `flate2`), or add `.musicdb` files to `corpus/`:
+Run **once in `--release`** whenever you touch `src/sections/`, `src/crypto.rs`, parsing/crypto deps (`binrw`, `aes`, `cipher`, `flate2`), or add `.musicdb` files to `corpus/`:
 
 ```sh
 cargo test --release --test corpus -- --ignored
 ```
 
-*Why:* proves byte-for-byte lossless round-tripping across every verified `.musicdb` in `corpus/library-data/` and `corpus/snapshots/` at full speed.
-
 ### 3. Semantic calibration (`musicdb sanity-check`)
 
-Run the release binary against 2–3 representative libraries spanning Apple Music versions (e.g., `2024`, `2025`, and latest `2026` in `corpus/library-data/`) whenever you:
-- promote an `Unknown<T>` field or refine enum, bitflag, or timestamp semantics (`src/sections/` or `src/model.rs`),
-- add or update rules in `src/analysis/sanity.rs`, or
-- ingest a new Apple Music version or mutation campaign snapshot.
+Run the release binary against 2–3 representative libraries spanning Apple Music versions (`2024`, `2025`, latest `2026` in `corpus/library-data/`) whenever you promote an `Unknown<T>` field, refine enum/bitflag/timestamp semantics (`src/sections/`, `src/model.rs`), update `src/analysis/sanity.rs`, or ingest a new version/snapshot:
 
 ```sh
 cargo run --release -- sanity-check <path/to/Library.musicdb>
 ```
 
-*Why:* catches semantic surprises (undocumented flags/enums, local vs. UTC timestamps, mirror divergences) that lossless round-tripping alone can't spot.
-
 ### 4. Dependency audit (`cargo deny check`)
 
-Run `cargo deny check` whenever you add, remove, or update a dependency (see [Tooling policy](#tooling-policy-clippytoml-and-denytoml)).
+Run `cargo deny check` whenever you add, remove, or update a dependency (advisories require network access for RustSec).
 
 ### 5. Release boundary (automatic full sweep)
 
-Run **all four** gates (1–4) once whenever:
-- the latest commit before your work (`git log -1`) is a bare `x.y.z` release commit (e.g., `0.14.0`) cut by the user, **or**
-- you are preparing a release for `cargo publish`.
-
-*Why:* the user cuts `x.y.z` releases manually, so treating a release commit at `HEAD` as an automatic full-sweep trigger catches anything missed across the release boundary without adding a manual checklist.
+Run **all four** gates (1–4) once whenever `git log -1` before your work is a bare `x.y.z` release commit (e.g., `0.14.0`) cut by the user, or when preparing a `cargo publish` release.
 
 ## Library craft
 
@@ -118,7 +103,7 @@ Run **all four** gates (1–4) once whenever:
   - Promote fields out of `Unknown<T>` once verified rather than dereferencing `*h.unk_*` in `model.rs` or `sqlite.rs`.
   - Use `AppleTimestamp` for 32-bit Apple epoch timestamps in `src/sections/`, and `SectionKind` for `hsma` section filtering and dispatch. Convert timestamps via `.and_then(AppleTimestamp::to_utc)` before chaining fallbacks — chaining `Option<AppleTimestamp>` with `.or()` first lets `Some(AppleTimestamp(0))` silently shadow the fallback.
   - Keep `VisitUnknowns` / `UnknownVisitor` format introspection in `src/sections/` and `analysis` reports in the CLI.
-- **Clean public surface:** keep internal helpers, serde `with` modules, research utilities, and test-only helpers `pub(crate)` for API clarity (not out of fear of `0.x` breaks) — never make something `pub` when only tests or the CLI need it.
+- **Clean public surface:** keep internal helpers, serde `with` modules, research utilities, and test-only helpers `pub(crate)` — never make something `pub` when only tests or the CLI need it.
 - **Minimal dependency bleed:** ask before putting third-party dependency types (like `plist::Value`) in public domain signatures or adding new public dependency error wrappers. Existing `#[from]`/`#[source]` wrappers in `MusicDbError` (`binrw::Error`, `plist::Error`, and `#[cfg(feature = "sqlite")] rusqlite::Error`) are fine while at `0.x`.
 - **Strong, idiomatic Rust types:**
   - Model persistent IDs with `PersistentId(u64)` (`Display`/`FromStr` as 16-digit uppercase hex), not paired `String` + `u64` fields.
@@ -183,29 +168,9 @@ Run **all four** gates (1–4) once whenever:
 
 ## Tooling policy: `clippy.toml` and `deny.toml`
 
-Both files live at the repository root and set project policy — treat edits to them with the same care as this guide.
-
-### `clippy.toml`
-- `Cargo.toml` (`[lints.clippy]` / `[lints.rust]` and `rust-version`) controls lint levels and MSRV; `clippy.toml` only tunes lint parameters (**never** set `msrv` in `clippy.toml` — Clippy reads `rust-version` from `Cargo.toml`), e.g.:
-  ```toml
-  allow-unwrap-in-tests = true
-  allow-expect-in-tests = true
-  allow-panic-in-tests = true
-  allow-indexing-slicing-in-tests = true
-  too-many-lines-threshold = 80
-  ```
-- Fix lint warnings in code rather than loosening `clippy.toml` or `[lints]`.
-- When a lint genuinely misfires in a single spot, silence it locally with `#[expect(..., reason = "...")]` (never `#[allow]` or crate-wide `#![allow(...)]`), so the compiler flags it once the suppression is no longer needed:
-  ```rust
-  #[expect(clippy::cast_possible_truncation, reason = "value is masked to 16 bits above")]
-  ```
-
-### `deny.toml`
-[`cargo-deny`](https://embarkstudios.github.io/cargo-deny/) guards the dependency graph across four areas (run `cargo deny check` after any dependency change; advisories require network access for RustSec):
-- **advisories:** known vulnerabilities and unmaintained crates. Prefer upgrading or replacing affected crates; adding an `ignore` entry requires the advisory ID, a reason, and user approval.
-- **licenses:** permissive allow list (MIT, Apache-2.0, BSD-2/3-Clause, ISC, Zlib, Unicode-3.0). If a dependency fails the license check, stop and ask the user instead of expanding the allow list unilaterally.
-- **bans:** no `*` wildcard versions; duplicate versions warn (try unifying versions rather than reaching for `skip`/`skip-tree`).
-- **sources:** crates.io only (no unknown registries or git dependencies).
+- `Cargo.toml` (`[lints]` and `rust-version`) owns lint levels and MSRV; `clippy.toml` only tunes lint parameters (**never** set `msrv` in `clippy.toml`).
+- Fix warnings in code rather than loosening `clippy.toml` or `[lints]`. When a lint genuinely misfires in a single spot, silence it locally with `#[expect(..., reason = "...")]` (never `#[allow]` or crate-wide `#![allow(...)]`).
+- For `deny.toml`: prefer upgrading/replacing affected crates and unifying duplicate versions over adding `ignore` / `skip` / `skip-tree` entries. Any new advisory `ignore` (with ID + reason) or license allow-list expansion requires user approval.
 
 ## Hard lines
 
