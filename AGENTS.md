@@ -157,6 +157,7 @@ Run **all four** gates (1–4) once whenever:
 - `anyhow` with `.context("…")` — and `unwrap`/`expect` with a clear explanation — are welcome on the CLI side.
 - Keep reverse-engineering and research tooling (analysis reports, offset diffing, library donation) CLI-only rather than in the library's public API.
 - Put experimental or one-off RE probes in `src/analysis/adhoc/` behind `--features adhoc`: **one file per probe**, shared corpus helpers in `src/analysis/adhoc/helpers.rs`, wired under `musicdb adhoc <probe>` in `src/analysis/adhoc/mod.rs`. That keeps default CLI builds crisp and lets probes run individually.
+- **CRITICAL — NEVER PARSE `.musicdb` LIBRARY FILES WITH PYTHON (STRICTLY FORBIDDEN):** **ALWAYS** use the Rust `musicdb` CLI or a `--features adhoc` Rust probe (`RawLibraryFile` / `Library`) to inspect, diff, or probe `.musicdb` files. Writing a Python parser for `.musicdb` is **EXTREMELY INEFFICIENT** and **FORBIDDEN**. **WHY:** The last time Python was used to parse `.musicdb` instead of `musicdb`, a format-`23.1` `hsma` loop bug caused an unbounded OOM that froze the user's machine and forced a hard reboot.
 
 ## Testing & fixtures
 
@@ -208,6 +209,7 @@ Both files live at the repository root and set project policy — treat edits to
 
 ## Hard lines
 
+- **NEVER parse `.musicdb` library files with Python** — always use the Rust `musicdb` CLI or `--features adhoc` probes (`RawLibraryFile` / `Library`).
 - Never make parsing lossy to "simplify" a structure.
 - Never use global byte-sniffing or corpus-fitted heuristics when an explicit wire discriminator (subtype, flag, version, or header size) governs the parse.
 - Never make something `pub` when only tests or the CLI need it.
