@@ -826,7 +826,9 @@ impl SmartPlaylistOptions {
 }
 
 impl SmartPlaylistRule {
-    /// Human-readable name of `field_id` (all 32 Smart Playlist rule fields proven via `TEST_SMART_FIELDS_1` & `TEST_SMART_FIELDS_2`).
+    /// Human-readable name of `field_id` (`0x00` nested group plus 48 leaf fields:
+    /// 31 proven via `TEST_SMART_FIELDS_1` & `TEST_SMART_FIELDS_2`, and 17 inherited
+    /// from legacy iTunes documentation pending UI verification).
     #[must_use]
     pub fn field_name(&self) -> &'static str {
         match self.field_id {
@@ -901,8 +903,11 @@ impl SmartPlaylistRule {
             (SmartOperatorFlags::CONTAINS, _, true) => "does not contain",
             (SmartOperatorFlags::STARTS_WITH, _, false) => "starts with",
             (SmartOperatorFlags::ENDS_WITH, _, false) => "ends with",
-            (SmartOperatorFlags::IS | SmartOperatorFlags::BITWISE_SET, false, false) => "is",
-            (SmartOperatorFlags::IS | SmartOperatorFlags::BITWISE_SET, false, true) => "is not",
+            (SmartOperatorFlags::IS, false, false)
+            | (SmartOperatorFlags::BITWISE_SET, _, false) => "is",
+            (SmartOperatorFlags::IS, false, true) | (SmartOperatorFlags::BITWISE_SET, _, true) => {
+                "is not"
+            }
             (SmartOperatorFlags::GREATER_THAN, _, false) => "is greater than",
             (SmartOperatorFlags::LESS_THAN, _, false) => "is less than",
             (SmartOperatorFlags::IN_RANGE, _, false) => "is in the range",

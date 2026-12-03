@@ -315,6 +315,11 @@ impl fmt::Display for SuggestionFlag {
 }
 
 /// iCloud Music Library status (`itma` offset 58, Smart Playlist field `0x86` = 134).
+///
+/// Corpus-verified values: `0` (`LocalOnly`, offline sandboxes), `2` (`Matched`),
+/// `3` (`Uploaded`), `5` (`Error`), `8` (`AppleMusic`), `9` (`NoLongerAvailable`).
+/// Values `1`, `4`, `6`, `7`, `10` are inherited from Smart Playlist `0x86` / Apple Music
+/// documentation and are pending controlled UI/store verification.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -417,7 +422,9 @@ pub enum ContentRating {
     Explicit,
     /// `2`: Clean version.
     Clean,
-    /// `4`: Parental guidance suggested.
+    /// `4`: Parental guidance suggested (unverified in verified `2024`–`2026` corpus — `0`
+    /// occurrences across ~95,000 tracks; in MP4 `rtng` atoms, `4` historically denoted legacy
+    /// iTunes Explicit).
     ParentalGuidance,
     /// Unrecognized raw `u8` content rating value.
     Unknown(u8),
@@ -1263,6 +1270,12 @@ impl fmt::Display for PlaylistShareMode {
 }
 
 /// Built-in Apple Music system playlist kind (`lpma` offset 79..81).
+///
+/// Corpus-verified values: `0` (`None`), `4` (`Music`), `26` (`Genius`), `47` (`MusicVideos`),
+/// `61` (`FavoriteSongs`), `63` (`HiddenCloudPlaylistOnlyTracks`), `64` (`TvAndMovies`),
+/// `65` (`Downloaded`). Other variants (`2`, `3`, `5`, `10`, `14`, `19`, `22`, `42`, `43`, `44`,
+/// `48`) are inherited from historical iTunes Library XML documentation pending Apple Music
+/// verification.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -4836,18 +4849,12 @@ fn decode_smart_rule_arguments(
         SmartField::MediaKind => SmartRuleValue::MediaKind {
             kind: MediaKind::from(u32::try_from(args.arg_0).unwrap_or(u32::MAX)),
         },
-        SmartField::Location => {
-            let name = match args.arg_0 {
-                1 => "Computer",
-                2 => "iCloud",
-                16 => "On This Computer",
-                _ => "Unknown Location",
-            };
-            SmartRuleValue::LocationKind {
-                code: args.arg_0,
-                name: name.to_owned(),
-            }
-        }
+        SmartField::Location => SmartRuleValue::LocationKind {
+            code: args.arg_0,
+            name: smart_location_name(args.arg_0)
+                .unwrap_or("Unknown Location")
+                .to_owned(),
+        },
         SmartField::DateAdded
         | SmartField::DateModified
         | SmartField::LastPlayed
@@ -4857,6 +4864,16 @@ fn decode_smart_rule_arguments(
             max: args.arg_3,
         },
         _ => SmartRuleValue::Integer { value: args.arg_0 },
+    }
+}
+
+/// Maps a Smart Playlist `Location` (`0x85`) `arg_0` code to its display name.
+const fn smart_location_name(code: i64) -> Option<&'static str> {
+    match code {
+        1 => Some("Computer"),
+        2 => Some("iCloud"),
+        16 => Some("On This Computer"),
+        _ => None,
     }
 }
 
@@ -5044,6 +5061,8 @@ fn parse_playlist_view_plist(path: &Path) -> std::result::Result<PlaylistViewPre
     })
 }
 
+// Integer `LibraryPage_ViewAs` codes below are inherited from historical observations and await
+// exhaustive UI sweep verification (string values are passed through verbatim).
 fn decode_view_as_value(v: &plist::Value) -> Option<String> {
     if let Some(s) = v.as_string() {
         Some(s.to_owned())
@@ -5058,6 +5077,8 @@ fn decode_view_as_value(v: &plist::Value) -> Option<String> {
     }
 }
 
+// `102` ("Title") and `106` ("Artist") are UI-verified in Apple Music 1.7 sidecar plists; the
+// remaining integer codes (`0`, `117`, `1027`, `25_001`) await an exhaustive Sort By UI sweep.
 fn decode_sort_field_value(v: &plist::Value) -> Option<String> {
     if let Some(s) = v.as_string() {
         Some(s.to_owned())
@@ -5074,6 +5095,7 @@ fn decode_sort_field_value(v: &plist::Value) -> Option<String> {
     }
 }
 
+// Integer `LibraryPage_View_ListColumn_Kind` codes below await an exhaustive UI column sweep.
 fn extract_visible_columns(
     vd: &plist::Dictionary,
     sort_ascending: &mut Option<bool>,
@@ -6166,6 +6188,96 @@ mod tests {
                 is_known_model, is_known_section,
                 "SmartField vs SmartPlaylistRule::field_name mismatch for field_id 0x{id:02X}"
             );
+        }
+    }
+
+    #[test]
+    fn smart_playlist_options_and_operator_section_model_parity() {
+        // SmartLimitUnit::from(u) <-> SmartPlaylistOptions::limit_unit_name() across all u8.
+        for unit in 0u8..=u8::MAX {
+            let opts = crate::sections::SmartPlaylistOptions {
+                limit_unit: unit,
+                ..Default::default()
+            };
+            let is_known_model = !matches!(SmartLimitUnit::from(unit), SmartLimitUnit::Unknown(_));
+            let is_known_section = opts.limit_unit_name() != "unknown_unit";
+            assert_eq!(
+                is_known_model, is_known_section,
+                "SmartLimitUnit vs limit_unit_name mismatch for unit {unit}"
+            );
+        }
+
+        // SmartSelectionMethod::from((m, n)) <-> SmartPlaylistOptions::selection_method_name().
+        for method in 0u8..=u8::MAX {
+            for negate in [0u8, 1, 2, u8::MAX] {
+                let opts = crate::sections::SmartPlaylistOptions {
+                    limit_selection_method: method,
+                    negate_limit_selection_method: negate,
+                    ..Default::default()
+                };
+                let is_known_model = !matches!(
+                    SmartSelectionMethod::from((method, negate)),
+                    SmartSelectionMethod::Unknown { .. }
+                );
+                let is_known_section = opts.selection_method_name() != "unknown_selection_method";
+                assert_eq!(
+                    is_known_model, is_known_section,
+                    "SmartSelectionMethod vs selection_method_name mismatch for (0x{method:02X}, {negate})"
+                );
+            }
+        }
+
+        // SmartOperator::from(raw) <-> SmartPlaylistRule::comparison_description() across flag combinations.
+        let base_candidates: [u32; 14] = [
+            0,
+            SmartOperatorFlags::IS.bits(),
+            SmartOperatorFlags::CONTAINS.bits(),
+            SmartOperatorFlags::STARTS_WITH.bits(),
+            SmartOperatorFlags::ENDS_WITH.bits(),
+            SmartOperatorFlags::GREATER_THAN.bits(),
+            SmartOperatorFlags::LESS_THAN.bits(),
+            SmartOperatorFlags::IN_RANGE.bits(),
+            SmartOperatorFlags::IN_THE_LAST.bits(),
+            SmartOperatorFlags::BITWISE_SET.bits(),
+            (SmartOperatorFlags::IS | SmartOperatorFlags::CONTAINS).bits(),
+            (SmartOperatorFlags::GREATER_THAN | SmartOperatorFlags::LESS_THAN).bits(),
+            0x0000_0800, // unknown low bit
+            0x8000_0000, // unknown high bit
+        ];
+        let modifiers: [u32; 8] = [
+            0,
+            SmartOperatorFlags::STRING_MODE.bits(),
+            SmartOperatorFlags::NEGATE.bits(),
+            SmartOperatorFlags::SIGN_MODIFIER.bits(),
+            (SmartOperatorFlags::STRING_MODE | SmartOperatorFlags::NEGATE).bits(),
+            (SmartOperatorFlags::STRING_MODE | SmartOperatorFlags::SIGN_MODIFIER).bits(),
+            (SmartOperatorFlags::NEGATE | SmartOperatorFlags::SIGN_MODIFIER).bits(),
+            (SmartOperatorFlags::STRING_MODE
+                | SmartOperatorFlags::NEGATE
+                | SmartOperatorFlags::SIGN_MODIFIER)
+                .bits(),
+        ];
+
+        for base in base_candidates {
+            for modifier in modifiers {
+                let raw = base | modifier;
+                let rule = SmartPlaylistRule {
+                    field_id: 0x02,
+                    comparison_method: raw,
+                    is_nested_rule_group: 0,
+                    unk_12_44: crate::sections::Unknown::new([0; 32]),
+                    unk_44: crate::sections::Unknown::new(0),
+                    unk_48: crate::sections::Unknown::new(0),
+                    child_size: 0,
+                    child: SmartRuleChild::Raw(Vec::new()),
+                };
+                let is_known_model = !matches!(SmartOperator::from(raw), SmartOperator::Unknown(_));
+                let is_known_section = rule.comparison_description() != "unknown_comparison";
+                assert_eq!(
+                    is_known_model, is_known_section,
+                    "SmartOperator vs comparison_description mismatch for 0x{raw:08X}"
+                );
+            }
         }
     }
 }

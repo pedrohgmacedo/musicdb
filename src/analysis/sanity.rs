@@ -3096,6 +3096,19 @@ fn check_smart_rule_args(
                 });
             }
         }
+    } else if field == SmartField::Location {
+        // Known SmartField::Location (`0x85`) codes from `src/model.rs::smart_location_name`:
+        // 1 = Computer, 2 = iCloud, 16 = On This Computer.
+        if !matches!(args.arg_0, 1 | 2 | 16) {
+            c.check_enum_fallthrough(
+                "SmartPlaylistRuleArguments",
+                "0..8",
+                "arg_0",
+                args.arg_0.to_string(),
+                ctx,
+                Some(sub.to_string()),
+            );
+        }
     } else if field == SmartField::Playlist
         && let Some(ids) = ids
     {
@@ -4585,6 +4598,43 @@ mod tests {
         assert!(rules.contains(&"timestamp.slst_invalid"));
         assert!(rules.contains(&"enum.fallthrough"));
         assert!(rules.contains(&"bounds.dangling_reference"));
+    }
+
+    #[test]
+    fn slst_location_rule_flags_unknown_location_codes() {
+        let opts = fixed_opts(false);
+        let mut c = SanityCollector::new(&opts, 0);
+
+        for known in [1, 2, 16] {
+            let mut args = SmartPlaylistRuleArguments::default();
+            args.arg_0 = known;
+            check_smart_rule_args(
+                &mut c,
+                SmartField::Location,
+                SmartOperator::Is,
+                &args,
+                "lpma[AAAA]",
+                "SLst::rule[0]",
+                None,
+            );
+        }
+        assert_eq!(c.total_warnings, 0);
+
+        let mut unknown = SmartPlaylistRuleArguments::default();
+        unknown.arg_0 = 8;
+        check_smart_rule_args(
+            &mut c,
+            SmartField::Location,
+            SmartOperator::Is,
+            &unknown,
+            "lpma[AAAA]",
+            "SLst::rule[1]",
+            None,
+        );
+        let report = c.finish(&opts, &HfmaHeader::default());
+        assert_eq!(report.total_warnings, 1);
+        assert_eq!(report.findings[0].rule_id, "enum.fallthrough");
+        assert_eq!(report.findings[0].field_name, "arg_0");
     }
 
     #[test]
