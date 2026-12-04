@@ -158,6 +158,13 @@ musicdb donate-library
 | `v_playlist_tracks` | View joining `playlists`, `playlist_items`, and `tracks` in playlist order (excluding the internal master playlist, folder unions, and hidden cloud-only container). |
 | `v_tracks_enriched` | View joining `tracks` with linked `albums` and `artists` fields. |
 
+## Acknowledgments
+
+Early reverse-engineering of the `.musicdb` container and core record layouts built on prior community documentation:
+
+- [Gary Vollink's Apple Musicdb Format](https://home.vollink.com/gary/playlister/musicdb.html) (part of [Playlister](https://home.vollink.com/gary/playlister))
+- [Apple-Music-Editor](https://github.com/achen1296/Apple-Music-Editor)
+
 ## License
 
 Licensed under the Apache License, Version 2.0 (see `LICENSE` and `NOTICE`).
