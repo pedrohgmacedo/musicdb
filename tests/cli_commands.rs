@@ -207,6 +207,13 @@ fn make_playlist_list(track_pids: &[u64]) -> Vec<u8> {
 }
 
 fn build_rush_musicdb(tracks: &[TrackSpec<'_>]) -> Vec<u8> {
+    build_rush_musicdb_with_patch(tracks, |_, _| {})
+}
+
+fn build_rush_musicdb_with_patch(
+    tracks: &[TrackSpec<'_>],
+    patch: impl FnOnce(&mut [u8], &mut [u8]),
+) -> Vec<u8> {
     let mut hfma = vec![0u8; 160];
     hfma[0..4].copy_from_slice(b"hfma");
     put_u32(&mut hfma, 4, 160);
@@ -227,7 +234,9 @@ fn build_rush_musicdb(tracks: &[TrackSpec<'_>]) -> Vec<u8> {
     let mut plma = vec![0u8; 160];
     plma[0..4].copy_from_slice(b"plma");
     put_u32(&mut plma, 4, 160);
-    put_u64(&mut plma, 48, LIB_PID);
+    put_u64(&mut plma, 58, LIB_PID);
+
+    patch(&mut hfma, &mut plma);
 
     let mut track_list = vec![0u8; 92];
     track_list[0..4].copy_from_slice(b"ltma");
@@ -296,6 +305,9 @@ fn cli_info_decrypt_and_sanity_check_end_to_end() {
     assert!(info_text.contains("23.1"));
     assert!(info_text.contains("1.7.0.156"));
     assert!(info_text.contains("2112000000000001"));
+    assert!(info_text.contains("Encrypted File Size   :"));
+    assert!(info_text.contains("Cloud Library State   : NeverSynced"));
+    assert!(info_text.contains("Accounts Present      : active=no, cloud=no, store=no"));
 
     // `musicdb decrypt`
     let raw_out_path = dir.path().join("decrypted.bin");
@@ -322,6 +334,37 @@ fn cli_info_decrypt_and_sanity_check_end_to_end() {
     let sanity_json: Value = serde_json::from_slice(&sanity_json_out.stdout).unwrap();
     assert_eq!(sanity_json["total_warnings"], 0);
     assert_eq!(sanity_json["total_info"], 0);
+}
+
+#[test]
+fn cli_info_surfaces_cloud_state_and_redacts_account_ids() {
+    let active_dsid: u64 = 2_112_198_100_001;
+    let cloud_dsid: u64 = 2_112_198_100_002;
+    let bytes = build_rush_musicdb_with_patch(&baseline_tracks(), |hfma, plma| {
+        put_u64(hfma, 92, active_dsid);
+        put_u32(plma, 12, 1); // CloudLibraryState::Enabled
+        put_u64(plma, 46, cloud_dsid);
+        put_u64(plma, 104, 0);
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("Library.musicdb");
+    std::fs::write(&db_path, &bytes).unwrap();
+
+    let info_out = run_musicdb(&["info", db_path.to_str().unwrap()]);
+    let info_text = String::from_utf8_lossy(&info_out.stdout);
+
+    assert!(
+        info_text.contains(&format!("Encrypted File Size   : {} bytes", bytes.len())),
+        "expected exact encrypted file size in info output:\n{info_text}"
+    );
+    assert!(info_text.contains("Cloud Library State   : Enabled"));
+    assert!(info_text.contains("Accounts Present      : active=yes, cloud=yes, store=no"));
+
+    for dsid in [active_dsid, cloud_dsid] {
+        assert!(!info_text.contains(&dsid.to_string()));
+        assert!(!info_text.contains(&format!("{dsid:X}")));
+        assert!(!info_text.contains(&format!("{dsid:x}")));
+    }
 }
 
 #[test]

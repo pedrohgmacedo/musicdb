@@ -392,6 +392,10 @@ fn write_file_atomic(output_path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+const fn yes_no(opt: Option<u64>) -> &'static str {
+    if opt.is_some() { "yes" } else { "no" }
+}
+
 fn run_info(path: Option<PathBuf>) -> Result<()> {
     let path = resolve_path(path)?;
     let raw_bytes = load_raw_musicdb(&path)?;
@@ -403,6 +407,7 @@ fn run_info(path: Option<PathBuf>) -> Result<()> {
 
     println!("=== MusicDB File Summary: {} ===", path.display());
     println!("Raw Decompressed Size : {} bytes", raw_bytes.len());
+    println!("Encrypted File Size   : {} bytes", m.file_size);
     println!(
         "Lossless Round-Trip   : {} ({} bytes -> {} bytes)",
         if roundtrip_exact {
@@ -433,6 +438,17 @@ fn run_info(path: Option<PathBuf>) -> Result<()> {
     println!(
         "Timezone Offset (s)   : {} ({tz_hours:+.1}h)",
         m.timezone_offset_seconds
+    );
+    println!(
+        "Cloud Library State   : {}",
+        m.cloud_library_state
+            .map_or_else(|| "<none>".to_string(), |s| s.to_string())
+    );
+    println!(
+        "Accounts Present      : active={}, cloud={}, store={}",
+        yes_no(m.active_account_id),
+        yes_no(m.cloud_library_account_id),
+        yes_no(m.store_account_id),
     );
     println!(
         "Header Counts         : tracks={}, albums={}, artists={}, playlists={}",
