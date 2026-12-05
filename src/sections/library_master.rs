@@ -20,7 +20,7 @@ pub struct LibraryMasterHeader {
     pub cloud_library_state: u32,
     /// Offset 16..20: Last iCloud Music Library sync timestamp (UTC Apple timestamp; `0` when Sync Library is off).
     pub date_cloud_synced: AppleTimestamp,
-    /// Offset 20..24: Unknown 4 bytes — previously misidentified as `date_last_modified`. Always `0` when Sync Library is off (`cloud_library_state != 1`). When Sync Library is on, holds a future Apple-epoch timestamp: `hfma.date_modified` (in local clock) plus `+9m30s..+9m58s` on normal saves, or `+6.6..+7.7 days` immediately after a full cloud library rebuild (likely a scheduled next cloud refresh deadline, not last-modified).
+    /// Offset 20..24: Unknown 4 bytes — previously misidentified as `date_last_modified`. Always `0` when Sync Library is off (`cloud_library_state != 1`). When Sync Library is on, holds a future local-clock Apple-epoch timestamp: `hfma.date_modified` (UTC) shifted by `hfma.timezone_offset_seconds`, plus `+9m30s..+9m58s` on normal saves or `+6.6..+7.7 days` immediately after a full cloud library rebuild (likely a scheduled next cloud refresh deadline, not last-modified).
     pub unk_20: Unknown<u32>,
     /// Offset 24: Legacy checkbox "Settings -> General -> Show -> Songs list checkboxes" (`0` or `1`; remains `0` on Windows Apple Music v1.7 where this UI toggle lives outside `.musicdb`).
     pub checkbox_show_song_list_checkboxes: u8,

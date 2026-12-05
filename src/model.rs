@@ -996,9 +996,9 @@ impl fmt::Display for EmbeddedArtworkKind {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TrackVideoInfo {
-    /// Frame width in pixels (`VideoInfo` offset 0..4).
+    /// Frame width in pixels (`VideoInfo` offset 4..8).
     pub width: u32,
-    /// Frame height in pixels (`VideoInfo` offset 4..8).
+    /// Frame height in pixels (`VideoInfo` offset 0..4).
     pub height: u32,
     /// 4-character video codec code (e.g. `"avc1"`, `VideoInfo` offset 12..16).
     pub codec_fourcc: Option<String>,
@@ -2285,7 +2285,7 @@ pub struct SocialProfile {
     pub avatar_id: Option<String>,
     /// Avatar image URL (`boma 0x0324`).
     pub avatar_url: Option<String>,
-    /// Artwork UUID in `artwork.sqlite` (`isma` offset 24..40).
+    /// Artwork UUID in `artwork.sqlite` (`isma` offset 32..48).
     pub artwork_uuid: Option<String>,
 }
 
