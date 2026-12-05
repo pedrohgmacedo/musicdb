@@ -1,5 +1,6 @@
 //! `boma` (Binary Object / Metadata Container) section and payload structures.
 
+use std::fmt;
 use std::io::{Cursor, Read, Seek, Write};
 
 use binrw::{BinRead, BinResult, BinWrite, Endian};
@@ -151,15 +152,11 @@ pub enum BomaPayload {
     /// Binary property list (`bplist00`) payload (e.g., `0x0135` album motion artwork metadata,
     /// and format 23.x `0x0036`, `0x0038`, `0x00CD`, and `0x0192` cloud metadata plists).
     BinaryPlist {
-        /// `boma` subtype identifier.
-        subtype: u32,
         /// Exact raw binary plist bytes.
         raw_bytes: Vec<u8>,
     },
     /// Unrecognized or raw `boma` payload preserved losslessly.
     Unknown {
-        /// `boma` subtype identifier.
-        subtype: u32,
         /// Exact raw payload bytes.
         raw_bytes: Vec<u8>,
     },
@@ -194,10 +191,16 @@ impl BomaPayload {
 }
 
 impl BomaSection {
+    /// Returns the typed [`BomaSubtype`] for this container's `subtype` tag.
+    #[must_use]
+    pub fn kind(&self) -> BomaSubtype {
+        BomaSubtype::from(self.subtype)
+    }
+
     /// Returns the human-readable name of the `boma` subtype.
     #[must_use]
     pub fn subtype_name(&self) -> &'static str {
-        boma_subtype_name(self.subtype)
+        self.kind().name()
     }
 
     /// Decodes the string value if this `boma` holds a string (`StringSection`, `RawStringUtf8`,
@@ -213,86 +216,340 @@ impl BomaSection {
     }
 }
 
+/// Wire payload container kind associated with a [`BomaSubtype`].
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum BomaPayloadKind {
+    /// Track numeric properties (`TrackNumerics`, fixed 364-byte header + optional tail).
+    TrackNumerics,
+    /// Track play/skip counters and timestamps (`TrackPlaysSkips`, fixed 52-byte header + optional tail).
+    TrackPlaysSkips,
+    /// Video resolution and codec metadata (`VideoInfo`, fixed 84-byte header + optional tail).
+    VideoInfo,
+    /// Smart playlist options (`SmartPlaylistOptions`, fixed 112-byte header + optional tail).
+    SmartPlaylistOptions,
+    /// Smart playlist rule tree (`SLst`, big-endian magic-tagged container).
+    SmartPlaylistRules,
+    /// Playlist track reference (`ipfa`, format <= 22 magic-tagged container).
+    PlaylistItem,
+    /// Compact playlist track reference (`IPfa`, format >= 23 magic-tagged container).
+    PlaylistItemCompact,
+    /// Structured 16-byte-header string payload ([`BomaStringSection`]).
+    StringSection,
+    /// Structured 16-byte-header string payload carrying an XML plist (`0x001D`).
+    StringSectionPlist,
+    /// `CFPropertyList` payload (raw UTF-8 XML in <= v22 or `bplist00` binary plist in >= v23.1).
+    Plist,
+    /// Filesystem path or macOS `book` bookmark alias (`0x0042`, `0x01FC`, `0x01FD`, `0x0200`).
+    Path,
+    /// Undocumented or opaque raw binary payload preserved losslessly as [`BomaPayload::Unknown`].
+    RawUnknown,
+}
+
+impl fmt::Display for BomaPayloadKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TrackNumerics => f.write_str("TrackNumerics"),
+            Self::TrackPlaysSkips => f.write_str("TrackPlaysSkips"),
+            Self::VideoInfo => f.write_str("VideoInfo"),
+            Self::SmartPlaylistOptions => f.write_str("SmartPlaylistOptions"),
+            Self::SmartPlaylistRules => f.write_str("SmartPlaylistRules"),
+            Self::PlaylistItem => f.write_str("PlaylistItem"),
+            Self::PlaylistItemCompact => f.write_str("PlaylistItemCompact"),
+            Self::StringSection => f.write_str("StringSection"),
+            Self::StringSectionPlist => f.write_str("StringSectionPlist"),
+            Self::Plist => f.write_str("Plist"),
+            Self::Path => f.write_str("Path"),
+            Self::RawUnknown => f.write_str("RawUnknown"),
+        }
+    }
+}
+
+macro_rules! define_boma_subtypes {
+    (
+        $(
+            $owner:ident ($owner_enum:ident) {
+                $(
+                    $(#[$doc:meta])*
+                    $code:literal => $variant:ident ($local:ident), $name:literal, $kind:ident,
+                )+
+            }
+        ),+ $(,)?
+    ) => {
+        /// Wire `subtype` tag for a `boma` metadata container.
+        ///
+        /// Tags are partitioned in blocks of 100 by parent entity (`1..=83` tracks,
+        /// `200..=218` playlists, `300..=310` albums, `400..=403` artists,
+        /// `500..=513` library master, `700..=703` & `0x03CC` preferences,
+        /// `800..=804` social profiles).
+        #[non_exhaustive]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+        pub enum BomaSubtype {
+            $(
+                $(
+                    $(#[$doc])*
+                    #[doc = ""]
+                    #[doc = concat!("Wire tag `", stringify!($code), "` (`", $name, "`).")]
+                    $variant,
+                )+
+            )+
+            /// Unrecognized subtype tag.
+            Unknown(u32),
+        }
+
+        impl BomaSubtype {
+            /// Returns the raw 32-bit wire subtype tag.
+            #[must_use]
+            pub const fn raw(self) -> u32 {
+                match self {
+                    $( $( Self::$variant => $code, )+ )+
+                    Self::Unknown(raw) => raw,
+                }
+            }
+
+            /// Returns the snake-case field name (`"unknown_boma"` for unknown tags).
+            #[must_use]
+            pub const fn name(self) -> &'static str {
+                match self {
+                    $( $( Self::$variant => $name, )+ )+
+                    Self::Unknown(_) => "unknown_boma",
+                }
+            }
+
+            /// Returns the payload container kind for this subtype.
+            #[must_use]
+            pub const fn payload_kind(self) -> BomaPayloadKind {
+                match self {
+                    $( $( Self::$variant => BomaPayloadKind::$kind, )+ )+
+                    Self::Unknown(_) => BomaPayloadKind::RawUnknown,
+                }
+            }
+
+            pub(crate) const fn classify(self) -> BomaOwner {
+                match self {
+                    $( $( Self::$variant => BomaOwner::$owner($owner_enum::$local), )+ )+
+                    Self::Unknown(raw) => BomaOwner::Unknown(raw),
+                }
+            }
+        }
+
+        impl From<u32> for BomaSubtype {
+            fn from(subtype: u32) -> Self {
+                match subtype {
+                    $( $( $code => Self::$variant, )+ )+
+                    other => Self::Unknown(other),
+                }
+            }
+        }
+
+        impl From<BomaSubtype> for u32 {
+            fn from(kind: BomaSubtype) -> Self {
+                kind.raw()
+            }
+        }
+
+        impl fmt::Display for BomaSubtype {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                match self {
+                    Self::Unknown(raw) => write!(f, "unknown_boma(0x{raw:04X})"),
+                    known => f.write_str(known.name()),
+                }
+            }
+        }
+
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        pub(crate) enum BomaOwner {
+            $( $owner($owner_enum), )+
+            Unknown(u32),
+        }
+
+        $(
+            #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+            pub(crate) enum $owner_enum {
+                $(
+                    $(#[$doc])*
+                    $local,
+                )+
+            }
+        )+
+    };
+}
+
+define_boma_subtypes! {
+    Track(TrackBoma) {
+        /// Track numeric properties (364 bytes).
+        0x0001 => TrackNumerics (Numerics), "track_numerics", TrackNumerics,
+        /// Track title.
+        0x0002 => Title (Title), "title", StringSection,
+        /// Track album name.
+        0x0003 => Album (Album), "album", StringSection,
+        /// Track artist name.
+        0x0004 => Artist (Artist), "artist", StringSection,
+        /// Track genre.
+        0x0005 => Genre (Genre), "genre", StringSection,
+        /// Localized media kind description.
+        0x0006 => Kind (Kind), "kind", StringSection,
+        /// Equalizer preset identifier/name.
+        0x0007 => Equalizer (Equalizer), "equalizer", StringSection,
+        /// Track comments.
+        0x0008 => Comments (Comments), "comments", StringSection,
+        /// Track file or stream URL.
+        0x000B => FileUrl (FileUrl), "file_url", StringSection,
+        /// Track composer.
+        0x000C => Composer (Composer), "composer", StringSection,
+        /// Track grouping.
+        0x000E => Grouping (Grouping), "grouping", StringSection,
+        /// Extended text metadata.
+        0x0010 => ExtendedText10 (ExtendedText10), "extended_text_10", StringSection,
+        /// Short episode or track description.
+        0x0012 => EpisodeDescription (EpisodeDescription), "episode_description", StringSection,
+        /// Extended text metadata.
+        0x0013 => ExtendedText13 (ExtendedText13), "extended_text_13", StringSection,
+        /// Long episode synopsis.
+        0x0016 => EpisodeSynopsis (EpisodeSynopsis), "episode_synopsis", StringSection,
+        /// Track play/skip counters and timestamps (52 bytes).
+        0x0017 => TrackPlaysSkips (PlaysSkips), "track_plays_skips", TrackPlaysSkips,
+        /// TV show / series title.
+        0x0018 => SeriesTitle (SeriesTitle), "series_title", StringSection,
+        /// Episode number string.
+        0x0019 => EpisodeNumber (EpisodeNumber), "episode_number", StringSection,
+        /// Track album artist.
+        0x001B => AlbumArtist (AlbumArtist), "album_artist", StringSection,
+        /// Content rating descriptor string.
+        0x001C => ContentRatingStr (ContentRatingStr), "content_rating_str", StringSection,
+        /// Asset info XML plist (`iTunMOVI` atom wrapped in `BomaStringSection`).
+        0x001D => PlistAssetInfo (PlistAssetInfo), "plist_asset_info", StringSectionPlist,
+        /// Sort title.
+        0x001E => SortTitle (SortTitle), "sort_title", StringSection,
+        /// Sort album.
+        0x001F => SortAlbum (SortAlbum), "sort_album", StringSection,
+        /// Sort artist.
+        0x0020 => SortArtist (SortArtist), "sort_artist", StringSection,
+        /// Sort album artist.
+        0x0021 => SortAlbumArtist (SortAlbumArtist), "sort_album_artist", StringSection,
+        /// Sort composer.
+        0x0022 => SortComposer (SortComposer), "sort_composer", StringSection,
+        /// Video resolution and codec metadata (84 bytes).
+        0x0024 => VideoInfo (VideoInfo), "video_info", VideoInfo,
+        /// International Standard Recording Code (ISRC).
+        0x002B => Isrc (Isrc), "isrc", StringSection,
+        /// Copyright notice.
+        0x002E => Copyright (Copyright), "copyright", StringSection,
+        /// Series synopsis.
+        0x0033 => SeriesSynopsis (SeriesSynopsis), "series_synopsis", StringSection,
+        /// iTunes Store flavor descriptor.
+        0x0034 => ItunesStoreFlavor (ItunesStoreFlavor), "itunes_store_flavor", StringSection,
+        /// Track cloud artwork/lyrics/metadata plist.
+        0x0036 => PlistArtwork (PlistArtwork), "plist_artwork", Plist,
+        /// Track cloud redownload parameters plist.
+        0x0038 => PlistRedownloadParams (PlistRedownloadParams), "plist_redownload_params", Plist,
+        /// Store purchaser Apple ID email.
+        0x003B => PurchaserEmail (PurchaserEmail), "purchaser_email", StringSection,
+        /// Store purchaser display name.
+        0x003C => PurchaserName (PurchaserName), "purchaser_name", StringSection,
+        /// Classical work name.
+        0x003F => WorkName (WorkName), "work_name", StringSection,
+        /// Classical movement name.
+        0x0040 => MovementName (MovementName), "movement_name", StringSection,
+        /// macOS `book` security-scoped bookmark path.
+        0x0042 => BookPath (BookPath), "book_path", Path,
+        /// Legacy filesystem path string.
+        0x0043 => LegacyFilePath (LegacyFilePath), "legacy_file_path", StringSection,
+        /// Sort TV show name.
+        0x0053 => SortShow (SortShow), "sort_show", StringSection,
+    },
+    Playlist(PlaylistBoma) {
+        /// Playlist display name.
+        0x00C8 => PlaylistName (Name), "playlist_name", StringSection,
+        /// Smart playlist rule tree (`SLst`).
+        0x00C9 => SmartPlaylistRules (SmartRules), "smart_playlist_rules", SmartPlaylistRules,
+        /// Smart playlist options (112 bytes).
+        0x00CA => SmartPlaylistOptions (SmartOptions), "smart_playlist_options", SmartPlaylistOptions,
+        /// Playlist cloud metadata and cover artwork recipe plist.
+        0x00CD => PlistCoverArtworkRecipe (PlistCoverArtworkRecipe), "plist_cover_artwork_recipe", Plist,
+        /// Playlist track item (`ipfa`, format <= 22).
+        0x00CE => PlaylistItemIpfa (ItemIpfa), "playlist_item_ipfa", PlaylistItem,
+        /// Compact playlist track item (`IPfa`, format >= 23).
+        0x00DA => PlaylistItemCompact (ItemCompact), "playlist_item_IPfa", PlaylistItemCompact,
+    },
+    Album(AlbumBoma) {
+        /// Album title.
+        0x012C => AlbumTitle (Title), "album_title", StringSection,
+        /// Album artist.
+        0x012D => AlbumArtist12d (Artist12d), "album_artist_12d", StringSection,
+        /// Album artist.
+        0x012E => AlbumArtist12e (Artist12e), "album_artist_12e", StringSection,
+        /// Album/series title.
+        0x012F => SeriesTitle12f (SeriesTitle12f), "series_title_12f", StringSection,
+        /// Cloud album identifier.
+        0x0133 => CloudAlbumId (CloudAlbumId), "cloud_album_id", StringSection,
+        /// Album editorial notes.
+        0x0134 => AlbumEditorialNotes (EditorialNotes), "album_editorial_notes", StringSection,
+        /// Album motion artwork metadata plist.
+        0x0135 => PlistAlbumMotionArtwork (PlistMotionArtwork), "plist_album_motion_artwork", Plist,
+        /// Catalog album genre.
+        0x0136 => CatalogAlbumGenre (CatalogGenre), "catalog_album_genre", StringSection,
+    },
+    Artist(ArtistBoma) {
+        /// Artist display name.
+        0x0190 => ArtistName (Name), "artist_name", StringSection,
+        /// Artist sort name.
+        0x0191 => SortArtistName (SortName), "sort_artist_name", StringSection,
+        /// Artist artwork URL plist.
+        0x0192 => PlistArtistArtworkUrl (PlistArtworkUrl), "plist_artist_artwork_url", Plist,
+        /// Cloud artist identifier.
+        0x0193 => CloudArtistId (CloudArtistId), "cloud_artist_id", StringSection,
+    },
+    LibraryMaster(LibraryMasterBoma) {
+        /// Cloud sync session identifier.
+        0x01F4 => CloudSyncSessionId (CloudSyncSessionId), "cloud_sync_session_id", StringSection,
+        /// Opaque 20-byte library master record.
+        0x01F6 => UnknownHex1f6 (UnknownHex1f6), "unknown_hex_1f6", RawUnknown,
+        /// Media folder `file://` URI.
+        0x01F8 => MediaFolderUri (MediaFolderUri), "media_folder_uri", StringSection,
+        /// Imported `.itl` library path or bookmark.
+        0x01FC => ImportedItlPath (ImportedItlPath), "imported_itl_path", Path,
+        /// Media folder path or bookmark.
+        0x01FD => MediaFolderPath1fd (MediaFolderPath1fd), "media_folder_path_1fd", Path,
+        /// Cloud library identifier.
+        0x01FE => CloudLibraryId (CloudLibraryId), "cloud_library_id", StringSection,
+        /// Opaque 44-byte library persistent ID reference.
+        0x01FF => LibraryPersistentIdRef (LibraryPersistentIdRef), "library_persistent_id_ref", RawUnknown,
+        /// Media folder path or bookmark.
+        0x0200 => MediaFolderPath200 (MediaFolderPath200), "media_folder_path_200", Path,
+        /// Library view version vector string.
+        0x0201 => LibraryViewVersionVector (LibraryViewVersionVector), "library_view_version_vector", StringSection,
+    },
+    Preferences(PreferencesBoma) {
+        /// Preferences plist block.
+        0x02BC => XmlBlock2bc (XmlBlock2bc), "xml_block_2bc", Plist,
+        /// Preferences last-played song title.
+        0x02BE => AppSongTitle (AppSongTitle), "app_song_title", StringSection,
+        /// Preferences last-played song artist.
+        0x02BF => AppSongArtist (AppSongArtist), "app_song_artist", StringSection,
+        /// Preferences plist block.
+        0x03CC => XmlBlock3cc (XmlBlock3cc), "xml_block_3cc", Plist,
+    },
+    Social(SocialBoma) {
+        /// Social profile identifier.
+        0x0320 => SocialProfileId (ProfileId), "social_profile_id", StringSection,
+        /// Social profile display name.
+        0x0321 => SocialProfileName (Name), "social_profile_name", StringSection,
+        /// Social profile handle.
+        0x0322 => SocialProfileHandle (Handle), "social_profile_handle", StringSection,
+        /// Social profile avatar identifier.
+        0x0323 => SocialProfileAvatarId (AvatarId), "social_profile_avatar_id", StringSection,
+        /// Social profile avatar URL.
+        0x0324 => SocialProfileAvatarUrl (AvatarUrl), "social_profile_avatar_url", StringSection,
+    },
+}
+
 /// Returns the human-readable field name for a known `boma` subtype ID.
 #[must_use]
 pub fn boma_subtype_name(subtype: u32) -> &'static str {
-    match subtype {
-        0x0001 => "track_numerics",
-        0x0002 => "title",
-        0x0003 => "album",
-        0x0004 => "artist",
-        0x0005 => "genre",
-        0x0006 => "kind",
-        0x0007 => "equalizer",
-        0x0008 => "comments",
-        0x000B => "file_url",
-        0x000C => "composer",
-        0x000E => "grouping",
-        0x0012 => "episode_description",
-        0x0016 => "episode_synopsis",
-        0x0017 => "track_plays_skips",
-        0x0018 => "series_title",
-        0x0019 => "episode_number",
-        0x001B => "album_artist",
-        0x001C => "content_rating_str",
-        0x001D => "plist_asset_info",
-        0x001E => "sort_title",
-        0x001F => "sort_album",
-        0x0020 => "sort_artist",
-        0x0021 => "sort_album_artist",
-        0x0022 => "sort_composer",
-        0x0024 => "video_info",
-        0x002B => "isrc",
-        0x002E => "copyright",
-        0x0033 => "series_synopsis",
-        0x0034 => "itunes_store_flavor",
-        0x0036 => "plist_artwork",
-        0x0038 => "plist_redownload_params",
-        0x003B => "purchaser_email",
-        0x003C => "purchaser_name",
-        0x003F => "work_name",
-        0x0040 => "movement_name",
-        0x0042 => "book_path",
-        0x0043 => "legacy_file_path",
-        0x0053 => "sort_show",
-        0x00C8 => "playlist_name",
-        0x00C9 => "smart_playlist_rules",
-        0x00CA => "smart_playlist_options",
-        0x00CD => "plist_cover_artwork_recipe",
-        0x00CE => "playlist_item_ipfa",
-        0x00DA => "playlist_item_IPfa",
-        0x012C => "album_title",
-        0x012D => "album_artist_12d",
-        0x012E => "album_artist_12e",
-        0x012F => "series_title_12f",
-        0x0133 => "cloud_album_id",
-        0x0134 => "album_editorial_notes",
-        0x0135 => "plist_album_motion_artwork",
-        0x0136 => "catalog_album_genre",
-        0x0190 => "artist_name",
-        0x0191 => "sort_artist_name",
-        0x0192 => "plist_artist_artwork_url",
-        0x0193 => "cloud_artist_id",
-        0x01F4 => "cloud_sync_session_id",
-        0x01F6 => "unknown_hex_1f6",
-        0x01F8 => "media_folder_uri",
-        0x01FC => "imported_itl_path",
-        0x01FD => "media_folder_path_1fd",
-        0x01FE => "cloud_library_id",
-        0x01FF => "library_persistent_id_ref",
-        0x0200 => "media_folder_path_200",
-        0x0201 => "library_view_version_vector",
-        0x02BC => "xml_block_2bc",
-        0x02BE => "app_song_title",
-        0x02BF => "app_song_artist",
-        0x0320 => "social_profile_id",
-        0x0321 => "social_profile_name",
-        0x0322 => "social_profile_handle",
-        0x0323 => "social_profile_avatar_id",
-        0x0324 => "social_profile_avatar_url",
-        0x03CC => "xml_block_3cc",
-        _ => "unknown_boma",
-    }
+    BomaSubtype::from(subtype).name()
 }
 
 fn read_u32_le(bytes: &[u8], offset: usize) -> Option<u32> {
@@ -554,84 +811,19 @@ impl BinRead for BomaSection {
     }
 }
 
-/// Returns `true` for `boma` subtypes that Apple encodes as a 16-byte-header [`BomaStringSection`].
-///
-/// Dispatching explicitly on `boma.subtype` rather than globally sniffing arbitrary payloads prevents
-/// undocumented binary `boma`s (such as `0x01F6` or `0x01FF`) from ever being misclassified as strings.
-const fn is_string_section_subtype(subtype: u32) -> bool {
-    matches!(
-        subtype,
-        0x0002 // title
-            | 0x0003 // album
-            | 0x0004 // artist
-            | 0x0005 // genre
-            | 0x0006 // kind
-            | 0x0007 // equalizer
-            | 0x0008 // comments
-            | 0x000B // file_url (UTF-8)
-            | 0x000C // composer
-            | 0x000E // grouping
-            | 0x0010 // extended_text_10
-            | 0x0012 // episode_description
-            | 0x0013 // extended_text_13
-            | 0x0016 // episode_synopsis
-            | 0x0018 // series_title
-            | 0x0019 // episode_number
-            | 0x001B // album_artist
-            | 0x001C // content_rating_str
-            | 0x001D // plist_asset_info (UTF-8 wrapped in BomaStringSection)
-            | 0x001E // sort_title
-            | 0x001F // sort_album
-            | 0x0020 // sort_artist
-            | 0x0021 // sort_album_artist
-            | 0x0022 // sort_composer
-            | 0x002B // isrc
-            | 0x002E // copyright
-            | 0x0033 // series_synopsis
-            | 0x0034 // itunes_store_flavor
-            | 0x003B // purchaser_email
-            | 0x003C // purchaser_name
-            | 0x003F // work_name
-            | 0x0040 // movement_name
-            | 0x0043 // legacy_file_path
-            | 0x0053 // sort_show
-            | 0x00C8 // playlist_name
-            | 0x012C // album_title
-            | 0x012D // album_artist_12d
-            | 0x012E // album_artist_12e
-            | 0x012F // series_title_12f
-            | 0x0133 // cloud_album_id
-            | 0x0134 // album_editorial_notes
-            | 0x0136 // catalog_album_genre
-            | 0x0190 // artist_name
-            | 0x0191 // sort_artist_name
-            | 0x0193 // cloud_artist_id
-            | 0x01F4 // cloud_sync_session_id
-            | 0x01F8 // media_folder_uri
-            | 0x01FE // cloud_library_id
-            | 0x0201 // library_view_version_vector
-            | 0x02BE // app_song_title
-            | 0x02BF // app_song_artist
-            | 0x0320 // social_profile_id
-            | 0x0321 // social_profile_name
-            | 0x0322 // social_profile_handle
-            | 0x0323 // social_profile_avatar_id
-            | 0x0324 // social_profile_avatar_url
-    )
-}
-
 fn read_boma_payload<R: Read + Seek>(
     reader: &mut R,
     subtype: u32,
     payload_len: usize,
 ) -> BinResult<BomaPayload> {
     let payload_pos = reader.stream_position()?;
+    let kind = BomaSubtype::from(subtype);
 
     // Dispatch strictly on the explicit `boma.subtype` wire tag rather than globally sniffing bytes.
-    match subtype {
+    match kind.payload_kind() {
         // Fixed-header structured subtypes (zero Vec allocation for standard sizes; forward-compatible
         // trailing bytes preserved in `unk_tail`).
-        0x0001 if payload_len >= 364 => {
+        BomaPayloadKind::TrackNumerics if payload_len >= 364 => {
             let mut val = TrackNumerics::read_le(reader)?;
             if let Some(tail_len) = payload_len.checked_sub(364)
                 && tail_len > 0
@@ -640,7 +832,7 @@ fn read_boma_payload<R: Read + Seek>(
             }
             Ok(BomaPayload::TrackNumerics(Box::new(val)))
         }
-        0x0017 if payload_len >= 52 => {
+        BomaPayloadKind::TrackPlaysSkips if payload_len >= 52 => {
             let mut val = TrackPlaysSkips::read_le(reader)?;
             if let Some(tail_len) = payload_len.checked_sub(52)
                 && tail_len > 0
@@ -649,7 +841,7 @@ fn read_boma_payload<R: Read + Seek>(
             }
             Ok(BomaPayload::TrackPlaysSkips(val))
         }
-        0x0024 if payload_len >= 84 => {
+        BomaPayloadKind::VideoInfo if payload_len >= 84 => {
             let mut val = VideoInfo::read_le(reader)?;
             if let Some(tail_len) = payload_len.checked_sub(84)
                 && tail_len > 0
@@ -658,7 +850,7 @@ fn read_boma_payload<R: Read + Seek>(
             }
             Ok(BomaPayload::VideoInfo(Box::new(val)))
         }
-        0x00CA if payload_len >= 112 => {
+        BomaPayloadKind::SmartPlaylistOptions if payload_len >= 112 => {
             let mut val = SmartPlaylistOptions::read_le(reader)?;
             if let Some(tail_len) = payload_len.checked_sub(112)
                 && tail_len > 0
@@ -668,53 +860,54 @@ fn read_boma_payload<R: Read + Seek>(
             Ok(BomaPayload::SmartPlaylistOptions(Box::new(val)))
         }
         // Magic-tagged structured subtypes (`SLst`, `ipfa`, `IPfa`).
-        0x00C9 | 0x00CE | 0x00DA => {
-            read_magic_structured_boma(reader, subtype, payload_len, payload_pos)
+        BomaPayloadKind::SmartPlaylistRules
+        | BomaPayloadKind::PlaylistItem
+        | BomaPayloadKind::PlaylistItemCompact => {
+            read_magic_structured_boma(reader, kind, payload_len, payload_pos)
         }
-        // Known 16-byte-header structured string subtypes.
-        s if is_string_section_subtype(s) => read_boma_string_section(reader, subtype, payload_len),
+        // Known 16-byte-header structured string subtypes (including `0x001D` XML plist string).
+        BomaPayloadKind::StringSection | BomaPayloadKind::StringSectionPlist => {
+            read_boma_string_section(reader, payload_len)
+        }
         // Known CFPropertyList subtypes (XML UTF-8 in <= v22, `bplist00` binary plist in >= v23.1).
-        0x0036 | 0x0038 | 0x00CD | 0x0135 | 0x0192 | 0x02BC | 0x03CC => {
-            read_boma_plist_payload(reader, subtype, payload_len)
-        }
+        BomaPayloadKind::Plist => read_boma_plist_payload(reader, payload_len),
         // Known path / macOS bookmark subtypes (macOS `book` vs Windows raw UTF-8 / UTF-16LE).
-        0x0042 | 0x01FC | 0x01FD | 0x0200 => read_boma_path_payload(reader, subtype, payload_len),
-        // All other / undocumented binary subtypes (including `0x01F6`, `0x01FF`, and future subtypes):
-        // preserve losslessly as `Unknown` without sniffing payload bytes.
-        _ => read_boma_unknown(reader, subtype, payload_len),
+        BomaPayloadKind::Path => read_boma_path_payload(reader, kind, payload_len),
+        // Undersized structured payloads, documented raw-binary subtypes (`0x01F6`, `0x01FF`),
+        // and unknown future subtypes: preserve losslessly without sniffing payload bytes.
+        BomaPayloadKind::TrackNumerics
+        | BomaPayloadKind::TrackPlaysSkips
+        | BomaPayloadKind::VideoInfo
+        | BomaPayloadKind::SmartPlaylistOptions
+        | BomaPayloadKind::RawUnknown => read_boma_unknown(reader, payload_len),
     }
 }
 
-fn read_boma_unknown<R: Read>(
-    reader: &mut R,
-    subtype: u32,
-    payload_len: usize,
-) -> BinResult<BomaPayload> {
+fn read_boma_unknown<R: Read>(reader: &mut R, payload_len: usize) -> BinResult<BomaPayload> {
     let mut raw_bytes = vec![0u8; payload_len];
     reader.read_exact(&mut raw_bytes)?;
-    Ok(BomaPayload::Unknown { subtype, raw_bytes })
+    Ok(BomaPayload::Unknown { raw_bytes })
 }
 
 fn read_magic_structured_boma<R: Read>(
     reader: &mut R,
-    subtype: u32,
+    kind: BomaSubtype,
     payload_len: usize,
     payload_pos: u64,
 ) -> BinResult<BomaPayload> {
     const STACK_IPFA_CAP: usize = 128;
 
     // Fast path: small stack-buffered `ipfa` (68 B) / `IPfa` (32 B) playlist items (zero Vec alloc).
-    if matches!(subtype, 0x00CE if (52..=STACK_IPFA_CAP).contains(&payload_len))
-        || matches!(subtype, 0x00DA if (24..=STACK_IPFA_CAP).contains(&payload_len))
+    if matches!(kind, BomaSubtype::PlaylistItemIpfa if (52..=STACK_IPFA_CAP).contains(&payload_len))
+        || matches!(kind, BomaSubtype::PlaylistItemCompact if (24..=STACK_IPFA_CAP).contains(&payload_len))
     {
         let mut stack_buf = [0u8; STACK_IPFA_CAP];
         if let Some(slice) = stack_buf.get_mut(..payload_len) {
             reader.read_exact(slice)?;
-            if let Some(structured) = parse_structured_boma_payload(subtype, slice, payload_pos)? {
+            if let Some(structured) = parse_structured_boma_payload(kind, slice, payload_pos)? {
                 return Ok(structured);
             }
             return Ok(BomaPayload::Unknown {
-                subtype,
                 raw_bytes: slice.to_vec(),
             });
         }
@@ -722,11 +915,10 @@ fn read_magic_structured_boma<R: Read>(
 
     let mut payload_bytes = vec![0u8; payload_len];
     reader.read_exact(&mut payload_bytes)?;
-    if let Some(structured) = parse_structured_boma_payload(subtype, &payload_bytes, payload_pos)? {
+    if let Some(structured) = parse_structured_boma_payload(kind, &payload_bytes, payload_pos)? {
         return Ok(structured);
     }
     Ok(BomaPayload::Unknown {
-        subtype,
         raw_bytes: payload_bytes,
     })
 }
@@ -762,11 +954,7 @@ fn build_boma_string_section(
     })
 }
 
-fn read_boma_string_section<R: Read>(
-    reader: &mut R,
-    subtype: u32,
-    payload_len: usize,
-) -> BinResult<BomaPayload> {
+fn read_boma_string_section<R: Read>(reader: &mut R, payload_len: usize) -> BinResult<BomaPayload> {
     // Peek the 16-byte `BomaStringSection` header on the stack so `raw_string_bytes` is allocated
     // once and read directly without an intermediate `payload_bytes` copy.
     if payload_len >= 16 {
@@ -785,23 +973,18 @@ fn read_boma_string_section<R: Read>(
         if let Some(dst_tail) = raw_bytes.get_mut(16..) {
             reader.read_exact(dst_tail)?;
         }
-        return Ok(BomaPayload::Unknown { subtype, raw_bytes });
+        return Ok(BomaPayload::Unknown { raw_bytes });
     }
 
-    read_boma_unknown(reader, subtype, payload_len)
+    read_boma_unknown(reader, payload_len)
 }
 
-fn read_boma_plist_payload<R: Read>(
-    reader: &mut R,
-    subtype: u32,
-    payload_len: usize,
-) -> BinResult<BomaPayload> {
+fn read_boma_plist_payload<R: Read>(reader: &mut R, payload_len: usize) -> BinResult<BomaPayload> {
     let mut payload_bytes = vec![0u8; payload_len];
     reader.read_exact(&mut payload_bytes)?;
     // Scoped CFPropertyList format check: Apple writes either XML UTF-8 (<= v22) or `bplist00` (>= v23.1).
     if payload_bytes.starts_with(b"bplist00") {
         return Ok(BomaPayload::BinaryPlist {
-            subtype,
             raw_bytes: payload_bytes,
         });
     }
@@ -812,7 +995,7 @@ fn read_boma_plist_payload<R: Read>(
 
 fn read_boma_path_payload<R: Read>(
     reader: &mut R,
-    subtype: u32,
+    kind: BomaSubtype,
     payload_len: usize,
 ) -> BinResult<BomaPayload> {
     let mut payload_bytes = vec![0u8; payload_len];
@@ -827,42 +1010,47 @@ fn read_boma_path_payload<R: Read>(
             raw_bytes: payload_bytes,
         });
     }
-    match subtype {
-        0x01FC => Ok(BomaPayload::RawStringUtf8 {
+    match kind {
+        BomaSubtype::ImportedItlPath => Ok(BomaPayload::RawStringUtf8 {
             raw_bytes: payload_bytes,
         }),
-        0x01FD | 0x0200 if payload_bytes.len().is_multiple_of(2) => {
+        BomaSubtype::MediaFolderPath1fd | BomaSubtype::MediaFolderPath200
+            if payload_bytes.len().is_multiple_of(2) =>
+        {
             Ok(BomaPayload::RawStringUtf16Le {
                 raw_bytes: payload_bytes,
             })
         }
         _ => Ok(BomaPayload::Unknown {
-            subtype,
             raw_bytes: payload_bytes,
         }),
     }
 }
 
 fn parse_structured_boma_payload(
-    subtype: u32,
+    kind: BomaSubtype,
     payload_bytes: &[u8],
     payload_offset: u64,
 ) -> BinResult<Option<BomaPayload>> {
     let first_four = payload_bytes.get(0..4);
-    let parsed = match subtype {
-        0x00CE if payload_bytes.len() >= 52 && first_four == Some(b"ipfa") => {
+    let parsed = match kind {
+        BomaSubtype::PlaylistItemIpfa
+            if payload_bytes.len() >= 52 && first_four == Some(b"ipfa") =>
+        {
             let mut cur = Cursor::new(payload_bytes);
             let item = PlaylistTrackItem::read_le(&mut cur)?;
             (usize::try_from(cur.position()).ok() == Some(payload_bytes.len()))
                 .then_some(BomaPayload::PlaylistItem(item))
         }
-        0x00DA if payload_bytes.len() >= 24 && first_four == Some(b"IPfa") => {
+        BomaSubtype::PlaylistItemCompact
+            if payload_bytes.len() >= 24 && first_four == Some(b"IPfa") =>
+        {
             let mut cur = Cursor::new(payload_bytes);
             let item = CompactPlaylistTrackItem::read_le(&mut cur)?;
             (usize::try_from(cur.position()).ok() == Some(payload_bytes.len()))
                 .then_some(BomaPayload::PlaylistItemCompact(item))
         }
-        0x00C9 => {
+        BomaSubtype::SmartPlaylistRules => {
             if payload_bytes.len() < 136 && (payload_bytes.len() < 4 || first_four == Some(b"SLst"))
             {
                 return Err(binrw::Error::Custom {
@@ -1020,11 +1208,12 @@ mod tests {
         for subtype in [0x0036, 0x0038, 0x00CD, 0x0192] {
             let raw = wrap_boma(subtype, &bplist_bytes);
             let parsed = BomaSection::read_le(&mut Cursor::new(&raw)).expect("parse boma");
+            assert_eq!(parsed.subtype, subtype);
+            assert_eq!(parsed.kind(), BomaSubtype::from(subtype));
             assert!(
                 matches!(
                     &parsed.payload,
-                    BomaPayload::BinaryPlist { subtype: s, raw_bytes }
-                        if *s == subtype && raw_bytes == &bplist_bytes
+                    BomaPayload::BinaryPlist { raw_bytes } if raw_bytes == &bplist_bytes
                 ),
                 "subtype {subtype:#06x} with bplist00 payload should parse as BinaryPlist, got {:?}",
                 parsed.payload
@@ -1101,10 +1290,12 @@ mod tests {
         for payload in [fake_str, fake_bplist, fake_book] {
             let raw = wrap_unknown(&payload);
             let parsed = BomaSection::read_le(&mut Cursor::new(&raw)).expect("parse unknown boma");
+            assert_eq!(parsed.subtype, 0x0099);
+            assert_eq!(parsed.kind(), BomaSubtype::Unknown(0x0099));
             assert!(
                 matches!(
                     &parsed.payload,
-                    BomaPayload::Unknown { subtype: 0x0099, raw_bytes } if raw_bytes == &payload
+                    BomaPayload::Unknown { raw_bytes } if raw_bytes == &payload
                 ),
                 "unknown subtype must not be globally sniffed; got {:?}",
                 parsed.payload
@@ -1288,5 +1479,139 @@ mod tests {
         };
         assert_eq!(utf16.decode_text().as_deref(), Some("Subdivisions"));
         assert_eq!(utf16.into_decoded_text().as_deref(), Some("Subdivisions"));
+    }
+
+    #[test]
+    fn extended_text_subtypes_10_and_13_have_named_subtypes() {
+        assert_eq!(boma_subtype_name(0x0010), "extended_text_10");
+        assert_eq!(boma_subtype_name(0x0013), "extended_text_13");
+        assert_eq!(BomaSubtype::from(0x0010), BomaSubtype::ExtendedText10);
+        assert_eq!(BomaSubtype::from(0x0013), BomaSubtype::ExtendedText13);
+        assert_eq!(
+            BomaSubtype::ExtendedText10.payload_kind(),
+            BomaPayloadKind::StringSection
+        );
+        assert_eq!(
+            BomaSubtype::ExtendedText13.payload_kind(),
+            BomaPayloadKind::StringSection
+        );
+    }
+
+    fn assert_boma_subtype_case(
+        code: u32,
+        kind: BomaSubtype,
+        name: &str,
+        payload_kind: BomaPayloadKind,
+        owner: BomaOwner,
+    ) {
+        assert_eq!(BomaSubtype::from(code), kind);
+        assert_eq!(u32::from(kind), code);
+        assert_eq!(kind.raw(), code);
+        assert_eq!(kind.name(), name);
+        assert_eq!(kind.to_string(), name);
+        assert_eq!(kind.payload_kind(), payload_kind);
+        assert_eq!(kind.classify(), owner);
+    }
+
+    #[test]
+    fn boma_subtype_roundtrip_track_and_playlist_owners() {
+        use BomaOwner as O;
+        use BomaPayloadKind as K;
+        use BomaSubtype as S;
+
+        assert_boma_subtype_case(
+            0x0001,
+            S::TrackNumerics,
+            "track_numerics",
+            K::TrackNumerics,
+            O::Track(TrackBoma::Numerics),
+        );
+        assert_boma_subtype_case(
+            0x001D,
+            S::PlistAssetInfo,
+            "plist_asset_info",
+            K::StringSectionPlist,
+            O::Track(TrackBoma::PlistAssetInfo),
+        );
+        assert_boma_subtype_case(
+            0x0036,
+            S::PlistArtwork,
+            "plist_artwork",
+            K::Plist,
+            O::Track(TrackBoma::PlistArtwork),
+        );
+        assert_boma_subtype_case(
+            0x0042,
+            S::BookPath,
+            "book_path",
+            K::Path,
+            O::Track(TrackBoma::BookPath),
+        );
+        assert_boma_subtype_case(
+            0x00DA,
+            S::PlaylistItemCompact,
+            "playlist_item_IPfa",
+            K::PlaylistItemCompact,
+            O::Playlist(PlaylistBoma::ItemCompact),
+        );
+    }
+
+    #[test]
+    fn boma_subtype_roundtrip_other_owners_and_unknown() {
+        use BomaOwner as O;
+        use BomaPayloadKind as K;
+        use BomaSubtype as S;
+
+        assert_boma_subtype_case(
+            0x0135,
+            S::PlistAlbumMotionArtwork,
+            "plist_album_motion_artwork",
+            K::Plist,
+            O::Album(AlbumBoma::PlistMotionArtwork),
+        );
+        assert_boma_subtype_case(
+            0x0192,
+            S::PlistArtistArtworkUrl,
+            "plist_artist_artwork_url",
+            K::Plist,
+            O::Artist(ArtistBoma::PlistArtworkUrl),
+        );
+        assert_boma_subtype_case(
+            0x01F6,
+            S::UnknownHex1f6,
+            "unknown_hex_1f6",
+            K::RawUnknown,
+            O::LibraryMaster(LibraryMasterBoma::UnknownHex1f6),
+        );
+        assert_boma_subtype_case(
+            0x02BC,
+            S::XmlBlock2bc,
+            "xml_block_2bc",
+            K::Plist,
+            O::Preferences(PreferencesBoma::XmlBlock2bc),
+        );
+        assert_boma_subtype_case(
+            0x03CC,
+            S::XmlBlock3cc,
+            "xml_block_3cc",
+            K::Plist,
+            O::Preferences(PreferencesBoma::XmlBlock3cc),
+        );
+        assert_boma_subtype_case(
+            0x0324,
+            S::SocialProfileAvatarUrl,
+            "social_profile_avatar_url",
+            K::StringSection,
+            O::Social(SocialBoma::AvatarUrl),
+        );
+
+        let unk = S::from(0x0999);
+        assert_eq!(unk, S::Unknown(0x0999));
+        assert_eq!(u32::from(unk), 0x0999);
+        assert_eq!(unk.raw(), 0x0999);
+        assert_eq!(unk.name(), "unknown_boma");
+        assert_eq!(unk.to_string(), "unknown_boma(0x0999)");
+        assert_eq!(unk.payload_kind(), K::RawUnknown);
+        assert_eq!(unk.classify(), O::Unknown(0x0999));
     }
 }

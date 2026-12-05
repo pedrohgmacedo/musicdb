@@ -14,10 +14,10 @@ use jiff::Timestamp;
 use serde::Serialize;
 
 use musicdb::sections::{
-    AlbumItem, AppleTimestamp, ArtistItem, BomaPayload, BomaSection, CloudDeletionItem, HfmaHeader,
-    HsmaChild, LibraryMasterSection, PlaylistItem, RawLibraryFile, SectionKind, SlstSection,
-    SmartPlaylistOptions, SmartPlaylistRule, SmartPlaylistRuleArguments, SmartRuleChild,
-    SocialProfileItem, TrackItem, TrackNumerics, TrackPlaysSkips, VideoInfo,
+    AlbumItem, AppleTimestamp, ArtistItem, BomaPayload, BomaPayloadKind, BomaSection, BomaSubtype,
+    CloudDeletionItem, HfmaHeader, HsmaChild, LibraryMasterSection, PlaylistItem, RawLibraryFile,
+    SectionKind, SlstSection, SmartPlaylistOptions, SmartPlaylistRule, SmartPlaylistRuleArguments,
+    SmartRuleChild, SocialProfileItem, TrackItem, TrackNumerics, TrackPlaysSkips, VideoInfo,
 };
 use musicdb::{
     AudioTraits, CatalogAlbumType, CloudDeletionKind, CloudLibraryState, CloudStatus,
@@ -3372,33 +3372,11 @@ fn check_bomas(
             BomaPayload::PlaylistItemCompact(ipfa) => {
                 check_boma_playlist_item_compact(c, ipfa.track_persistent_id, ids, ctx);
             }
-            BomaPayload::StringSection(s) => {
-                if !matches!(s.encoding, 1 | 2) {
-                    let section = format!("{parent}::boma({:#06x})", boma.subtype);
-                    c.check_state_value(
-                        &section,
-                        "0..4",
-                        "encoding",
-                        s.encoding.to_string(),
-                        ctx,
-                        None,
-                    );
-                }
-                let text = s.decode_text();
-                check_boma_string(
-                    c,
-                    parent,
-                    boma.subtype,
-                    &text,
-                    &s.raw_string_bytes,
-                    s.encoding == 1,
-                    ctx,
-                );
-            }
+            BomaPayload::StringSection(s) => check_boma_string_section(c, parent, boma, s, ctx),
             BomaPayload::RawStringUtf8 { raw_bytes } => {
                 let text = String::from_utf8_lossy(raw_bytes);
                 check_boma_string(c, parent, boma.subtype, &text, raw_bytes, false, ctx);
-                if matches!(boma.subtype, 0x001D | 0x0036 | 0x0038 | 0x00CD | 0x0192) {
+                if boma.kind().payload_kind() == BomaPayloadKind::Plist {
                     check_xml_plist(c, parent, boma.subtype, raw_bytes, ctx);
                 }
             }
@@ -3406,8 +3384,8 @@ fn check_bomas(
                 let text = boma.decode_text().unwrap_or_default();
                 check_boma_string(c, parent, boma.subtype, &text, raw_bytes, true, ctx);
             }
-            BomaPayload::BinaryPlist { subtype, raw_bytes } => {
-                check_binary_plist(c, parent, *subtype, raw_bytes, ctx);
+            BomaPayload::BinaryPlist { raw_bytes } => {
+                check_binary_plist(c, parent, boma.subtype, raw_bytes, ctx);
             }
             BomaPayload::Book {
                 extracted_path,
@@ -3424,6 +3402,44 @@ fn check_bomas(
             ),
             BomaPayload::Unknown { .. } | _ => {}
         }
+    }
+}
+
+fn check_boma_string_section(
+    c: &mut SanityCollector,
+    parent: &str,
+    boma: &BomaSection,
+    s: &musicdb::sections::BomaStringSection,
+    ctx: &str,
+) {
+    if !matches!(s.encoding, 1 | 2) {
+        let section = format!("{parent}::boma({:#06x})", boma.subtype);
+        c.check_state_value(
+            &section,
+            "0..4",
+            "encoding",
+            s.encoding.to_string(),
+            ctx,
+            None,
+        );
+    }
+    let text = s.decode_text();
+    check_boma_string(
+        c,
+        parent,
+        boma.subtype,
+        &text,
+        &s.raw_string_bytes,
+        s.encoding == 1,
+        ctx,
+    );
+    if boma.kind().payload_kind() == BomaPayloadKind::StringSectionPlist {
+        let xml_bytes = if s.encoding == 1 {
+            text.as_bytes()
+        } else {
+            &s.raw_string_bytes
+        };
+        check_xml_plist(c, parent, boma.subtype, xml_bytes, ctx);
     }
 }
 
@@ -3493,7 +3509,7 @@ fn check_boma_book(
 ) {
     if extracted_path.is_none_or(str::is_empty) || component_count == 0 {
         let section = format!("{parent}::boma({subtype:#06x})");
-        let field = musicdb::sections::boma::boma_subtype_name(subtype);
+        let field = BomaSubtype::from(subtype).name();
         c.record(Finding {
             category: SanityCategory::StringData,
             severity: SanitySeverity::Warning,
@@ -3519,8 +3535,12 @@ fn check_boma_string(
     ctx: &str,
 ) {
     let section = format!("{parent}::boma({subtype:#06x})");
-    let field = musicdb::sections::boma::boma_subtype_name(subtype);
-    let sensitive = matches!(subtype, 0x003B | 0x003C);
+    let kind = BomaSubtype::from(subtype);
+    let field = kind.name();
+    let sensitive = matches!(
+        kind,
+        BomaSubtype::PurchaserEmail | BomaSubtype::PurchaserName
+    );
     let preview = || {
         if sensitive {
             "<redacted>".to_string()
@@ -3628,7 +3648,19 @@ fn check_boma_string_chars(
             subcontext: None,
         });
     }
-    if subtype == 0x0007 {
+    check_boma_string_semantics(c, section, subtype, field, text, ctx);
+}
+
+fn check_boma_string_semantics(
+    c: &mut SanityCollector,
+    section: &str,
+    subtype: u32,
+    field: &str,
+    text: &str,
+    ctx: &str,
+) {
+    let kind = BomaSubtype::from(subtype);
+    if kind == BomaSubtype::Equalizer {
         let eq = EqualizerPreset::from(text);
         if let Some(id) = eq.preset_id
             && !(100..=121).contains(&id)
@@ -3636,16 +3668,18 @@ fn check_boma_string_chars(
             c.check_enum_fallthrough(section, "payload", field, text.to_string(), ctx, None);
         }
     }
-    match subtype {
-        0x01F8 => c.check_file_url(section, "payload", field, text, ctx, None),
-        0x000B => {
+    match kind {
+        BomaSubtype::MediaFolderUri => c.check_file_url(section, "payload", field, text, ctx, None),
+        BomaSubtype::FileUrl => {
             if text.starts_with("http://") || text.starts_with("https://") {
                 c.check_http_url(section, "payload", field, text, ctx, None);
             } else {
                 c.check_file_url(section, "payload", field, text, ctx, None);
             }
         }
-        0x0324 => c.check_http_url(section, "payload", field, text, ctx, None),
+        BomaSubtype::SocialProfileAvatarUrl => {
+            c.check_http_url(section, "payload", field, text, ctx, None);
+        }
         _ => {}
     }
 }
@@ -3658,10 +3692,18 @@ fn check_xml_plist(
     ctx: &str,
 ) {
     let section = format!("{parent}::boma({subtype:#06x})");
-    let field = musicdb::sections::boma::boma_subtype_name(subtype);
+    let kind = BomaSubtype::from(subtype);
+    let field = kind.name();
     match plist::Value::from_reader_xml(Cursor::new(raw_bytes)) {
         Ok(val) => {
-            if matches!(subtype, 0x0036 | 0x0038 | 0x00CD | 0x0135 | 0x0192) {
+            if matches!(
+                kind,
+                BomaSubtype::PlistArtwork
+                    | BomaSubtype::PlistRedownloadParams
+                    | BomaSubtype::PlistCoverArtworkRecipe
+                    | BomaSubtype::PlistAlbumMotionArtwork
+                    | BomaSubtype::PlistArtistArtworkUrl
+            ) {
                 check_plist_urls(c, &section, field, &val, ctx, "");
             }
         }
@@ -3690,10 +3732,18 @@ fn check_binary_plist(
     ctx: &str,
 ) {
     let section = format!("{parent}::boma({subtype:#06x})");
-    let field = musicdb::sections::boma::boma_subtype_name(subtype);
+    let kind = BomaSubtype::from(subtype);
+    let field = kind.name();
     match plist::Value::from_reader(Cursor::new(raw_bytes)) {
         Ok(val) => {
-            if matches!(subtype, 0x0036 | 0x0038 | 0x00CD | 0x0135 | 0x0192) {
+            if matches!(
+                kind,
+                BomaSubtype::PlistArtwork
+                    | BomaSubtype::PlistRedownloadParams
+                    | BomaSubtype::PlistCoverArtworkRecipe
+                    | BomaSubtype::PlistAlbumMotionArtwork
+                    | BomaSubtype::PlistArtistArtworkUrl
+            ) {
                 check_plist_urls(c, &section, field, &val, ctx, "");
             }
         }
@@ -4381,6 +4431,42 @@ mod tests {
         let rules: Vec<&str> = report.findings.iter().map(|g| g.rule_id).collect();
         assert!(rules.contains(&"url.invalid_file_url"));
         assert!(rules.contains(&"url.invalid_http_url"));
+    }
+
+    #[test]
+    fn string_section_plist_0x001d_is_validated_as_xml_plist() {
+        let bad_xml = b"<plist><not-closed>";
+        let mut payload = Vec::with_capacity(16 + bad_xml.len());
+        payload.extend_from_slice(&2u32.to_le_bytes()); // encoding = 2 (UTF-8)
+        payload.extend_from_slice(&u32::try_from(bad_xml.len()).unwrap().to_le_bytes());
+        payload.extend_from_slice(&1u32.to_le_bytes());
+        payload.extend_from_slice(&0u32.to_le_bytes());
+        payload.extend_from_slice(bad_xml);
+
+        let total_size = u32::try_from(20 + payload.len()).unwrap();
+        let mut raw = Vec::with_capacity(20 + payload.len());
+        raw.extend_from_slice(b"boma");
+        raw.extend_from_slice(&20u32.to_le_bytes());
+        raw.extend_from_slice(&total_size.to_le_bytes());
+        raw.extend_from_slice(&0x001Du32.to_le_bytes());
+        raw.extend_from_slice(&[0u8; 4]);
+        raw.extend_from_slice(&payload);
+
+        let boma: BomaSection = binrw::BinRead::read_le(&mut Cursor::new(&raw)).unwrap();
+        assert!(matches!(boma.payload, BomaPayload::StringSection(_)));
+
+        let opts = fixed_opts(false);
+        let mut c = SanityCollector::new(&opts, 0);
+        check_bomas(&mut c, "itma", &[boma], "itma[2112]", None, None);
+        let report = c.finish(&opts, &HfmaHeader::default());
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|g| g.rule_id == "string.invalid_plist_boma"),
+            "expected string.invalid_plist_boma for malformed 0x001D StringSection, got {:?}",
+            report.findings
+        );
     }
 
     #[test]

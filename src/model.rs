@@ -9,10 +9,12 @@ use bitflags::bitflags;
 use jiff::Timestamp;
 
 use crate::error::{MusicDbError, Result};
-use crate::sections::boma::boma_subtype_name;
+use crate::sections::boma::{
+    AlbumBoma, ArtistBoma, BomaOwner, LibraryMasterBoma, PlaylistBoma, SocialBoma, TrackBoma,
+};
 use crate::sections::{
     AlbumItem, AlbumItemHeader, AppleTimestamp, ArtistItem, ArtistItemHeader, BomaPayload,
-    BomaSection, CloudDeletionItem, HfmaHeader, HsmaChild, LibraryMasterHeader,
+    BomaSection, BomaSubtype, CloudDeletionItem, HfmaHeader, HsmaChild, LibraryMasterHeader,
     LibraryMasterSection, PlaylistItem, PlaylistItemHeader, RawLibraryFile, SlstSection,
     SmartPlaylistOptions, SmartPlaylistRule, SmartRuleChild, SocialProfileItem, TrackItem,
     TrackItemHeader, TrackNumerics, TrackPlaysSkips, VideoInfo,
@@ -3393,22 +3395,29 @@ fn apply_plma_header(header: &LibraryMasterHeader, meta: &mut LibraryMetadata) {
     meta.keep_media_folder_organized = Some(header.checkbox_keep_media_folder_organized != 0);
 }
 
-fn apply_plma_string(subtype: u32, val: String, meta: &mut LibraryMetadata) {
-    match subtype {
-        0x01F4 => meta.cloud_sync_session_id = Some(val),
-        0x01F8 => meta.media_folder_uri = Some(val),
-        0x01FC => meta.imported_itl_path = Some(val),
-        0x01FD | 0x0200 => meta.media_folder_path = Some(val),
-        0x01FE => meta.cloud_library_id = Some(val),
-        _ => {}
+fn apply_plma_string(sub: LibraryMasterBoma, val: String, meta: &mut LibraryMetadata) {
+    match sub {
+        LibraryMasterBoma::CloudSyncSessionId => meta.cloud_sync_session_id = Some(val),
+        LibraryMasterBoma::MediaFolderUri => meta.media_folder_uri = Some(val),
+        LibraryMasterBoma::ImportedItlPath => meta.imported_itl_path = Some(val),
+        LibraryMasterBoma::MediaFolderPath1fd | LibraryMasterBoma::MediaFolderPath200 => {
+            meta.media_folder_path = Some(val);
+        }
+        LibraryMasterBoma::CloudLibraryId => meta.cloud_library_id = Some(val),
+        // Intentionally Layer 1-only: opaque binary blobs and internal view version vector.
+        LibraryMasterBoma::UnknownHex1f6
+        | LibraryMasterBoma::LibraryPersistentIdRef
+        | LibraryMasterBoma::LibraryViewVersionVector => {}
     }
 }
 
 fn populate_plma_metadata(plma: &LibraryMasterSection, meta: &mut LibraryMetadata) {
     apply_plma_header(&plma.header, meta);
     for boma in &plma.bomas {
-        if let Some(s) = boma.decode_text() {
-            apply_plma_string(boma.subtype, s, meta);
+        if let BomaOwner::LibraryMaster(sub) = boma.kind().classify()
+            && let Some(s) = boma.decode_text()
+        {
+            apply_plma_string(sub, s, meta);
         }
     }
 }
@@ -3416,9 +3425,10 @@ fn populate_plma_metadata(plma: &LibraryMasterSection, meta: &mut LibraryMetadat
 fn populate_plma_metadata_owned(plma: LibraryMasterSection, meta: &mut LibraryMetadata) {
     apply_plma_header(&plma.header, meta);
     for boma in plma.bomas {
-        let subtype = boma.subtype;
-        if let Some(s) = boma.into_string() {
-            apply_plma_string(subtype, s, meta);
+        if let BomaOwner::LibraryMaster(sub) = boma.kind().classify()
+            && let Some(s) = boma.into_string()
+        {
+            apply_plma_string(sub, s, meta);
         }
     }
 }
@@ -3449,14 +3459,13 @@ fn link_playlist_hierarchy_and_refs(playlists: &mut [Playlist]) {
     }
 }
 
-fn apply_social_boma_string(profile: &mut SocialProfile, subtype: u32, val: String) {
-    match subtype {
-        0x0320 => profile.profile_id = Some(val),
-        0x0321 => profile.name = Some(val),
-        0x0322 => profile.handle = Some(val),
-        0x0323 => profile.avatar_id = Some(val),
-        0x0324 => profile.avatar_url = Some(val),
-        _ => {}
+fn apply_social_boma_string(profile: &mut SocialProfile, sub: SocialBoma, val: String) {
+    match sub {
+        SocialBoma::ProfileId => profile.profile_id = Some(val),
+        SocialBoma::Name => profile.name = Some(val),
+        SocialBoma::Handle => profile.handle = Some(val),
+        SocialBoma::AvatarId => profile.avatar_id = Some(val),
+        SocialBoma::AvatarUrl => profile.avatar_url = Some(val),
     }
 }
 
@@ -3468,9 +3477,10 @@ impl SocialProfile {
             ..Self::default()
         };
         for boma in isma.bomas {
-            let subtype = boma.subtype;
-            if let Some(s) = boma.into_string() {
-                apply_social_boma_string(&mut profile, subtype, s);
+            if let BomaOwner::Social(sub) = boma.kind().classify()
+                && let Some(s) = boma.into_string()
+            {
+                apply_social_boma_string(&mut profile, sub, s);
             }
         }
         profile
@@ -3485,8 +3495,10 @@ impl From<&SocialProfileItem> for SocialProfile {
             ..Self::default()
         };
         for boma in &isma.bomas {
-            if let Some(s) = boma.decode_text() {
-                apply_social_boma_string(&mut profile, boma.subtype, s);
+            if let BomaOwner::Social(sub) = boma.kind().classify()
+                && let Some(s) = boma.decode_text()
+            {
+                apply_social_boma_string(&mut profile, sub, s);
             }
         }
         profile
@@ -3501,15 +3513,16 @@ impl From<&AlbumItem> for Album {
     }
 }
 
-fn apply_album_string(album: &mut Album, subtype: u32, val: String) {
-    match subtype {
-        0x012C => album.title = Some(val),
-        0x012D => album.artist = Some(val),
-        0x012E => album.album_artist = Some(val),
-        0x0133 => album.cloud_album_id = Some(val),
-        0x0134 => album.editorial_notes = Some(val),
-        0x0136 => album.catalog_genre = Some(val),
-        _ => {}
+fn apply_album_string(album: &mut Album, sub: AlbumBoma, val: String) {
+    match sub {
+        AlbumBoma::Title => album.title = Some(val),
+        AlbumBoma::Artist12d => album.artist = Some(val),
+        AlbumBoma::Artist12e => album.album_artist = Some(val),
+        AlbumBoma::CloudAlbumId => album.cloud_album_id = Some(val),
+        AlbumBoma::EditorialNotes => album.editorial_notes = Some(val),
+        AlbumBoma::CatalogGenre => album.catalog_genre = Some(val),
+        // `PlistMotionArtwork` is handled as a plist; `SeriesTitle12f` is intentionally Layer 1-only for now.
+        AlbumBoma::PlistMotionArtwork | AlbumBoma::SeriesTitle12f => {}
     }
 }
 
@@ -3542,15 +3555,17 @@ impl Album {
     pub(crate) fn from_raw_with_tz(iama: &AlbumItem, tz_offset_seconds: i32) -> Self {
         let mut album = Self::from_header(&iama.header, tz_offset_seconds);
         for boma in &iama.bomas {
-            if boma.subtype == 0x0135 {
-                apply_album_motion_artwork_plist(
-                    boma,
-                    &mut album.motion_artwork_url,
-                    &mut album.motion_preview_frame_url,
-                    &mut album.motion_artwork_token,
-                );
-            } else if let Some(s) = boma.decode_text() {
-                apply_album_string(&mut album, boma.subtype, s);
+            if let BomaOwner::Album(sub) = boma.kind().classify() {
+                if sub == AlbumBoma::PlistMotionArtwork {
+                    apply_album_motion_artwork_plist(
+                        boma,
+                        &mut album.motion_artwork_url,
+                        &mut album.motion_preview_frame_url,
+                        &mut album.motion_artwork_token,
+                    );
+                } else if let Some(s) = boma.decode_text() {
+                    apply_album_string(&mut album, sub, s);
+                }
             }
         }
         album
@@ -3559,17 +3574,16 @@ impl Album {
     fn from_owned_with_tz(iama: AlbumItem, tz_offset_seconds: i32) -> Self {
         let mut album = Self::from_header(&iama.header, tz_offset_seconds);
         for boma in iama.bomas {
-            if boma.subtype == 0x0135 {
-                apply_album_motion_artwork_plist(
-                    &boma,
-                    &mut album.motion_artwork_url,
-                    &mut album.motion_preview_frame_url,
-                    &mut album.motion_artwork_token,
-                );
-            } else {
-                let subtype = boma.subtype;
-                if let Some(s) = boma.into_string() {
-                    apply_album_string(&mut album, subtype, s);
+            if let BomaOwner::Album(sub) = boma.kind().classify() {
+                if sub == AlbumBoma::PlistMotionArtwork {
+                    apply_album_motion_artwork_plist(
+                        &boma,
+                        &mut album.motion_artwork_url,
+                        &mut album.motion_preview_frame_url,
+                        &mut album.motion_artwork_token,
+                    );
+                } else if let Some(s) = boma.into_string() {
+                    apply_album_string(&mut album, sub, s);
                 }
             }
         }
@@ -3696,9 +3710,9 @@ fn apply_album_motion_artwork_plist(
     motion_artwork_token: &mut Option<String>,
 ) {
     let raw_bytes = match &boma.payload {
-        BomaPayload::BinaryPlist { raw_bytes, .. }
-        | BomaPayload::RawStringUtf8 { raw_bytes, .. }
-        | BomaPayload::Unknown { raw_bytes, .. } => raw_bytes.as_slice(),
+        BomaPayload::BinaryPlist { raw_bytes }
+        | BomaPayload::RawStringUtf8 { raw_bytes }
+        | BomaPayload::Unknown { raw_bytes } => raw_bytes.as_slice(),
         _ => return,
     };
 
@@ -3770,13 +3784,12 @@ fn apply_artist_artwork_plist(artist: &mut Artist, raw_bytes: &[u8]) {
     }
 }
 
-fn apply_artist_string(artist: &mut Artist, subtype: u32, val: String) {
-    match subtype {
-        0x0190 => artist.name = Some(val),
-        0x0191 => artist.sort_name = Some(val),
-        0x0192 => apply_artist_artwork_plist(artist, val.as_bytes()),
-        0x0193 => artist.cloud_artist_id = Some(val),
-        _ => {}
+fn apply_artist_string(artist: &mut Artist, sub: ArtistBoma, val: String) {
+    match sub {
+        ArtistBoma::Name => artist.name = Some(val),
+        ArtistBoma::SortName => artist.sort_name = Some(val),
+        ArtistBoma::PlistArtworkUrl => apply_artist_artwork_plist(artist, val.as_bytes()),
+        ArtistBoma::CloudArtistId => artist.cloud_artist_id = Some(val),
     }
 }
 
@@ -3805,18 +3818,20 @@ impl Artist {
     fn from_owned(i_ama: ArtistItem) -> Self {
         let mut artist = Self::from_header(&i_ama.header);
         for boma in i_ama.bomas {
-            let subtype = boma.subtype;
-            match boma.payload {
-                BomaPayload::BinaryPlist { raw_bytes, .. }
-                | BomaPayload::RawStringUtf8 { raw_bytes }
-                    if subtype == 0x0192 =>
-                {
+            let BomaOwner::Artist(sub) = boma.kind().classify() else {
+                continue;
+            };
+            match (sub, boma.payload) {
+                (
+                    ArtistBoma::PlistArtworkUrl,
+                    BomaPayload::BinaryPlist { raw_bytes }
+                    | BomaPayload::RawStringUtf8 { raw_bytes },
+                ) => {
                     apply_artist_artwork_plist(&mut artist, &raw_bytes);
                 }
-                payload => {
-                    let owned_boma = BomaSection { payload, ..boma };
-                    if let Some(s) = owned_boma.into_string() {
-                        apply_artist_string(&mut artist, subtype, s);
+                (sub, payload) => {
+                    if let Some(s) = payload.into_decoded_text() {
+                        apply_artist_string(&mut artist, sub, s);
                     }
                 }
             }
@@ -3829,16 +3844,20 @@ impl From<&ArtistItem> for Artist {
     fn from(i_ama: &ArtistItem) -> Self {
         let mut artist = Self::from_header(&i_ama.header);
         for boma in &i_ama.bomas {
-            match &boma.payload {
-                BomaPayload::BinaryPlist { raw_bytes, .. }
-                | BomaPayload::RawStringUtf8 { raw_bytes }
-                    if boma.subtype == 0x0192 =>
-                {
+            let BomaOwner::Artist(sub) = boma.kind().classify() else {
+                continue;
+            };
+            match (sub, &boma.payload) {
+                (
+                    ArtistBoma::PlistArtworkUrl,
+                    BomaPayload::BinaryPlist { raw_bytes }
+                    | BomaPayload::RawStringUtf8 { raw_bytes },
+                ) => {
                     apply_artist_artwork_plist(&mut artist, raw_bytes);
                 }
-                _ => {
-                    if let Some(s) = boma.decode_text() {
-                        apply_artist_string(&mut artist, boma.subtype, s);
+                (sub, payload) => {
+                    if let Some(s) = payload.decode_text() {
+                        apply_artist_string(&mut artist, sub, s);
                     }
                 }
             }
@@ -4008,6 +4027,7 @@ fn apply_track_plays_skips(track: &mut Track, ps: &TrackPlaysSkips, tz_offset_se
 }
 
 fn apply_track_boma(track: &mut Track, boma: &BomaSection, tz_offset_seconds: i32) {
+    let kind = boma.kind();
     match &boma.payload {
         BomaPayload::TrackPlaysSkips(ps) => apply_track_plays_skips(track, ps, tz_offset_seconds),
         BomaPayload::VideoInfo(vi) => {
@@ -4020,13 +4040,13 @@ fn apply_track_boma(track: &mut Track, boma: &BomaSection, tz_offset_seconds: i3
                 track.book_path.clone_from(extracted_path);
             }
         }
-        BomaPayload::BinaryPlist { raw_bytes, .. } | BomaPayload::RawStringUtf8 { raw_bytes }
-            if boma.subtype == 0x0036 =>
+        BomaPayload::BinaryPlist { raw_bytes } | BomaPayload::RawStringUtf8 { raw_bytes }
+            if kind == BomaSubtype::PlistArtwork =>
         {
             apply_track_cloud_plist(track, raw_bytes);
         }
-        BomaPayload::BinaryPlist { raw_bytes, .. } | BomaPayload::RawStringUtf8 { raw_bytes }
-            if boma.subtype == 0x0038 =>
+        BomaPayload::BinaryPlist { raw_bytes } | BomaPayload::RawStringUtf8 { raw_bytes }
+            if kind == BomaSubtype::PlistRedownloadParams =>
         {
             apply_track_redownload_plist(track, raw_bytes);
         }
@@ -4034,7 +4054,7 @@ fn apply_track_boma(track: &mut Track, boma: &BomaSection, tz_offset_seconds: i3
         | BomaPayload::StringSection(_)
         | BomaPayload::RawStringUtf16Le { .. } => {
             if let Some(s) = boma.decode_text() {
-                apply_track_string_boma(track, boma.subtype, s);
+                apply_track_string_boma(track, kind, s);
             }
         }
         _ => {}
@@ -4042,7 +4062,7 @@ fn apply_track_boma(track: &mut Track, boma: &BomaSection, tz_offset_seconds: i3
 }
 
 fn apply_track_boma_owned(track: &mut Track, boma: BomaSection, tz_offset_seconds: i32) {
-    let subtype = boma.subtype;
+    let kind = boma.kind();
     match boma.payload {
         BomaPayload::TrackPlaysSkips(ps) => apply_track_plays_skips(track, &ps, tz_offset_seconds),
         BomaPayload::VideoInfo(vi) => {
@@ -4055,22 +4075,21 @@ fn apply_track_boma_owned(track: &mut Track, boma: BomaSection, tz_offset_second
                 track.book_path = extracted_path;
             }
         }
-        BomaPayload::BinaryPlist { raw_bytes, .. } | BomaPayload::RawStringUtf8 { raw_bytes }
-            if subtype == 0x0036 =>
+        BomaPayload::BinaryPlist { raw_bytes } | BomaPayload::RawStringUtf8 { raw_bytes }
+            if kind == BomaSubtype::PlistArtwork =>
         {
             apply_track_cloud_plist(track, &raw_bytes);
         }
-        BomaPayload::BinaryPlist { raw_bytes, .. } | BomaPayload::RawStringUtf8 { raw_bytes }
-            if subtype == 0x0038 =>
+        BomaPayload::BinaryPlist { raw_bytes } | BomaPayload::RawStringUtf8 { raw_bytes }
+            if kind == BomaSubtype::PlistRedownloadParams =>
         {
             apply_track_redownload_plist(track, &raw_bytes);
         }
         payload @ (BomaPayload::RawStringUtf8 { .. }
         | BomaPayload::StringSection(_)
         | BomaPayload::RawStringUtf16Le { .. }) => {
-            let owned_boma = BomaSection { payload, ..boma };
-            if let Some(s) = owned_boma.into_string() {
-                apply_track_string_boma(track, subtype, s);
+            if let Some(s) = payload.into_decoded_text() {
+                apply_track_string_boma(track, kind, s);
             }
         }
         _ => {}
@@ -4247,60 +4266,78 @@ fn apply_secondary_track_numerics(track: &mut Track, num: &TrackNumerics) {
     }
 }
 
-fn extra_string_key(subtype: u32) -> String {
-    match subtype {
-        0x0036 => "0x0036_plist_artwork".to_owned(),
-        0x0038 => "0x0038_plist_redownload_params".to_owned(),
-        other => format!("0x{other:04X}_{}", boma_subtype_name(other)),
-    }
+fn extra_string_key(kind: BomaSubtype) -> String {
+    format!("0x{:04X}_{}", kind.raw(), kind.name())
 }
 
-fn apply_track_string_boma(track: &mut Track, subtype: u32, val: String) {
-    let target = match subtype {
-        0x0002 => &mut track.title,
-        0x0003 => &mut track.album,
-        0x0004 => &mut track.artist,
-        0x0005 => &mut track.genre,
-        0x0006 => &mut track.kind,
-        0x0007 => {
+fn apply_track_string_boma(track: &mut Track, kind: BomaSubtype, val: String) {
+    let BomaOwner::Track(sub) = kind.classify() else {
+        track
+            .extra_strings
+            .entry(extra_string_key(kind))
+            .or_insert(val);
+        return;
+    };
+    let target = match sub {
+        TrackBoma::Title => &mut track.title,
+        TrackBoma::Album => &mut track.album,
+        TrackBoma::Artist => &mut track.artist,
+        TrackBoma::Genre => &mut track.genre,
+        TrackBoma::Kind => &mut track.kind,
+        TrackBoma::Equalizer => {
             if track.equalizer_preset.is_none() {
                 track.equalizer_preset = Some(EqualizerPreset::from(val.as_str()));
             }
             return;
         }
-        0x0008 => &mut track.comments,
-        0x000B => &mut track.file_url,
-        0x000C => &mut track.composer,
-        0x000E => &mut track.grouping,
-        0x001B => &mut track.album_artist,
-        0x001E => &mut track.sort_title,
-        0x001F => &mut track.sort_album,
-        0x0020 => &mut track.sort_artist,
-        0x0021 => &mut track.sort_album_artist,
-        0x0022 => &mut track.sort_composer,
-        0x002B => &mut track.isrc,
-        0x002E => &mut track.copyright,
-        0x003B => &mut track.purchaser_email,
-        0x003C => &mut track.purchaser_name,
-        0x003F => &mut track.work_name,
-        0x0040 => &mut track.movement_name,
-        0x0043 => &mut track.legacy_file_path,
-        0x0053 => &mut track.sort_show,
-        0x0036 => {
+        TrackBoma::Comments => &mut track.comments,
+        TrackBoma::FileUrl => &mut track.file_url,
+        TrackBoma::Composer => &mut track.composer,
+        TrackBoma::Grouping => &mut track.grouping,
+        TrackBoma::AlbumArtist => &mut track.album_artist,
+        TrackBoma::SortTitle => &mut track.sort_title,
+        TrackBoma::SortAlbum => &mut track.sort_album,
+        TrackBoma::SortArtist => &mut track.sort_artist,
+        TrackBoma::SortAlbumArtist => &mut track.sort_album_artist,
+        TrackBoma::SortComposer => &mut track.sort_composer,
+        TrackBoma::Isrc => &mut track.isrc,
+        TrackBoma::Copyright => &mut track.copyright,
+        TrackBoma::PurchaserEmail => &mut track.purchaser_email,
+        TrackBoma::PurchaserName => &mut track.purchaser_name,
+        TrackBoma::WorkName => &mut track.work_name,
+        TrackBoma::MovementName => &mut track.movement_name,
+        TrackBoma::LegacyFilePath => &mut track.legacy_file_path,
+        TrackBoma::SortShow => &mut track.sort_show,
+        TrackBoma::PlistArtwork => {
             apply_track_cloud_plist(track, val.as_bytes());
             return;
         }
-        0x0038 => {
+        TrackBoma::PlistRedownloadParams => {
             apply_track_redownload_plist(track, val.as_bytes());
             return;
         }
-        other => {
+        // Tier-2 extension strings preserved losslessly in `extra_strings`.
+        TrackBoma::ExtendedText10
+        | TrackBoma::EpisodeDescription
+        | TrackBoma::ExtendedText13
+        | TrackBoma::EpisodeSynopsis
+        | TrackBoma::SeriesTitle
+        | TrackBoma::EpisodeNumber
+        | TrackBoma::ContentRatingStr
+        | TrackBoma::PlistAssetInfo
+        | TrackBoma::SeriesSynopsis
+        | TrackBoma::ItunesStoreFlavor => {
             track
                 .extra_strings
-                .entry(extra_string_key(other))
+                .entry(extra_string_key(kind))
                 .or_insert(val);
             return;
         }
+        // Structured and bookmark payloads are handled in `apply_track_boma*`.
+        TrackBoma::Numerics
+        | TrackBoma::PlaysSkips
+        | TrackBoma::VideoInfo
+        | TrackBoma::BookPath => return,
     };
     target.get_or_insert(val);
 }
@@ -4576,27 +4613,38 @@ fn apply_playlist_boma<'a>(
     raw_smart_rules: &mut Option<&'a SlstSection>,
     raw_smart_options: &mut Option<&'a SmartPlaylistOptions>,
 ) {
-    match &boma.payload {
-        BomaPayload::PlaylistItem(ipfa) => {
-            track_persistent_ids.push(PersistentId::new(ipfa.track_persistent_id));
+    let BomaOwner::Playlist(sub) = boma.kind().classify() else {
+        return;
+    };
+    match sub {
+        PlaylistBoma::ItemIpfa => {
+            if let BomaPayload::PlaylistItem(ipfa) = &boma.payload {
+                track_persistent_ids.push(PersistentId::new(ipfa.track_persistent_id));
+            }
         }
-        BomaPayload::PlaylistItemCompact(ipfa) => {
-            track_persistent_ids.push(PersistentId::new(ipfa.track_persistent_id));
+        PlaylistBoma::ItemCompact => {
+            if let BomaPayload::PlaylistItemCompact(ipfa) = &boma.payload {
+                track_persistent_ids.push(PersistentId::new(ipfa.track_persistent_id));
+            }
         }
-        BomaPayload::SmartPlaylistRules(slst) => {
-            *raw_smart_rules = Some(slst.as_ref());
+        PlaylistBoma::SmartRules => {
+            if let BomaPayload::SmartPlaylistRules(slst) = &boma.payload {
+                *raw_smart_rules = Some(slst.as_ref());
+            }
         }
-        BomaPayload::SmartPlaylistOptions(opts) => {
-            *raw_smart_options = Some(opts.as_ref());
+        PlaylistBoma::SmartOptions => {
+            if let BomaPayload::SmartPlaylistOptions(opts) = &boma.payload {
+                *raw_smart_options = Some(opts.as_ref());
+            }
         }
-        _ => {
-            if boma.subtype == 0x00C8
-                && let Some(s) = boma.decode_text()
-            {
+        PlaylistBoma::Name => {
+            if let Some(s) = boma.decode_text() {
                 pl.name = Some(s);
-            } else if boma.subtype == 0x00CD
-                && let BomaPayload::RawStringUtf8 { raw_bytes, .. }
-                | BomaPayload::BinaryPlist { raw_bytes, .. } = &boma.payload
+            }
+        }
+        PlaylistBoma::PlistCoverArtworkRecipe => {
+            if let BomaPayload::RawStringUtf8 { raw_bytes }
+            | BomaPayload::BinaryPlist { raw_bytes } = &boma.payload
             {
                 apply_playlist_cloud_plist(pl, raw_bytes);
             }
@@ -4611,33 +4659,42 @@ fn apply_playlist_boma_owned(
     raw_smart_rules: &mut Option<Box<SlstSection>>,
     raw_smart_options: &mut Option<Box<SmartPlaylistOptions>>,
 ) {
-    let subtype = boma.subtype;
-    match boma.payload {
-        BomaPayload::PlaylistItem(ipfa) => {
-            track_persistent_ids.push(PersistentId::new(ipfa.track_persistent_id));
+    let BomaOwner::Playlist(sub) = boma.kind().classify() else {
+        return;
+    };
+    match sub {
+        PlaylistBoma::ItemIpfa => {
+            if let BomaPayload::PlaylistItem(ipfa) = boma.payload {
+                track_persistent_ids.push(PersistentId::new(ipfa.track_persistent_id));
+            }
         }
-        BomaPayload::PlaylistItemCompact(ipfa) => {
-            track_persistent_ids.push(PersistentId::new(ipfa.track_persistent_id));
+        PlaylistBoma::ItemCompact => {
+            if let BomaPayload::PlaylistItemCompact(ipfa) = boma.payload {
+                track_persistent_ids.push(PersistentId::new(ipfa.track_persistent_id));
+            }
         }
-        BomaPayload::SmartPlaylistRules(slst) => {
-            *raw_smart_rules = Some(slst);
+        PlaylistBoma::SmartRules => {
+            if let BomaPayload::SmartPlaylistRules(slst) = boma.payload {
+                *raw_smart_rules = Some(slst);
+            }
         }
-        BomaPayload::SmartPlaylistOptions(opts) => {
-            *raw_smart_options = Some(opts);
+        PlaylistBoma::SmartOptions => {
+            if let BomaPayload::SmartPlaylistOptions(opts) = boma.payload {
+                *raw_smart_options = Some(opts);
+            }
         }
-        BomaPayload::RawStringUtf8 { raw_bytes, .. }
-        | BomaPayload::BinaryPlist { raw_bytes, .. }
-            if subtype == 0x00CD =>
-        {
-            apply_playlist_cloud_plist(pl, &raw_bytes);
-        }
-        payload if subtype == 0x00C8 => {
-            let owned_boma = BomaSection { payload, ..boma };
-            if let Some(s) = owned_boma.into_string() {
+        PlaylistBoma::Name => {
+            if let Some(s) = boma.into_string() {
                 pl.name = Some(s);
             }
         }
-        _ => {}
+        PlaylistBoma::PlistCoverArtworkRecipe => {
+            if let BomaPayload::RawStringUtf8 { raw_bytes }
+            | BomaPayload::BinaryPlist { raw_bytes } = boma.payload
+            {
+                apply_playlist_cloud_plist(pl, &raw_bytes);
+            }
+        }
     }
 }
 
@@ -5225,7 +5282,6 @@ mod tests {
             subtype: 0x0135,
             unk_16_end: crate::sections::Unknown::new(crate::sections::TailBytes::from([0u8; 4])),
             payload: BomaPayload::BinaryPlist {
-                subtype: 0x0135,
                 raw_bytes: bplist_bytes,
             },
         };
@@ -5247,12 +5303,21 @@ mod tests {
 
     #[test]
     fn extra_string_key_matches_formatted_subtype_name() {
-        for subtype in [0x0036, 0x0038, 0x0034, 0x9999] {
+        for subtype in [0x0010, 0x0013, 0x0036, 0x0038, 0x0034, 0x9999] {
+            let kind = BomaSubtype::from(subtype);
             assert_eq!(
-                extra_string_key(subtype),
-                format!("0x{subtype:04X}_{}", boma_subtype_name(subtype))
+                extra_string_key(kind),
+                format!("0x{subtype:04X}_{}", kind.name())
             );
         }
+        assert_eq!(
+            extra_string_key(BomaSubtype::ExtendedText10),
+            "0x0010_extended_text_10"
+        );
+        assert_eq!(
+            extra_string_key(BomaSubtype::ExtendedText13),
+            "0x0013_extended_text_13"
+        );
     }
 
     fn make_binary_plist_boma(subtype: u32, dict: &plist::Dictionary) -> BomaSection {
@@ -5265,7 +5330,7 @@ mod tests {
             total_size: 20,
             subtype,
             unk_16_end: crate::sections::Unknown::new(crate::sections::TailBytes::from([0u8; 4])),
-            payload: BomaPayload::BinaryPlist { subtype, raw_bytes },
+            payload: BomaPayload::BinaryPlist { raw_bytes },
         }
     }
 

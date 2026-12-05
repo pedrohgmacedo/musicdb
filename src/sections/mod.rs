@@ -57,7 +57,7 @@ use crate::error::{MusicDbError, Result};
 
 pub use album::{AlbumItem, AlbumItemHeader, AlbumListHeader, AlbumListSection};
 pub use artist::{ArtistItem, ArtistItemHeader, ArtistListHeader, ArtistListSection};
-pub use boma::{BomaPayload, BomaSection, BomaStringSection};
+pub use boma::{BomaPayload, BomaPayloadKind, BomaSection, BomaStringSection, BomaSubtype};
 pub use cloud_deletion::{CloudDeletionItem, CloudDeletionListHeader, CloudDeletionListSection};
 pub use header::{HfmaHeader, HsmaHeader, SectionKind};
 pub use library_master::{LibraryMasterHeader, LibraryMasterSection};

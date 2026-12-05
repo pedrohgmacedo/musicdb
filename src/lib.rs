@@ -271,7 +271,6 @@ mod tests {
             subtype: 0x0135,
             unk_16_end: Unknown(TailBytes::from([0; 4])),
             payload: BomaPayload::BinaryPlist {
-                subtype: 0x0135,
                 raw_bytes: motion_plist_bytes,
             },
         };
@@ -633,7 +632,6 @@ mod tests {
                 subtype: 0x01F6,
                 unk_16_end: Unknown::new(TailBytes::from([0; 4])),
                 payload: BomaPayload::Unknown {
-                    subtype: 0x01F6,
                     raw_bytes: vec![
                         0x01, 0x00, 0x00, 0x08, 0xAA, 0xBB, 0xCC, 0xDD, 0, 0, 0, 0, 0, 0, 0, 0, 0,
                         0, 0, 0x21,
@@ -647,7 +645,6 @@ mod tests {
                 subtype: 0x01FF,
                 unk_16_end: Unknown::new(TailBytes::from([0; 4])),
                 payload: BomaPayload::Unknown {
-                    subtype: 0x01FF,
                     raw_bytes: vec![0x12; 44],
                 },
             },
@@ -756,17 +753,19 @@ mod tests {
             parsed_plma.bomas[0].decode_text().as_deref(),
             Some("2112aabbccddeeff0011223344556677")
         );
+        assert_eq!(parsed_plma.bomas[1].subtype, 0x01F6);
         assert!(matches!(
             &parsed_plma.bomas[1].payload,
-            BomaPayload::Unknown { subtype: 0x01F6, raw_bytes } if raw_bytes.len() == 20
+            BomaPayload::Unknown { raw_bytes } if raw_bytes.len() == 20
         ));
         assert_eq!(
             parsed_plma.bomas[2].decode_text().as_deref(),
             Some("1981fedcba9876543210abcdef012345")
         );
+        assert_eq!(parsed_plma.bomas[3].subtype, 0x01FF);
         assert!(matches!(
             &parsed_plma.bomas[3].payload,
-            BomaPayload::Unknown { subtype: 0x01FF, raw_bytes } if raw_bytes.len() == 44
+            BomaPayload::Unknown { raw_bytes } if raw_bytes.len() == 44
         ));
 
         // Verify filtered parsing preserves 100% lossless round-trip via HsmaChild::Skipped
@@ -1051,7 +1050,6 @@ mod tests {
                 subtype,
                 20 + u32::try_from(len).unwrap(),
                 BomaPayload::Unknown {
-                    subtype,
                     raw_bytes: vec![0; len],
                 },
             )

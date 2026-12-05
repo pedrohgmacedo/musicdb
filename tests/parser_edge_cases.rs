@@ -323,10 +323,8 @@ fn test_item_total_size_mismatch_and_known_binary_boma_dispatch() {
         let boma_bytes = make_boma_bytes(subtype, &fake_str_payload);
         let parsed =
             BomaSection::read_le(&mut Cursor::new(&boma_bytes)).expect("parse known binary boma");
-        assert!(matches!(
-            parsed.payload,
-            BomaPayload::Unknown { subtype: s, .. } if s == subtype
-        ));
+        assert_eq!(parsed.subtype, subtype);
+        assert!(matches!(parsed.payload, BomaPayload::Unknown { .. }));
         let mut out = Vec::new();
         parsed
             .write_le(&mut Cursor::new(&mut out))
