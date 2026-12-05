@@ -1417,8 +1417,8 @@ fn check_album(c: &mut SanityCollector, album: &AlbumItem, ids: &LibraryIdIndex)
     let ctx = format_item_context(
         "iama",
         h.album_persistent_id,
-        find_boma_str(&album.bomas, 0x012C),
-        find_boma_str(&album.bomas, 0x012D),
+        find_boma_str(&album.bomas, BomaSubtype::AlbumTitle),
+        find_boma_str(&album.bomas, BomaSubtype::AlbumArtist12d),
     );
     c.check_bool(
         "iama",
@@ -1448,7 +1448,10 @@ fn check_album(c: &mut SanityCollector, album: &AlbumItem, ids: &LibraryIdIndex)
         );
     }
     check_suggestion_flag(c, "iama", "42..44", h.suggestion_flag, &ctx);
-    let has_catalog_genre_boma = album.bomas.iter().any(|b| b.subtype == 0x0136);
+    let has_catalog_genre_boma = album
+        .bomas
+        .iter()
+        .any(|b| b.kind() == BomaSubtype::CatalogAlbumGenre);
     if !matches!(h.catalog_genre_flag, 0 | 2) {
         c.check_state_value(
             "iama",
@@ -1583,7 +1586,7 @@ fn check_artist(c: &mut SanityCollector, artist: &ArtistItem) {
     let ctx = format_item_context(
         "iAma",
         h.artist_persistent_id,
-        find_boma_str(&artist.bomas, 0x0190),
+        find_boma_str(&artist.bomas, BomaSubtype::ArtistName),
         None,
     );
     c.check_bool(
@@ -1663,8 +1666,8 @@ fn check_track(c: &mut SanityCollector, track: &TrackItem, ids: &LibraryIdIndex)
     let ctx = format_item_context(
         "itma",
         h.track_persistent_id,
-        find_boma_str(&track.bomas, 0x0002),
-        find_boma_str(&track.bomas, 0x0004),
+        find_boma_str(&track.bomas, BomaSubtype::Title),
+        find_boma_str(&track.bomas, BomaSubtype::Artist),
     );
     check_track_booleans(c, track, &ctx);
     check_track_enums_and_flags(c, track, &ctx);
@@ -1975,10 +1978,17 @@ fn check_track_enums_and_flags(c: &mut SanityCollector, track: &TrackItem, ctx: 
 }
 
 fn check_track_sort_and_media(c: &mut SanityCollector, track: &TrackItem, ctx: &str) {
-    const SORT_BOMA_SUBTYPES: [u32; 6] = [0x001E, 0x001F, 0x0020, 0x0021, 0x0022, 0x0053];
+    const SORT_BOMA_SUBTYPES: [BomaSubtype; 6] = [
+        BomaSubtype::SortTitle,
+        BomaSubtype::SortAlbum,
+        BomaSubtype::SortArtist,
+        BomaSubtype::SortAlbumArtist,
+        BomaSubtype::SortComposer,
+        BomaSubtype::SortShow,
+    ];
     let h = &track.header;
     for (i, (&raw, subtype)) in h.auto_sort_flags.iter().zip(SORT_BOMA_SUBTYPES).enumerate() {
-        let has_sort_boma = track.bomas.iter().any(|b| b.subtype == subtype);
+        let has_sort_boma = track.bomas.iter().any(|b| b.kind() == subtype);
         check_track_sort_slot(c, i, raw, subtype, has_sort_boma, ctx);
     }
     if matches!(MediaKind::from(h.media_kind), MediaKind::Unknown(_)) {
@@ -2024,7 +2034,7 @@ fn check_track_sort_slot(
     c: &mut SanityCollector,
     index: usize,
     raw: u8,
-    subtype: u32,
+    subtype: BomaSubtype,
     has_sort_boma: bool,
     ctx: &str,
 ) {
@@ -2080,7 +2090,10 @@ fn check_track_sort_slot(
             "66..72",
             "auto_sort_flags",
             "HAS_SORT_STRING flag disagrees with presence of corresponding sort boma",
-            format!("flag={raw:#04x}, boma({subtype:#06x})={has_sort_boma}"),
+            format!(
+                "flag={raw:#04x}, boma({:#06x})={has_sort_boma}",
+                subtype.raw()
+            ),
             ctx,
             sub,
         );
@@ -2544,7 +2557,7 @@ fn check_playlist(c: &mut SanityCollector, playlist: &PlaylistItem, ids: &Librar
     let ctx = format_item_context(
         "lpma",
         h.playlist_persistent_id,
-        find_boma_str(&playlist.bomas, 0x00C8),
+        find_boma_str(&playlist.bomas, BomaSubtype::PlaylistName),
         None,
     );
     check_playlist_header_fields(c, playlist, &ctx);
@@ -3213,8 +3226,8 @@ fn check_social_profile(c: &mut SanityCollector, profile: &SocialProfileItem) {
     let ctx = format_item_context(
         "isma",
         h.profile_persistent_id,
-        find_boma_str(&profile.bomas, 0x0321),
-        find_boma_str(&profile.bomas, 0x0322),
+        find_boma_str(&profile.bomas, BomaSubtype::SocialProfileName),
+        find_boma_str(&profile.bomas, BomaSubtype::SocialProfileHandle),
     );
     check_artwork_states(
         c,
@@ -3898,13 +3911,16 @@ fn is_weird_char(ch: char) -> bool {
         || (code & 0xFFFE) == 0xFFFE
 }
 
-fn find_boma_str(bomas: &[BomaSection], subtype: u32) -> Option<String> {
-    if matches!(subtype, 0x003B | 0x003C) {
+fn find_boma_str(bomas: &[BomaSection], subtype: BomaSubtype) -> Option<String> {
+    if matches!(
+        subtype,
+        BomaSubtype::PurchaserEmail | BomaSubtype::PurchaserName
+    ) {
         return None;
     }
     bomas
         .iter()
-        .find(|b| b.subtype == subtype)
+        .find(|b| b.kind() == subtype)
         .and_then(BomaSection::decode_text)
 }
 
@@ -4501,9 +4517,16 @@ mod tests {
             "itma[2112]",
             None,
         );
-        check_track_sort_slot(&mut c, 0, 0x03, 0x001E, false, "itma[2112]");
-        check_track_sort_slot(&mut c, 1, 0x02, 0x001F, false, "itma[2112]");
-        check_track_sort_slot(&mut c, 2, 0x04, 0x0020, false, "itma[2112]");
+        check_track_sort_slot(&mut c, 0, 0x03, BomaSubtype::SortTitle, false, "itma[2112]");
+        check_track_sort_slot(&mut c, 1, 0x02, BomaSubtype::SortAlbum, false, "itma[2112]");
+        check_track_sort_slot(
+            &mut c,
+            2,
+            0x04,
+            BomaSubtype::SortArtist,
+            false,
+            "itma[2112]",
+        );
         check_suggestion_flag(&mut c, "itma", "62..64", 0x0100, "itma[2112]");
         check_smart_operator_combination(&mut c, 0, "lpma[2112]", "SLst::rule[0]");
         check_smart_operator_combination(

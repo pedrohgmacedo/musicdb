@@ -4303,73 +4303,125 @@ fn apply_track_plays_skips(track: &mut Track, ps: &TrackPlaysSkips, tz_offset_se
     }
 }
 
-fn apply_track_boma(track: &mut Track, boma: &BomaSection, tz_offset_seconds: i32) {
-    let kind = boma.kind();
-    match &boma.payload {
-        BomaPayload::TrackPlaysSkips(ps) => apply_track_plays_skips(track, ps, tz_offset_seconds),
-        BomaPayload::VideoInfo(vi) => {
-            if track.video_info.is_none() {
-                track.video_info = Some(TrackVideoInfo::from(vi.as_ref()));
-            }
+fn apply_track_plist_boma(track: &mut Track, payload: &BomaPayload, apply: fn(&mut Track, &[u8])) {
+    match payload {
+        BomaPayload::BinaryPlist { raw_bytes } | BomaPayload::RawStringUtf8 { raw_bytes } => {
+            apply(track, raw_bytes);
         }
-        BomaPayload::Book { extracted_path, .. } => {
-            if track.book_path.is_none() {
-                track.book_path.clone_from(extracted_path);
-            }
-        }
-        BomaPayload::BinaryPlist { raw_bytes } | BomaPayload::RawStringUtf8 { raw_bytes }
-            if kind == BomaSubtype::PlistArtwork =>
-        {
-            apply_track_cloud_plist(track, raw_bytes);
-        }
-        BomaPayload::BinaryPlist { raw_bytes } | BomaPayload::RawStringUtf8 { raw_bytes }
-            if kind == BomaSubtype::PlistRedownloadParams =>
-        {
-            apply_track_redownload_plist(track, raw_bytes);
-        }
-        BomaPayload::RawStringUtf8 { .. }
-        | BomaPayload::StringSection(_)
-        | BomaPayload::RawStringUtf16Le { .. } => {
-            if let Some(s) = boma.decode_text() {
-                apply_track_string_boma(track, kind, s);
+        BomaPayload::StringSection(_) | BomaPayload::RawStringUtf16Le { .. } => {
+            if let Some(text) = payload.decode_text() {
+                apply(track, text.as_bytes());
             }
         }
         _ => {}
     }
 }
 
-fn apply_track_boma_owned(track: &mut Track, boma: BomaSection, tz_offset_seconds: i32) {
+fn decode_string_boma_payload(payload: &BomaPayload) -> Option<String> {
+    match payload {
+        BomaPayload::RawStringUtf8 { .. }
+        | BomaPayload::StringSection(_)
+        | BomaPayload::RawStringUtf16Le { .. } => payload.decode_text(),
+        _ => None,
+    }
+}
+
+fn into_decoded_string_boma_payload(payload: BomaPayload) -> Option<String> {
+    match payload {
+        BomaPayload::RawStringUtf8 { .. }
+        | BomaPayload::StringSection(_)
+        | BomaPayload::RawStringUtf16Le { .. } => payload.into_decoded_text(),
+        _ => None,
+    }
+}
+
+fn apply_track_boma(track: &mut Track, boma: &BomaSection, tz_offset_seconds: i32) {
     let kind = boma.kind();
-    match boma.payload {
-        BomaPayload::TrackPlaysSkips(ps) => apply_track_plays_skips(track, &ps, tz_offset_seconds),
-        BomaPayload::VideoInfo(vi) => {
-            if track.video_info.is_none() {
+    let BomaOwner::Track(sub) = kind.classify() else {
+        if let Some(s) = decode_string_boma_payload(&boma.payload) {
+            track
+                .extra_strings
+                .entry(extra_string_key(kind))
+                .or_insert(s);
+        }
+        return;
+    };
+    match sub {
+        // Primary and secondary `TrackNumerics` are merged before per-boma dispatch in `Track::from_*_with_tz`.
+        TrackBoma::Numerics => {}
+        TrackBoma::PlaysSkips => {
+            if let BomaPayload::TrackPlaysSkips(ps) = &boma.payload {
+                apply_track_plays_skips(track, ps, tz_offset_seconds);
+            }
+        }
+        TrackBoma::VideoInfo => {
+            if let BomaPayload::VideoInfo(vi) = &boma.payload
+                && track.video_info.is_none()
+            {
                 track.video_info = Some(TrackVideoInfo::from(vi.as_ref()));
             }
         }
-        BomaPayload::Book { extracted_path, .. } => {
+        TrackBoma::BookPath => {
             if track.book_path.is_none() {
-                track.book_path = extracted_path;
+                track.book_path = boma.payload.decode_text();
             }
         }
-        BomaPayload::BinaryPlist { raw_bytes } | BomaPayload::RawStringUtf8 { raw_bytes }
-            if kind == BomaSubtype::PlistArtwork =>
-        {
-            apply_track_cloud_plist(track, &raw_bytes);
+        TrackBoma::PlistArtwork => {
+            apply_track_plist_boma(track, &boma.payload, apply_track_cloud_plist);
         }
-        BomaPayload::BinaryPlist { raw_bytes } | BomaPayload::RawStringUtf8 { raw_bytes }
-            if kind == BomaSubtype::PlistRedownloadParams =>
-        {
-            apply_track_redownload_plist(track, &raw_bytes);
+        TrackBoma::PlistRedownloadParams => {
+            apply_track_plist_boma(track, &boma.payload, apply_track_redownload_plist);
         }
-        payload @ (BomaPayload::RawStringUtf8 { .. }
-        | BomaPayload::StringSection(_)
-        | BomaPayload::RawStringUtf16Le { .. }) => {
-            if let Some(s) = payload.into_decoded_text() {
-                apply_track_string_boma(track, kind, s);
+        _ => {
+            if let Some(s) = decode_string_boma_payload(&boma.payload) {
+                apply_track_string_boma(track, kind, sub, s);
             }
         }
-        _ => {}
+    }
+}
+
+fn apply_track_boma_owned(track: &mut Track, boma: BomaSection, tz_offset_seconds: i32) {
+    let kind = boma.kind();
+    let BomaOwner::Track(sub) = kind.classify() else {
+        if let Some(s) = into_decoded_string_boma_payload(boma.payload) {
+            track
+                .extra_strings
+                .entry(extra_string_key(kind))
+                .or_insert(s);
+        }
+        return;
+    };
+    match sub {
+        // Primary and secondary `TrackNumerics` are merged before per-boma dispatch in `Track::from_*_with_tz`.
+        TrackBoma::Numerics => {}
+        TrackBoma::PlaysSkips => {
+            if let BomaPayload::TrackPlaysSkips(ps) = boma.payload {
+                apply_track_plays_skips(track, &ps, tz_offset_seconds);
+            }
+        }
+        TrackBoma::VideoInfo => {
+            if let BomaPayload::VideoInfo(vi) = boma.payload
+                && track.video_info.is_none()
+            {
+                track.video_info = Some(TrackVideoInfo::from(vi.as_ref()));
+            }
+        }
+        TrackBoma::BookPath => {
+            if track.book_path.is_none() {
+                track.book_path = boma.payload.into_decoded_text();
+            }
+        }
+        TrackBoma::PlistArtwork => {
+            apply_track_plist_boma(track, &boma.payload, apply_track_cloud_plist);
+        }
+        TrackBoma::PlistRedownloadParams => {
+            apply_track_plist_boma(track, &boma.payload, apply_track_redownload_plist);
+        }
+        _ => {
+            if let Some(s) = into_decoded_string_boma_payload(boma.payload) {
+                apply_track_string_boma(track, kind, sub, s);
+            }
+        }
     }
 }
 
@@ -4568,14 +4620,7 @@ fn extra_string_key(kind: BomaSubtype) -> String {
     format!("0x{:04X}_{}", kind.raw(), kind.name())
 }
 
-fn apply_track_string_boma(track: &mut Track, kind: BomaSubtype, val: String) {
-    let BomaOwner::Track(sub) = kind.classify() else {
-        track
-            .extra_strings
-            .entry(extra_string_key(kind))
-            .or_insert(val);
-        return;
-    };
+fn apply_track_string_boma(track: &mut Track, kind: BomaSubtype, sub: TrackBoma, val: String) {
     let target = match sub {
         TrackBoma::Title => &mut track.title,
         TrackBoma::Album => &mut track.album,
@@ -4606,14 +4651,6 @@ fn apply_track_string_boma(track: &mut Track, kind: BomaSubtype, val: String) {
         TrackBoma::MovementName => &mut track.movement_name,
         TrackBoma::LegacyFilePath => &mut track.legacy_file_path,
         TrackBoma::SortShow => &mut track.sort_show,
-        TrackBoma::PlistArtwork => {
-            apply_track_cloud_plist(track, val.as_bytes());
-            return;
-        }
-        TrackBoma::PlistRedownloadParams => {
-            apply_track_redownload_plist(track, val.as_bytes());
-            return;
-        }
         // Tier-2 extension strings preserved losslessly in `extra_strings`.
         TrackBoma::ExtendedText10
         | TrackBoma::EpisodeDescription
@@ -4631,11 +4668,13 @@ fn apply_track_string_boma(track: &mut Track, kind: BomaSubtype, val: String) {
                 .or_insert(val);
             return;
         }
-        // Structured and bookmark payloads are handled in `apply_track_boma*`.
+        // Structured, path, and plist payloads are handled in `apply_track_boma*`.
         TrackBoma::Numerics
         | TrackBoma::PlaysSkips
         | TrackBoma::VideoInfo
-        | TrackBoma::BookPath => return,
+        | TrackBoma::BookPath
+        | TrackBoma::PlistArtwork
+        | TrackBoma::PlistRedownloadParams => return,
     };
     target.get_or_insert(val);
 }
@@ -7129,6 +7168,149 @@ mod tests {
                 platform: 1,
                 version_restrictions: 0,
             })
+        );
+    }
+
+    fn make_test_boma(subtype: u32, payload: BomaPayload) -> BomaSection {
+        BomaSection {
+            header_size: 20,
+            total_size: 20,
+            subtype,
+            unk_16_end: crate::sections::Unknown::new(crate::sections::TailBytes::from([0u8; 4])),
+            payload,
+        }
+    }
+
+    fn build_rush_track_boma_parity_item() -> TrackItem {
+        let mut cloud_dict = plist::Dictionary::new();
+        cloud_dict.insert(
+            "cloud-album-id".to_owned(),
+            plist::Value::String("l.moving-pictures".to_owned()),
+        );
+        let redownload_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>cloud-universal-library-id</key><string>i.2112rush</string>
+<key>redownload-params</key><string>buyParams=rush-yyz</string>
+</dict></plist>"#;
+
+        TrackItem {
+            header: TrackItemHeader {
+                track_persistent_id: 0x2112_1981_0000_0001,
+                ..Default::default()
+            },
+            bomas: vec![
+                make_test_boma(
+                    BomaSubtype::TrackPlaysSkips.raw(),
+                    BomaPayload::TrackPlaysSkips(TrackPlaysSkips {
+                        play_count: 21,
+                        true_play_count: 21,
+                        skip_count: 1,
+                        true_skip_count: 1,
+                        ..Default::default()
+                    }),
+                ),
+                make_test_boma(
+                    BomaSubtype::VideoInfo.raw(),
+                    BomaPayload::VideoInfo(Box::new(crate::sections::VideoInfo {
+                        width: 1920,
+                        height: 1080,
+                        ..Default::default()
+                    })),
+                ),
+                make_test_boma(
+                    BomaSubtype::BookPath.raw(),
+                    BomaPayload::Book {
+                        extracted_path: Some("/Users/rush/Music/YYZ.m4a".to_owned()),
+                        components: vec!["Users".to_owned(), "rush".to_owned()],
+                        raw_bytes: b"book".to_vec(),
+                    },
+                ),
+                make_binary_plist_boma(BomaSubtype::PlistArtwork.raw(), &cloud_dict),
+                make_test_boma(
+                    BomaSubtype::PlistRedownloadParams.raw(),
+                    BomaPayload::RawStringUtf8 {
+                        raw_bytes: redownload_xml.as_bytes().to_vec(),
+                    },
+                ),
+                make_test_boma(
+                    BomaSubtype::Title.raw(),
+                    BomaPayload::RawStringUtf8 {
+                        raw_bytes: b"YYZ".to_vec(),
+                    },
+                ),
+                make_test_boma(
+                    BomaSubtype::ExtendedText10.raw(),
+                    BomaPayload::RawStringUtf8 {
+                        raw_bytes: b"Toronto Pearson".to_vec(),
+                    },
+                ),
+                make_test_boma(
+                    0x00FF_0001,
+                    BomaPayload::RawStringUtf8 {
+                        raw_bytes: b"Geddy Alex Neil".to_vec(),
+                    },
+                ),
+            ],
+        }
+    }
+
+    #[test]
+    fn track_boma_dispatch_borrowed_and_owned_parity() {
+        let item = build_rush_track_boma_parity_item();
+        let borrowed = Track::from_raw_with_tz(&item, 0);
+        let owned = Track::from_owned_with_tz(item, 0);
+        assert_eq!(borrowed, owned);
+        assert_eq!(borrowed.play_count, Some(21));
+        assert_eq!(borrowed.video_info.as_ref().map(|v| v.width), Some(1920));
+        assert_eq!(
+            borrowed.book_path.as_deref(),
+            Some("/Users/rush/Music/YYZ.m4a")
+        );
+        assert_eq!(
+            borrowed.cloud_album_id.as_deref(),
+            Some("l.moving-pictures")
+        );
+        assert_eq!(
+            borrowed.cloud_universal_library_id.as_deref(),
+            Some("i.2112rush")
+        );
+        assert_eq!(
+            borrowed.redownload_params.as_deref(),
+            Some("buyParams=rush-yyz")
+        );
+        assert_eq!(borrowed.title.as_deref(), Some("YYZ"));
+        assert_eq!(
+            borrowed
+                .extra_strings
+                .get(&extra_string_key(BomaSubtype::ExtendedText10))
+                .map(String::as_str),
+            Some("Toronto Pearson")
+        );
+        assert_eq!(
+            borrowed
+                .extra_strings
+                .get(&extra_string_key(BomaSubtype::Unknown(0x00FF_0001)))
+                .map(String::as_str),
+            Some("Geddy Alex Neil")
+        );
+
+        // Windows raw-string BookPath (0x0042) populates book_path identically in borrowed and owned paths.
+        let win_item = TrackItem {
+            header: TrackItemHeader::default(),
+            bomas: vec![make_test_boma(
+                BomaSubtype::BookPath.raw(),
+                BomaPayload::RawStringUtf8 {
+                    raw_bytes: br"C:\Music\Rush\Limelight.m4a".to_vec(),
+                },
+            )],
+        };
+        let win_borrowed = Track::from_raw_with_tz(&win_item, 0);
+        let win_owned = Track::from_owned_with_tz(win_item, 0);
+        assert_eq!(win_borrowed, win_owned);
+        assert_eq!(
+            win_borrowed.book_path.as_deref(),
+            Some(r"C:\Music\Rush\Limelight.m4a")
         );
     }
 }
