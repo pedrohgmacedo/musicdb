@@ -1443,6 +1443,10 @@ impl fmt::Display for PlaylistKind {
 
 /// Smart Playlist configuration (`boma 0x00CA` options + `boma 0x00C9` `SLst` rule tree).
 #[non_exhaustive]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "SmartPlaylistConfig mirrors 4 orthogonal wire checkboxes/flags (live_updating, match_rules, match_only_checked_items, is_genius)"
+)]
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SmartPlaylistConfig {
@@ -1452,6 +1456,8 @@ pub struct SmartPlaylistConfig {
     pub match_rules: bool,
     /// Whether "Match only checked items" is enabled.
     pub match_only_checked_items: bool,
+    /// Whether this is a Genius playlist (`boma 0x00CA` offset 14).
+    pub is_genius: bool,
     /// Optional maximum item/duration/size limit (`Limit to ...`).
     pub limit: Option<SmartPlaylistLimit>,
     /// Root `SLst` rule group tree.
@@ -2302,8 +2308,8 @@ pub struct LibraryMetadata {
     pub itunes_persistent_id: Option<PersistentId>,
     /// Revision hash updated on every save (shared with `Library Preferences.musicdb`).
     pub revision_hash: PersistentId,
-    /// Secondary file size mirror in format >= 23.1.
-    pub file_size_mirror: u32,
+    /// Total encrypted/compressed `.musicdb` file size in bytes (`hfma` offset 8..12, falling back to `file_size_mirror` at offset 128..132 if `0`).
+    pub file_size: u32,
     /// Apple Music / iTunes application version string (e.g. `"1.6.0.151"`).
     pub app_version: String,
     /// Binary format major version (e.g. `20`, `21`, `23`).
@@ -2322,8 +2328,12 @@ pub struct LibraryMetadata {
     pub declared_playlist_count: u32,
     /// Local timezone offset from UTC in seconds (e.g. `-10800` for UTC-3).
     pub timezone_offset_seconds: i32,
-    /// Signed-in Apple Store account `dsid` (`None` if signed out).
-    pub apple_store_account_id: Option<u64>,
+    /// Currently signed-in Apple Store account `dsid` (`hfma` offset 92..100; `None` when signed out).
+    pub active_account_id: Option<u64>,
+    /// iCloud Music Library owner Apple Store account `dsid` (`plma` offset 46..54, falling back to offset 84..92; persists across sign-out, `None` only on never-synced libraries).
+    pub cloud_library_account_id: Option<u64>,
+    /// Store / `Jalisco` machine-authorized Apple Store account `dsid` (`plma` offset 104..112; persists across sign-out and on fresh libraries).
+    pub store_account_id: Option<u64>,
     /// Library modification timestamp from `hfma`.
     pub date_modified: Option<Timestamp>,
     /// iCloud Music Library (Sync Library) state from `plma` (`plma` offset 12..16).
@@ -2417,7 +2427,7 @@ pub struct Album {
     pub date_cloud_synced: Option<Timestamp>,
     /// Album release date (`iama` offset 124..128).
     pub date_released: Option<Timestamp>,
-    /// 64-bit Apple Music Store Album ID (`plID`, `iama` offset 104..112).
+    /// 64-bit Apple Music Store Album ID (`plID`, `iama` offset 104..112, falling back to offset 112..120).
     pub apple_music_store_album_id: Option<u64>,
 }
 
@@ -2454,7 +2464,7 @@ pub struct Artist {
     pub date_suggestion_flag_modified: Option<Timestamp>,
     /// iCloud sync timestamp (`iAma` offset 120..124).
     pub date_cloud_synced: Option<Timestamp>,
-    /// 64-bit Apple Music Store Artist ID (`atID`, `iAma` offset 52..60).
+    /// 64-bit Apple Music Store Artist ID (`atID`, `iAma` offset 52..60, falling back to offset 104..112).
     pub apple_music_store_artist_id: Option<u64>,
     /// Artwork UUID in `artwork.sqlite` (`iAma` offset 64..80).
     pub artwork_uuid: Option<String>,
@@ -2537,6 +2547,8 @@ pub struct Track {
     pub is_vbr: Option<bool>,
     /// Audio sample rate in Hz (`TrackNumerics` offset 60..64).
     pub sample_rate: Option<f32>,
+    /// Audio channel count on local downloaded file subrecords (`2` = stereo, `6` = 5.1 surround; `None` when `0`, `TrackNumerics` offset 82..84).
+    pub audio_channel_count: Option<u16>,
     /// 4-character file type code (e.g. `"M4A "`, `"MP3 "`).
     pub file_type_fourcc: Option<String>,
     /// 4-character audio codec code (e.g. `"mp4a"`, `"mpeg"`).
@@ -2615,9 +2627,9 @@ pub struct Track {
     pub purchaser_account_id: Option<u64>,
     /// `FairPlay` DRM authorized Apple Store account ID (`dsid`) on downloaded tracks (`TrackNumerics` offset 248..256).
     pub drm_account_id: Option<u64>,
-    /// iCloud Music Library `sagaId` (`itma` offset 236..244).
+    /// iCloud Music Library `sagaId` (`itma` offset 236..244, falling back through `itma` offsets 220..228, 320..328 and `TrackNumerics` offsets 288..296, 328..336; excludes `0` and the `-3` catalog sentinel).
     pub cloud_saga_id: Option<u64>,
-    /// 64-bit Apple Music / iTunes Store track `adamId` (`TrackNumerics` offset 304..312).
+    /// 64-bit Apple Music / iTunes Store track `adamId` (`TrackNumerics` offset 304..312, falling back through mirrors at 320..328, 340..348, and 348..356).
     pub store_track_adam_id: Option<u64>,
     /// 64-bit Apple Music Store Album ID (`plID`, `TrackNumerics` offset 160..168).
     pub apple_music_store_album_id: Option<u64>,
@@ -2790,7 +2802,7 @@ pub struct Playlist {
     pub share_mode: PlaylistShareMode,
     /// Artwork cache state bitfield (`lpma` offset 300..304).
     pub artwork_cache_state: u32,
-    /// iCloud Music Library playlist `sagaId` (`lpma` offset 70..78).
+    /// iCloud Music Library playlist `sagaId` (`lpma` offset 70..78, falling back to offset 196..204).
     pub cloud_saga_id: Option<u64>,
     /// Universal library playlist ID (`pl.u-...`) from `boma 0x00CD`.
     pub universal_library_id: Option<String>,
@@ -3193,13 +3205,33 @@ impl Library {
     }
 }
 
+/// Sentinel value (`-3` as `u64`) written into track `sagaId` slots for Apple Music catalog items.
+const CLOUD_CATALOG_SAGA_SENTINEL: u64 = 0xFFFF_FFFF_FFFF_FFFD;
+
+/// Returns `true` if `id` is a real iCloud Music Library `sagaId` (neither `0` nor the `-3` catalog sentinel).
+const fn is_real_saga_id(id: u64) -> bool {
+    id != 0 && id != CLOUD_CATALOG_SAGA_SENTINEL
+}
+
+fn first_nonzero_u64<const N: usize>(candidates: [u64; N]) -> Option<u64> {
+    candidates.into_iter().find(|&id| id != 0)
+}
+
+fn first_real_saga_id<const N: usize>(candidates: [u64; N]) -> Option<u64> {
+    candidates.into_iter().find(|&id| is_real_saga_id(id))
+}
+
 fn library_metadata_from_header(h: &HfmaHeader) -> LibraryMetadata {
     LibraryMetadata {
         persistent_id: PersistentId::new(h.library_persistent_id),
         itunes_persistent_id: (h.itunes_library_persistent_id != 0)
             .then_some(PersistentId::new(h.itunes_library_persistent_id)),
         revision_hash: PersistentId::new(h.revision_hash),
-        file_size_mirror: h.file_size_mirror,
+        file_size: if h.file_size != 0 {
+            h.file_size
+        } else {
+            h.file_size_mirror
+        },
         app_version: h.version_string(),
         format_major_version: h.major_version,
         format_minor_version: h.minor_version,
@@ -3209,7 +3241,7 @@ fn library_metadata_from_header(h: &HfmaHeader) -> LibraryMetadata {
         declared_artist_count: h.artist_count,
         declared_playlist_count: h.playlist_count,
         timezone_offset_seconds: h.timezone_offset_seconds,
-        apple_store_account_id: (h.apple_store_account_id != 0).then_some(h.apple_store_account_id),
+        active_account_id: (h.apple_store_account_id != 0).then_some(h.apple_store_account_id),
         date_modified: h.date_modified.to_utc(),
         ..LibraryMetadata::default()
     }
@@ -3379,6 +3411,12 @@ fn unix_timestamp_to_utc(unix_secs: u64) -> Option<Timestamp> {
 }
 
 fn apply_plma_header(header: &LibraryMasterHeader, meta: &mut LibraryMetadata) {
+    meta.cloud_library_account_id = first_nonzero_u64([
+        header.apple_store_account_id_1,
+        header.apple_store_account_id_2,
+    ]);
+    meta.store_account_id =
+        (header.apple_store_account_id != 0).then_some(header.apple_store_account_id);
     meta.cloud_library_state = Some(CloudLibraryState::from(header.cloud_library_state));
     meta.date_cloud_synced = header.date_cloud_synced.to_utc();
     meta.cloud_database_revision =
@@ -3547,7 +3585,10 @@ impl Album {
             date_last_played: h.date_last_played.to_utc_with_offset(tz_offset_seconds),
             date_cloud_synced: h.date_cloud_synced.and_then(AppleTimestamp::to_utc),
             date_released: h.date_released.and_then(AppleTimestamp::to_utc),
-            apple_music_store_album_id: h.apple_music_store_album_id.filter(|&id| id != 0),
+            apple_music_store_album_id: h
+                .apple_music_store_album_id
+                .filter(|&id| id != 0)
+                .or_else(|| h.apple_music_store_album_id_2.filter(|&id| id != 0)),
             ..Self::default()
         }
     }
@@ -3795,11 +3836,6 @@ fn apply_artist_string(artist: &mut Artist, sub: ArtistBoma, val: String) {
 
 impl Artist {
     fn from_header(h: &ArtistItemHeader) -> Self {
-        let raw_store_artist_id = if h.apple_music_store_artist_id != 0 {
-            h.apple_music_store_artist_id
-        } else {
-            h.apple_music_store_artist_id_2
-        };
         Self {
             persistent_id: PersistentId::new(h.artist_persistent_id),
             itunes_persistent_id: (h.artist_persistent_id_2 != 0)
@@ -3809,7 +3845,10 @@ impl Artist {
             suggestion_locally_modified: SuggestionFlag::is_locally_modified(h.suggestion_flag),
             date_suggestion_flag_modified: h.date_suggestion_flag_modified.to_utc(),
             date_cloud_synced: h.date_cloud_synced.and_then(AppleTimestamp::to_utc),
-            apple_music_store_artist_id: (raw_store_artist_id != 0).then_some(raw_store_artist_id),
+            apple_music_store_artist_id: first_nonzero_u64([
+                h.apple_music_store_artist_id,
+                h.apple_music_store_artist_id_2,
+            ]),
             artwork_uuid: format_artwork_uuid(&h.artwork_uuid),
             ..Self::default()
         }
@@ -3877,8 +3916,8 @@ impl From<&TrackItem> for Track {
 
 impl Track {
     fn from_header(h: &TrackItemHeader) -> Self {
-        let cloud_saga_id = (h.cloud_saga_id != 0 && h.cloud_saga_id != 0xFFFF_FFFF_FFFF_FFFD)
-            .then_some(h.cloud_saga_id);
+        let cloud_saga_id =
+            first_real_saga_id([h.cloud_saga_id, h.cloud_saga_id_1, h.cloud_saga_id_2]);
 
         Self {
             persistent_id: PersistentId::new(h.track_persistent_id),
@@ -4102,6 +4141,7 @@ fn apply_primary_track_numerics(track: &mut Track, num: &TrackNumerics, tz_offse
     track.bit_rate = Some(num.bit_rate);
     track.is_vbr = Some(num.is_vbr != 0);
     track.sample_rate = Some(num.sample_rate);
+    track.audio_channel_count = (num.audio_channel_count != 0).then_some(num.audio_channel_count);
     track.file_type_fourcc = num.file_type_fourcc_str();
     track.codec_fourcc = num.codec_fourcc_str();
     track.normalization = (num.normalization != 0).then_some(num.normalization);
@@ -4118,9 +4158,15 @@ fn apply_primary_track_numerics(track: &mut Track, num: &TrackNumerics, tz_offse
     track.date_added = num.date_added.to_utc_with_offset(tz_offset_seconds);
     track.date_modified = num.date_modified.to_utc_with_offset(tz_offset_seconds);
     track.date_purchased = num.date_purchased.to_utc();
+    let store_track_adam_id = first_nonzero_u64([
+        num.store_track_adam_id,
+        num.store_track_adam_id_2,
+        num.store_track_adam_id_3,
+        num.store_track_adam_id_4,
+    ]);
     if !num.date_purchased.is_zero()
         || (num.subrecord_kind == 1
-            && (num.store_track_adam_id != 0 || num.storefront_id != 0)
+            && (store_track_adam_id.is_some() || num.storefront_id != 0)
             && num.is_itunes_matched == [0, 0]
             && num.is_apple_music_catalog == 0)
     {
@@ -4145,8 +4191,11 @@ fn apply_primary_track_numerics(track: &mut Track, num: &TrackNumerics, tz_offse
     if num.subrecord_kind == 1 && num.downloaded_audio_traits != 0 {
         track.downloaded_audio_traits = AudioTraits::from_bits_retain(num.downloaded_audio_traits);
     }
-    if num.store_track_adam_id != 0 {
-        track.store_track_adam_id = Some(num.store_track_adam_id);
+    if track.cloud_saga_id.is_none() {
+        track.cloud_saga_id = first_real_saga_id([num.cloud_saga_id_1, num.cloud_saga_id_2]);
+    }
+    if let Some(id) = store_track_adam_id {
+        track.store_track_adam_id = Some(id);
     }
     if num.apple_music_store_album_id != 0 {
         track.apple_music_store_album_id = Some(num.apple_music_store_album_id);
@@ -4192,27 +4241,17 @@ fn merge_secondary_embedded_artwork(track: &mut Track, raw: i16) {
     }
 }
 
-fn apply_secondary_track_numerics(track: &mut Track, num: &TrackNumerics) {
-    apply_catalog_lyrics_state(track, num.catalog_lyrics_state);
-    if track.date_cloud_synced.is_none() {
-        track.date_cloud_synced = num.date_cloud_synced.to_utc();
+fn backfill_secondary_track_ids(track: &mut Track, num: &TrackNumerics) {
+    if track.cloud_saga_id.is_none() {
+        track.cloud_saga_id = first_real_saga_id([num.cloud_saga_id_1, num.cloud_saga_id_2]);
     }
-    if track.date_released.is_none() {
-        track.date_released = num.date_released.to_utc_release_for_year(track.year);
-    }
-    if track.date_purchased.is_none() && !num.date_purchased.is_zero() {
-        track.date_purchased = num.date_purchased.to_utc();
-        track.purchased = true;
-    }
-    if track.artwork_count.unwrap_or(0) == 0 && num.artwork_count != 0 {
-        track.artwork_count = Some(num.artwork_count);
-    }
-    merge_secondary_embedded_artwork(track, num.has_embedded_artwork);
-    if track.artwork_total_size_bytes.unwrap_or(0) == 0 && num.artwork_total_size_bytes != 0 {
-        track.artwork_total_size_bytes = Some(num.artwork_total_size_bytes);
-    }
-    if track.store_track_adam_id.is_none() && num.store_track_adam_id != 0 {
-        track.store_track_adam_id = Some(num.store_track_adam_id);
+    if track.store_track_adam_id.is_none() {
+        track.store_track_adam_id = first_nonzero_u64([
+            num.store_track_adam_id,
+            num.store_track_adam_id_2,
+            num.store_track_adam_id_3,
+            num.store_track_adam_id_4,
+        ]);
     }
     if track.apple_music_store_album_id.is_none() && num.apple_music_store_album_id != 0 {
         track.apple_music_store_album_id = Some(num.apple_music_store_album_id);
@@ -4234,6 +4273,31 @@ fn apply_secondary_track_numerics(track: &mut Track, num: &TrackNumerics) {
     if track.store_genre_id.is_none() && num.store_genre_id != 0 {
         track.store_genre_id = Some(num.store_genre_id);
     }
+}
+
+fn apply_secondary_track_numerics(track: &mut Track, num: &TrackNumerics) {
+    apply_catalog_lyrics_state(track, num.catalog_lyrics_state);
+    if track.date_cloud_synced.is_none() {
+        track.date_cloud_synced = num.date_cloud_synced.to_utc();
+    }
+    if track.date_released.is_none() {
+        track.date_released = num.date_released.to_utc_release_for_year(track.year);
+    }
+    if track.date_purchased.is_none() && !num.date_purchased.is_zero() {
+        track.date_purchased = num.date_purchased.to_utc();
+        track.purchased = true;
+    }
+    if track.artwork_count.unwrap_or(0) == 0 && num.artwork_count != 0 {
+        track.artwork_count = Some(num.artwork_count);
+    }
+    merge_secondary_embedded_artwork(track, num.has_embedded_artwork);
+    if track.artwork_total_size_bytes.unwrap_or(0) == 0 && num.artwork_total_size_bytes != 0 {
+        track.artwork_total_size_bytes = Some(num.artwork_total_size_bytes);
+    }
+    if track.audio_channel_count.is_none() && num.audio_channel_count != 0 {
+        track.audio_channel_count = Some(num.audio_channel_count);
+    }
+    backfill_secondary_track_ids(track, num);
     if num.is_itunes_matched != [0, 0] {
         track.is_itunes_matched = Some(true);
     }
@@ -4502,7 +4566,10 @@ impl Playlist {
             refresh_interval_seconds: h.refresh_interval_seconds,
             share_mode: PlaylistShareMode::from(h.cloud_share_mode),
             artwork_cache_state: h.artwork_cache_state,
-            cloud_saga_id: (h.cloud_playlist_saga_id_1 != 0).then_some(h.cloud_playlist_saga_id_1),
+            cloud_saga_id: first_nonzero_u64([
+                h.cloud_playlist_saga_id_1,
+                h.cloud_playlist_saga_id_2,
+            ]),
             author_social_profile_persistent_id: h
                 .author_social_profile_persistent_id
                 .filter(|&id| id != 0)
@@ -4781,24 +4848,26 @@ fn decode_smart_playlist(
     opts: Option<&SmartPlaylistOptions>,
     slst: Option<&SlstSection>,
 ) -> SmartPlaylistConfig {
-    let (live_updating, match_rules, match_only_checked_items, limit) = if let Some(o) = opts {
-        let lim = (o.checkbox_enable_limit != 0).then(|| SmartPlaylistLimit {
-            count: o.limit_count,
-            unit: SmartLimitUnit::from(o.limit_unit),
-            selection: SmartSelectionMethod::from((
-                o.limit_selection_method,
-                o.negate_limit_selection_method,
-            )),
-        });
-        (
-            o.checkbox_live_updating != 0,
-            o.checkbox_enable_matching_rules != 0,
-            o.checkbox_match_only_checked_items != 0,
-            lim,
-        )
-    } else {
-        (true, true, false, None)
-    };
+    let (live_updating, match_rules, match_only_checked_items, is_genius, limit) =
+        if let Some(o) = opts {
+            let lim = (o.checkbox_enable_limit != 0).then(|| SmartPlaylistLimit {
+                count: o.limit_count,
+                unit: SmartLimitUnit::from(o.limit_unit),
+                selection: SmartSelectionMethod::from((
+                    o.limit_selection_method,
+                    o.negate_limit_selection_method,
+                )),
+            });
+            (
+                o.checkbox_live_updating != 0,
+                o.checkbox_enable_matching_rules != 0,
+                o.checkbox_match_only_checked_items != 0,
+                o.is_genius != 0,
+                lim,
+            )
+        } else {
+            (true, true, false, false, None)
+        };
 
     let rule_group = slst.map(|s| decode_slst_group(s, false));
 
@@ -4806,6 +4875,7 @@ fn decode_smart_playlist(
         live_updating,
         match_rules,
         match_only_checked_items,
+        is_genius,
         limit,
         rule_group,
     }
@@ -6396,5 +6466,225 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn library_metadata_file_size_and_account_id_roles() {
+        // <= v22: primary file_size is non-zero while file_size_mirror is 0.
+        let mut hfma = crate::sections::HfmaHeader {
+            file_size: 42_000,
+            file_size_mirror: 0,
+            apple_store_account_id: 111_000,
+            ..Default::default()
+        };
+        let mut meta = library_metadata_from_header(&hfma);
+        assert_eq!(meta.file_size, 42_000);
+        assert_eq!(meta.active_account_id, Some(111_000));
+        assert_eq!(meta.cloud_library_account_id, None);
+        assert_eq!(meta.store_account_id, None);
+
+        // Fallback to file_size_mirror when primary file_size is 0, and signed-out hfma account ID.
+        hfma.file_size = 0;
+        hfma.file_size_mirror = 99_000;
+        hfma.apple_store_account_id = 0;
+        meta = library_metadata_from_header(&hfma);
+        assert_eq!(meta.file_size, 99_000);
+        assert_eq!(meta.active_account_id, None);
+
+        // plma persists cloud library owner (with _1 -> _2 fallback) and Jalisco store dsid across sign-out.
+        let mut plma_hdr = crate::sections::LibraryMasterHeader {
+            apple_store_account_id_1: 0,
+            apple_store_account_id_2: 222_000,
+            apple_store_account_id: 333_000,
+            ..Default::default()
+        };
+        apply_plma_header(&plma_hdr, &mut meta);
+        assert_eq!(meta.active_account_id, None);
+        assert_eq!(meta.cloud_library_account_id, Some(222_000));
+        assert_eq!(meta.store_account_id, Some(333_000));
+
+        // Primary apple_store_account_id_1 wins over _2 when both are non-zero.
+        plma_hdr.apple_store_account_id_1 = 222_001;
+        apply_plma_header(&plma_hdr, &mut meta);
+        assert_eq!(meta.cloud_library_account_id, Some(222_001));
+    }
+
+    #[test]
+    fn track_audio_channel_count_and_smart_playlist_is_genius() {
+        let mut t = Track::default();
+        let primary_zero = crate::sections::TrackNumerics {
+            subrecord_kind: 1,
+            audio_channel_count: 0,
+            ..Default::default()
+        };
+        let secondary_surround = crate::sections::TrackNumerics {
+            subrecord_kind: 3,
+            audio_channel_count: 6,
+            ..Default::default()
+        };
+        apply_primary_track_numerics(&mut t, &primary_zero, 0);
+        assert_eq!(t.audio_channel_count, None);
+        apply_secondary_track_numerics(&mut t, &secondary_surround);
+        assert_eq!(t.audio_channel_count, Some(6));
+
+        // Primary non-zero channel count is preserved over secondary.
+        let mut t2 = Track::default();
+        let primary_stereo = crate::sections::TrackNumerics {
+            subrecord_kind: 1,
+            audio_channel_count: 2,
+            ..Default::default()
+        };
+        apply_primary_track_numerics(&mut t2, &primary_stereo, 0);
+        apply_secondary_track_numerics(&mut t2, &secondary_surround);
+        assert_eq!(t2.audio_channel_count, Some(2));
+
+        // SmartPlaylistConfig::is_genius reflects boma 0x00CA offset 14.
+        let genius_opts = crate::sections::SmartPlaylistOptions {
+            checkbox_live_updating: 1,
+            checkbox_enable_matching_rules: 1,
+            is_genius: 1,
+            ..Default::default()
+        };
+        assert!(decode_smart_playlist(Some(&genius_opts), None).is_genius);
+        assert!(!decode_smart_playlist(None, None).is_genius);
+    }
+
+    #[test]
+    fn mirror_id_fallbacks_album_artist_and_playlist() {
+        // Album: apple_music_store_album_id -> apple_music_store_album_id_2 (both None and Some(0)).
+        let album_none = Album::from_header(
+            &crate::sections::AlbumItemHeader {
+                apple_music_store_album_id: None,
+                apple_music_store_album_id_2: Some(1_440_821_120),
+                ..Default::default()
+            },
+            0,
+        );
+        assert_eq!(album_none.apple_music_store_album_id, Some(1_440_821_120));
+
+        let album_zero = Album::from_header(
+            &crate::sections::AlbumItemHeader {
+                apple_music_store_album_id: Some(0),
+                apple_music_store_album_id_2: Some(1_440_821_121),
+                ..Default::default()
+            },
+            0,
+        );
+        assert_eq!(album_zero.apple_music_store_album_id, Some(1_440_821_121));
+
+        // Artist: apple_music_store_artist_id -> apple_music_store_artist_id_2.
+        let artist = Artist::from_header(&crate::sections::ArtistItemHeader {
+            apple_music_store_artist_id: 0,
+            apple_music_store_artist_id_2: 900_001,
+            ..Default::default()
+        });
+        assert_eq!(artist.apple_music_store_artist_id, Some(900_001));
+
+        // Playlist: cloud_playlist_saga_id_1 -> cloud_playlist_saga_id_2, never truncated _3.
+        let pl_mirror = Playlist::from_header(
+            &crate::sections::PlaylistItemHeader {
+                cloud_playlist_saga_id_1: 0,
+                cloud_playlist_saga_id_2: 0x0001_0000_0F43_650D,
+                cloud_playlist_saga_id_3: 0x0F43_650D,
+                ..Default::default()
+            },
+            0,
+        );
+        assert_eq!(pl_mirror.cloud_saga_id, Some(0x0001_0000_0F43_650D));
+
+        let pl_only_u32 = Playlist::from_header(
+            &crate::sections::PlaylistItemHeader {
+                cloud_playlist_saga_id_1: 0,
+                cloud_playlist_saga_id_2: 0,
+                cloud_playlist_saga_id_3: 0x0F43_650D,
+                ..Default::default()
+            },
+            0,
+        );
+        assert_eq!(pl_only_u32.cloud_saga_id, None);
+    }
+
+    #[test]
+    fn mirror_id_fallbacks_track_saga_and_adam_id() {
+        // Track cloud_saga_id fallback chain filters both 0 and -3 sentinel at every slot.
+        let sentinel = CLOUD_CATALOG_SAGA_SENTINEL;
+        let t_itma_1 = Track::from_header(&crate::sections::TrackItemHeader {
+            cloud_saga_id: sentinel,
+            cloud_saga_id_1: 2112,
+            cloud_saga_id_2: 9999,
+            ..Default::default()
+        });
+        assert_eq!(t_itma_1.cloud_saga_id, Some(2112));
+
+        let t_itma_2 = Track::from_header(&crate::sections::TrackItemHeader {
+            cloud_saga_id: 0,
+            cloud_saga_id_1: sentinel,
+            cloud_saga_id_2: 1981,
+            ..Default::default()
+        });
+        assert_eq!(t_itma_2.cloud_saga_id, Some(1981));
+
+        // Primary TrackNumerics cloud_saga_id_1 -> _2 fallback.
+        let mut t_primary_num = Track::default();
+        apply_primary_track_numerics(
+            &mut t_primary_num,
+            &crate::sections::TrackNumerics {
+                subrecord_kind: 1,
+                cloud_saga_id_1: sentinel,
+                cloud_saga_id_2: 1976_2112,
+                ..Default::default()
+            },
+            0,
+        );
+        assert_eq!(t_primary_num.cloud_saga_id, Some(1976_2112));
+
+        // All header and primary TrackNumerics saga slots are 0 or sentinel -> backfill from secondary.
+        let mut t_num_fallback = Track::from_header(&crate::sections::TrackItemHeader {
+            cloud_saga_id: sentinel,
+            cloud_saga_id_1: sentinel,
+            cloud_saga_id_2: 0,
+            ..Default::default()
+        });
+        assert_eq!(t_num_fallback.cloud_saga_id, None);
+        apply_primary_track_numerics(
+            &mut t_num_fallback,
+            &crate::sections::TrackNumerics {
+                subrecord_kind: 1,
+                cloud_saga_id_1: sentinel,
+                cloud_saga_id_2: 0,
+                store_track_adam_id: 0,
+                store_track_adam_id_2: 0,
+                store_track_adam_id_3: 1_440_821_123,
+                store_track_adam_id_4: 1_440_821_124,
+                ..Default::default()
+            },
+            0,
+        );
+        assert_eq!(t_num_fallback.cloud_saga_id, None);
+        assert_eq!(t_num_fallback.store_track_adam_id, Some(1_440_821_123));
+        assert!(t_num_fallback.purchased);
+
+        apply_secondary_track_numerics(
+            &mut t_num_fallback,
+            &crate::sections::TrackNumerics {
+                subrecord_kind: 3,
+                cloud_saga_id_1: sentinel,
+                cloud_saga_id_2: 1981_2112,
+                ..Default::default()
+            },
+        );
+        assert_eq!(t_num_fallback.cloud_saga_id, Some(1981_2112));
+
+        // Secondary TrackNumerics store_track_adam_id fallback through _4.
+        let mut t_adam4 = Track::default();
+        apply_primary_track_numerics(&mut t_adam4, &crate::sections::TrackNumerics::default(), 0);
+        apply_secondary_track_numerics(
+            &mut t_adam4,
+            &crate::sections::TrackNumerics {
+                store_track_adam_id_4: 1_440_821_124,
+                ..Default::default()
+            },
+        );
+        assert_eq!(t_adam4.store_track_adam_id, Some(1_440_821_124));
     }
 }

@@ -993,8 +993,8 @@ fn print_playlist_details(lib: &Library, pl: &Playlist) {
     }
     if let Some(sp) = &pl.smart_playlist {
         println!(
-            "\nSmart Playlist Config : live_updating={}, match_rules={}, only_checked={}",
-            sp.live_updating, sp.match_rules, sp.match_only_checked_items
+            "\nSmart Playlist Config : live_updating={}, match_rules={}, only_checked={}, is_genius={}",
+            sp.live_updating, sp.match_rules, sp.match_only_checked_items, sp.is_genius
         );
         if let Some(lim) = &sp.limit {
             println!(

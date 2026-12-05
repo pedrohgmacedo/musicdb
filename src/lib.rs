@@ -821,7 +821,11 @@ mod tests {
             AppleTimestamp::new(3_800_000_000).to_utc()
         );
 
-        assert_eq!(lib.metadata.apple_store_account_id, None);
+        assert_eq!(lib.metadata.file_size, parsed_raw.outer_header.file_size);
+        assert!(lib.metadata.file_size > 0);
+        assert_eq!(lib.metadata.active_account_id, None);
+        assert_eq!(lib.metadata.cloud_library_account_id, Some(2112));
+        assert_eq!(lib.metadata.store_account_id, Some(2112));
         assert_eq!(
             lib.metadata.cloud_library_state,
             Some(CloudLibraryState::Enabled)
@@ -864,6 +868,7 @@ mod tests {
         let t = &lib.tracks[0];
         assert_eq!(t.title.as_deref(), Some("Tom Sawyer"));
         assert_eq!(t.genre.as_deref(), Some("Progressive Rock"));
+        assert_eq!(t.audio_channel_count, Some(2));
         assert_eq!(t.file_type_fourcc.as_deref(), Some("M4A "));
         assert_eq!(t.codec_fourcc.as_deref(), Some("mp4a"));
         assert!(t.has_been_played);

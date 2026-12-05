@@ -518,12 +518,16 @@ impl EntitySchemas {
 // Exhaustive single-source entity and sub-struct visitors
 // ---------------------------------------------------------------------------
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive LibraryMetadata column projection"
+)]
 fn visit_library_metadata<S: ColumnSink>(m: &LibraryMetadata, s: &mut S) -> Result<()> {
     let LibraryMetadata {
         persistent_id,
         itunes_persistent_id,
         revision_hash,
-        file_size_mirror,
+        file_size,
         app_version,
         format_major_version,
         format_minor_version,
@@ -533,7 +537,9 @@ fn visit_library_metadata<S: ColumnSink>(m: &LibraryMetadata, s: &mut S) -> Resu
         declared_artist_count,
         declared_playlist_count,
         timezone_offset_seconds,
-        apple_store_account_id,
+        active_account_id,
+        cloud_library_account_id,
+        store_account_id,
         date_modified,
         cloud_library_state,
         date_cloud_synced,
@@ -557,7 +563,7 @@ fn visit_library_metadata<S: ColumnSink>(m: &LibraryMetadata, s: &mut S) -> Resu
     s.primary_key("persistent_id", persistent_id)?;
     s.col("itunes_persistent_id", itunes_persistent_id)?;
     s.col("revision_hash", revision_hash)?;
-    s.col("file_size_mirror", file_size_mirror)?;
+    s.col("file_size", file_size)?;
     s.col("app_version", app_version)?;
     s.col("format_major_version", format_major_version)?;
     s.col("format_minor_version", format_minor_version)?;
@@ -567,7 +573,9 @@ fn visit_library_metadata<S: ColumnSink>(m: &LibraryMetadata, s: &mut S) -> Resu
     s.col("declared_artist_count", declared_artist_count)?;
     s.col("declared_playlist_count", declared_playlist_count)?;
     s.col("timezone_offset_seconds", timezone_offset_seconds)?;
-    s.col("apple_store_account_id", apple_store_account_id)?;
+    s.col("active_account_id", active_account_id)?;
+    s.col("cloud_library_account_id", cloud_library_account_id)?;
+    s.col("store_account_id", store_account_id)?;
     s.col("date_modified_utc", date_modified)?;
     s.opt_enum_pair(
         "cloud_library_state",
@@ -798,6 +806,7 @@ fn visit_track<S: ColumnSink>(t: &Track, s: &mut S) -> Result<()> {
         bit_rate,
         is_vbr,
         sample_rate,
+        audio_channel_count,
         file_type_fourcc,
         codec_fourcc,
         video_info,
@@ -923,6 +932,7 @@ fn visit_track<S: ColumnSink>(t: &Track, s: &mut S) -> Result<()> {
     s.col("bit_rate", bit_rate)?;
     s.col("is_vbr", is_vbr)?;
     s.col("sample_rate", sample_rate)?;
+    s.col("audio_channel_count", audio_channel_count)?;
     s.col("file_type_fourcc", file_type_fourcc)?;
     s.col("codec_fourcc", codec_fourcc)?;
     visit_opt(video_info.as_ref(), s, visit_video_info)?;
@@ -1065,6 +1075,7 @@ fn visit_smart_playlist_config<S: ColumnSink>(sp: &SmartPlaylistConfig, s: &mut 
         live_updating,
         match_rules,
         match_only_checked_items,
+        is_genius,
         limit,
         rule_group,
     } = sp;
@@ -1072,6 +1083,7 @@ fn visit_smart_playlist_config<S: ColumnSink>(sp: &SmartPlaylistConfig, s: &mut 
     s.col("smart_live_updating", live_updating)?;
     s.col("smart_match_rules", match_rules)?;
     s.col("smart_match_only_checked_items", match_only_checked_items)?;
+    s.col("smart_is_genius", is_genius)?;
     visit_opt(limit.as_ref(), s, visit_smart_playlist_limit)?;
     let conjunction = rule_group.as_ref().map(|g| DisplayCell(g.conjunction));
     s.col("smart_conjunction", &conjunction)?;
@@ -1633,6 +1645,7 @@ mod tests {
             year: 1981,
             duration_ms: Some(274_000),
             sample_rate: Some(44_100.0),
+            audio_channel_count: Some(6),
             video_info: Some(TrackVideoInfo {
                 width: 1920,
                 height: 1080,
@@ -1734,6 +1747,7 @@ mod tests {
                     live_updating: true,
                     match_rules: true,
                     match_only_checked_items: false,
+                    is_genius: true,
                     limit: Some(SmartPlaylistLimit {
                         count: 25,
                         unit: SmartLimitUnit::Items,
@@ -1763,7 +1777,11 @@ mod tests {
         let mut lib = Library::default();
         lib.metadata = LibraryMetadata {
             persistent_id: PersistentId(0x1111_2222_3333_4444),
+            file_size: 211_200,
             app_version: "1.6.0.151".to_owned(),
+            active_account_id: Some(1_000_001),
+            cloud_library_account_id: Some(1_000_002),
+            store_account_id: Some(1_000_003),
             cloud_library_state: Some(CloudLibraryState::Enabled),
             songs_view_preferences: Some(PlaylistViewPreferences {
                 view_as: Some("Songs".to_owned()),
@@ -1819,6 +1837,7 @@ mod tests {
         suggestion_text: String,
         suggestion_local: i64,
         sample_rate: f64,
+        audio_channel_count: Option<i64>,
         saga_id: i64,
         video_width: Option<i64>,
         equalizer_preset_id: Option<i64>,
@@ -1843,7 +1862,8 @@ mod tests {
                         content_advisory_raw, content_advisory,
                         media_type_raw, media_type,
                         suggestion_flag_raw, suggestion_flag, suggestion_locally_modified,
-                        sample_rate, cloud_saga_id, video_width, equalizer_preset_id
+                        sample_rate, audio_channel_count, cloud_saga_id, video_width,
+                        equalizer_preset_id
                  FROM tracks WHERE persistent_id = 'DD00000000000001'",
                 [],
                 |r| {
@@ -1860,9 +1880,10 @@ mod tests {
                         suggestion_text: r.get(9)?,
                         suggestion_local: r.get(10)?,
                         sample_rate: r.get(11)?,
-                        saga_id: r.get(12)?,
-                        video_width: r.get(13)?,
-                        equalizer_preset_id: r.get(14)?,
+                        audio_channel_count: r.get(12)?,
+                        saga_id: r.get(13)?,
+                        video_width: r.get(14)?,
+                        equalizer_preset_id: r.get(15)?,
                     })
                 },
             )
@@ -1886,6 +1907,7 @@ mod tests {
         assert_eq!(row.suggestion_text, "Favorite");
         assert_eq!(row.suggestion_local, 1);
         assert!((row.sample_rate - 44_100.0).abs() < f64::EPSILON);
+        assert_eq!(row.audio_channel_count, Some(6));
         assert_eq!(row.saga_id, -3);
         assert_eq!(row.video_width, Some(1920));
         assert_eq!(row.equalizer_preset_id, Some(116));
@@ -1899,6 +1921,42 @@ mod tests {
             )
             .expect("query nullable track sub-structs");
         assert_eq!((vid_w, eq_raw, extra), (None, None, None));
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct SmartPlaylistCheckRow {
+        system_kind_raw: i64,
+        system_kind: String,
+        share_mode_raw: i64,
+        share_mode: String,
+        suggestion_flag_raw: i64,
+        smart_is_genius: Option<i64>,
+        smart_limit_count: Option<i64>,
+        view_as: Option<String>,
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct StandardPlaylistOptsRow {
+        smart_live_updating: Option<i64>,
+        smart_is_genius: Option<i64>,
+        smart_playlist_json: Option<String>,
+        view_as: Option<String>,
+        view_preferences_json: Option<String>,
+    }
+
+    fn assert_library_metadata_columns(conn: &Connection) {
+        let meta_row: (i64, Option<i64>, Option<i64>, Option<i64>) = conn
+            .query_row(
+                "SELECT file_size, active_account_id, cloud_library_account_id, store_account_id
+                 FROM library_metadata",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .expect("query library_metadata file_size and account IDs");
+        assert_eq!(
+            meta_row,
+            (211_200, Some(1_000_001), Some(1_000_002), Some(1_000_003))
+        );
     }
 
     fn assert_album_artist_and_playlist_columns(conn: &Connection) {
@@ -1920,47 +1978,67 @@ mod tests {
             .expect("query artist suggestion_flag");
         assert_eq!(artist_sf, (3, "SuggestLess".to_owned()));
 
-        let smart_row: (i64, String, i64, String, i64, Option<i64>, Option<String>) = conn
+        let smart_row = conn
             .query_row(
                 "SELECT system_kind_raw, system_kind, share_mode_raw, share_mode,
-                        suggestion_flag_raw, smart_limit_count, view_as
+                        suggestion_flag_raw, smart_is_genius, smart_limit_count, view_as
                  FROM playlists WHERE persistent_id = 'CC00000000000003'",
                 [],
                 |r| {
-                    Ok((
-                        r.get(0)?,
-                        r.get(1)?,
-                        r.get(2)?,
-                        r.get(3)?,
-                        r.get(4)?,
-                        r.get(5)?,
-                        r.get(6)?,
-                    ))
+                    Ok(SmartPlaylistCheckRow {
+                        system_kind_raw: r.get(0)?,
+                        system_kind: r.get(1)?,
+                        share_mode_raw: r.get(2)?,
+                        share_mode: r.get(3)?,
+                        suggestion_flag_raw: r.get(4)?,
+                        smart_is_genius: r.get(5)?,
+                        smart_limit_count: r.get(6)?,
+                        view_as: r.get(7)?,
+                    })
                 },
             )
             .expect("query smart playlist");
         assert_eq!(
             smart_row,
-            (
-                0,
-                "None".to_owned(),
-                i64::from(PlaylistShareMode::PublicShared.raw()),
-                "PublicShared".to_owned(),
-                2,
-                Some(25),
-                Some("Playlist".to_owned()),
-            )
+            SmartPlaylistCheckRow {
+                system_kind_raw: 0,
+                system_kind: "None".to_owned(),
+                share_mode_raw: i64::from(PlaylistShareMode::PublicShared.raw()),
+                share_mode: "PublicShared".to_owned(),
+                suggestion_flag_raw: 2,
+                smart_is_genius: Some(1),
+                smart_limit_count: Some(25),
+                view_as: Some("Playlist".to_owned()),
+            }
         );
 
-        let std_opts: (Option<i64>, Option<String>, Option<String>, Option<String>) = conn
+        let std_opts = conn
             .query_row(
-                "SELECT smart_live_updating, smart_playlist_json, view_as, view_preferences_json
+                "SELECT smart_live_updating, smart_is_genius, smart_playlist_json, view_as,
+                        view_preferences_json
                  FROM playlists WHERE persistent_id = 'CC00000000000004'",
                 [],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                |r| {
+                    Ok(StandardPlaylistOptsRow {
+                        smart_live_updating: r.get(0)?,
+                        smart_is_genius: r.get(1)?,
+                        smart_playlist_json: r.get(2)?,
+                        view_as: r.get(3)?,
+                        view_preferences_json: r.get(4)?,
+                    })
+                },
             )
             .expect("query standard playlist optional cols");
-        assert_eq!(std_opts, (None, None, None, None));
+        assert_eq!(
+            std_opts,
+            StandardPlaylistOptsRow {
+                smart_live_updating: None,
+                smart_is_genius: None,
+                smart_playlist_json: None,
+                view_as: None,
+                view_preferences_json: None,
+            }
+        );
     }
 
     fn assert_views(conn: &Connection) {
@@ -2095,6 +2173,7 @@ mod tests {
             );
         }
 
+        assert_library_metadata_columns(&conn);
         assert_track_columns(&conn);
         assert_album_artist_and_playlist_columns(&conn);
         assert_views(&conn);
