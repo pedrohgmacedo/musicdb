@@ -1460,7 +1460,7 @@ pub struct SmartPlaylistConfig {
 
 /// Maximum item, duration, or storage size limit on a [`SmartPlaylistConfig`].
 #[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SmartPlaylistLimit {
     /// Maximum count in units of [`Self::unit`].
