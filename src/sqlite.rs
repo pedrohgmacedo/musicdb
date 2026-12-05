@@ -12,9 +12,10 @@ use serde::Serialize;
 
 use crate::error::{MusicDbError, Result};
 use crate::model::{
-    Album, Artist, EqualizerPreset, Library, LibraryMetadata, PendingCloudDeletion, PersistentId,
-    Playlist, PlaylistViewPreferences, SmartCondition, SmartPlaylistConfig, SmartPlaylistLimit,
-    SmartRuleGroup, SmartRuleNode, SocialProfile, Track, TrackSortModes, TrackVideoInfo,
+    Album, Artist, ArtworkCacheInfo, EqualizerPreset, Library, LibraryMetadata,
+    PendingCloudDeletion, PersistentId, Playlist, PlaylistViewPreferences, SmartCondition,
+    SmartPlaylistConfig, SmartPlaylistLimit, SmartRuleGroup, SmartRuleNode, SocialProfile, Track,
+    TrackDrmInfo, TrackGaplessInfo, TrackSortModes, TrackVideoInfo,
 };
 
 /// Current exported SQLite schema revision written to `PRAGMA user_version`.
@@ -689,6 +690,7 @@ fn visit_artist<S: ColumnSink>(a: &Artist, s: &mut S) -> Result<()> {
         date_cloud_synced,
         apple_music_store_artist_id,
         artwork_uuid,
+        artwork_cache,
         artwork_url,
     } = a;
 
@@ -707,7 +709,53 @@ fn visit_artist<S: ColumnSink>(a: &Artist, s: &mut S) -> Result<()> {
     s.col("date_cloud_synced_utc", date_cloud_synced)?;
     s.col("apple_music_store_artist_id", apple_music_store_artist_id)?;
     s.col("artwork_uuid", artwork_uuid)?;
+    visit_opt(artwork_cache.as_ref(), s, visit_artwork_cache)?;
     s.col("artwork_url", artwork_url)?;
+    Ok(())
+}
+
+fn visit_artwork_cache<S: ColumnSink>(ac: &ArtworkCacheInfo, s: &mut S) -> Result<()> {
+    let ArtworkCacheInfo {
+        source_kind,
+        cache_state,
+        size_kind,
+        image_format,
+    } = ac;
+
+    s.col("artwork_source_kind", source_kind)?;
+    s.col("artwork_cache_state", cache_state)?;
+    s.col("artwork_size_kind", size_kind)?;
+    s.enum_pair("artwork_image_format", image_format.raw(), *image_format)?;
+    Ok(())
+}
+
+fn visit_track_gapless<S: ColumnSink>(g: &TrackGaplessInfo, s: &mut S) -> Result<()> {
+    let TrackGaplessInfo {
+        encoder_delay,
+        encoder_padding,
+        flags,
+        total_samples,
+        last_eight_frames_offset,
+    } = g;
+
+    s.col("gapless_encoder_delay", encoder_delay)?;
+    s.col("gapless_encoder_padding", encoder_padding)?;
+    s.col("gapless_playback_flags", flags)?;
+    s.col("gapless_total_samples", total_samples)?;
+    s.col("gapless_last_eight_frames_offset", last_eight_frames_offset)?;
+    Ok(())
+}
+
+fn visit_track_drm<S: ColumnSink>(d: &TrackDrmInfo, s: &mut S) -> Result<()> {
+    let TrackDrmInfo {
+        account_id,
+        platform,
+        version_restrictions,
+    } = d;
+
+    s.col("drm_account_id", account_id)?;
+    s.col("drm_platform", platform)?;
+    s.col("drm_version_restrictions", version_restrictions)?;
     Ok(())
 }
 
@@ -768,7 +816,7 @@ fn visit_equalizer_preset<S: ColumnSink>(eq: &EqualizerPreset, s: &mut S) -> Res
 
 #[expect(
     clippy::too_many_lines,
-    reason = "single-source exhaustive 146-column SQLite projection for Track"
+    reason = "single-source exhaustive 154-column SQLite projection for Track"
 )]
 fn visit_track<S: ColumnSink>(t: &Track, s: &mut S) -> Result<()> {
     let stars = t.stars();
@@ -812,10 +860,7 @@ fn visit_track<S: ColumnSink>(t: &Track, s: &mut S) -> Result<()> {
         video_info,
         volume_adjustment,
         normalization,
-        gapless_encoder_delay,
-        gapless_encoder_padding,
-        gapless_total_samples,
-        gapless_last_eight_frames_offset,
+        gapless,
         equalizer_preset,
         star_rating,
         suggestion_flag,
@@ -845,7 +890,7 @@ fn visit_track<S: ColumnSink>(t: &Track, s: &mut S) -> Result<()> {
         audio_traits,
         downloaded_audio_traits,
         purchaser_account_id,
-        drm_account_id,
+        drm,
         cloud_saga_id,
         store_track_adam_id,
         apple_music_store_album_id,
@@ -889,6 +934,7 @@ fn visit_track<S: ColumnSink>(t: &Track, s: &mut S) -> Result<()> {
         album_persistent_id,
         artist_persistent_id,
         artwork_uuid,
+        artwork_cache,
         artwork_count,
         embedded_artwork,
         artwork_total_size_bytes,
@@ -938,13 +984,7 @@ fn visit_track<S: ColumnSink>(t: &Track, s: &mut S) -> Result<()> {
     visit_opt(video_info.as_ref(), s, visit_video_info)?;
     s.col("volume_adjustment", volume_adjustment)?;
     s.col("normalization", normalization)?;
-    s.col("gapless_encoder_delay", gapless_encoder_delay)?;
-    s.col("gapless_encoder_padding", gapless_encoder_padding)?;
-    s.col("gapless_total_samples", gapless_total_samples)?;
-    s.col(
-        "gapless_last_eight_frames_offset",
-        gapless_last_eight_frames_offset,
-    )?;
+    visit_opt(gapless.as_ref(), s, visit_track_gapless)?;
     visit_opt(equalizer_preset.as_ref(), s, visit_equalizer_preset)?;
     s.col("star_rating", star_rating)?;
     s.col("stars", &stars)?;
@@ -982,7 +1022,7 @@ fn visit_track<S: ColumnSink>(t: &Track, s: &mut S) -> Result<()> {
         *downloaded_audio_traits,
     )?;
     s.col("purchaser_account_id", purchaser_account_id)?;
-    s.col("drm_account_id", drm_account_id)?;
+    visit_opt(drm.as_ref(), s, visit_track_drm)?;
     s.col("cloud_saga_id", cloud_saga_id)?;
     s.col("store_track_adam_id", store_track_adam_id)?;
     s.col("apple_music_store_album_id", apple_music_store_album_id)?;
@@ -1043,6 +1083,7 @@ fn visit_track<S: ColumnSink>(t: &Track, s: &mut S) -> Result<()> {
     s.col("album_persistent_id", album_persistent_id)?;
     s.col("artist_persistent_id", artist_persistent_id)?;
     s.col("artwork_uuid", artwork_uuid)?;
+    visit_opt(artwork_cache.as_ref(), s, visit_artwork_cache)?;
     s.col("artwork_count", artwork_count)?;
     s.opt_enum_pair("embedded_artwork", embedded_artwork.map(|k| (k.raw(), k)))?;
     s.col("artwork_total_size_bytes", artwork_total_size_bytes)?;
@@ -1113,7 +1154,7 @@ fn visit_playlist_view_preferences<S: ColumnSink>(
 
 #[expect(
     clippy::too_many_lines,
-    reason = "single-source exhaustive 56-column SQLite projection for Playlist"
+    reason = "single-source exhaustive 60-column SQLite projection for Playlist"
 )]
 fn visit_playlist<S: ColumnSink>(p: &Playlist, s: &mut S) -> Result<()> {
     let Playlist {
@@ -1140,7 +1181,6 @@ fn visit_playlist<S: ColumnSink>(p: &Playlist, s: &mut S) -> Result<()> {
         true_play_count,
         refresh_interval_seconds,
         share_mode,
-        artwork_cache_state,
         cloud_saga_id,
         universal_library_id,
         cloud_uuid,
@@ -1157,6 +1197,7 @@ fn visit_playlist<S: ColumnSink>(p: &Playlist, s: &mut S) -> Result<()> {
         cover_artwork_recipe,
         group_sort_key,
         artwork_uuid,
+        artwork_cache,
         declared_track_count,
         track_persistent_ids,
         child_playlist_persistent_ids,
@@ -1194,7 +1235,6 @@ fn visit_playlist<S: ColumnSink>(p: &Playlist, s: &mut S) -> Result<()> {
     s.col("true_play_count", true_play_count)?;
     s.col("refresh_interval_seconds", refresh_interval_seconds)?;
     s.enum_pair("share_mode", share_mode.raw(), *share_mode)?;
-    s.col("artwork_cache_state", artwork_cache_state)?;
     s.col("cloud_saga_id", cloud_saga_id)?;
     s.col("universal_library_id", universal_library_id)?;
     s.col("cloud_uuid", cloud_uuid)?;
@@ -1214,6 +1254,7 @@ fn visit_playlist<S: ColumnSink>(p: &Playlist, s: &mut S) -> Result<()> {
     s.col("cover_artwork_recipe", cover_artwork_recipe)?;
     s.col("group_sort_key", group_sort_key)?;
     s.col("artwork_uuid", artwork_uuid)?;
+    visit_opt(artwork_cache.as_ref(), s, visit_artwork_cache)?;
     s.col("declared_track_count", declared_track_count)?;
     visit_opt(smart_playlist.as_ref(), s, visit_smart_playlist_config)?;
     visit_opt(
@@ -1233,6 +1274,7 @@ fn visit_social_profile<S: ColumnSink>(sp: &SocialProfile, s: &mut S) -> Result<
         avatar_id,
         avatar_url,
         artwork_uuid,
+        artwork_cache,
     } = sp;
 
     s.primary_key("persistent_id", persistent_id)?;
@@ -1242,6 +1284,7 @@ fn visit_social_profile<S: ColumnSink>(sp: &SocialProfile, s: &mut S) -> Result<
     s.col("avatar_id", avatar_id)?;
     s.col("avatar_url", avatar_url)?;
     s.col("artwork_uuid", artwork_uuid)?;
+    visit_opt(artwork_cache.as_ref(), s, visit_artwork_cache)?;
     Ok(())
 }
 
@@ -1656,12 +1699,24 @@ mod tests {
                 frame_rate_milli: 29_970,
                 color_bit_depth: 24,
             }),
+            gapless: Some(TrackGaplessInfo {
+                encoder_delay: 2112,
+                encoder_padding: 576,
+                flags: 1,
+                total_samples: 10_804_500,
+                last_eight_frames_offset: 4096,
+            }),
             equalizer_preset: Some(EqualizerPreset::from("#!#116#!#")),
             star_rating: 100,
             suggestion_flag: SuggestionFlag::Favorite,
             suggestion_locally_modified: true,
             audio_traits: AudioTraits::LOSSLESS | AudioTraits::SPATIAL_AUDIO,
             downloaded_audio_traits: AudioTraits::LOSSLESS,
+            drm: Some(TrackDrmInfo {
+                account_id: Some(2112_1981),
+                platform: 1,
+                version_restrictions: 0x0701_0100,
+            }),
             cloud_saga_id: Some(0xFFFF_FFFF_FFFF_FFFD),
             downloaded_state: DownloadedStatus::DownloadedLocal,
             cloud_status: CloudStatus::Matched,
@@ -1669,6 +1724,12 @@ mod tests {
             media_type: MediaKind::Music,
             album_persistent_id: Some(ALBUM_PID),
             artist_persistent_id: Some(ARTIST_PID),
+            artwork_cache: Some(ArtworkCacheInfo {
+                source_kind: 12,
+                cache_state: 8,
+                size_kind: 1,
+                image_format: crate::model::ArtworkImageFormat::Jpeg,
+            }),
             embedded_artwork: Some(EmbeddedArtworkKind::Embedded),
             extra_strings,
             ..Track::default()
@@ -1742,6 +1803,12 @@ mod tests {
                 suggestion_locally_modified: true,
                 share_mode: PlaylistShareMode::PublicShared,
                 author_social_profile_persistent_id: Some(SOCIAL_PID),
+                artwork_cache: Some(ArtworkCacheInfo {
+                    source_kind: 60,
+                    cache_state: 8,
+                    size_kind: 1,
+                    image_format: crate::model::ArtworkImageFormat::Png,
+                }),
                 track_persistent_ids: vec![TRACK1_PID, TRACK2_PID],
                 smart_playlist: Some(SmartPlaylistConfig {
                     live_updating: true,
@@ -1806,6 +1873,12 @@ mod tests {
             persistent_id: ARTIST_PID,
             name: Some("Rush".to_owned()),
             suggestion_flag: SuggestionFlag::SuggestLess,
+            artwork_cache: Some(ArtworkCacheInfo {
+                source_kind: 45,
+                cache_state: 5,
+                size_kind: 1,
+                image_format: crate::model::ArtworkImageFormat::Jpeg,
+            }),
             ..Artist::default()
         }];
         lib.tracks = build_rush_tracks();
@@ -1813,6 +1886,12 @@ mod tests {
         lib.social_profiles = vec![SocialProfile {
             persistent_id: SOCIAL_PID,
             name: Some("Geddy Lee".to_owned()),
+            artwork_cache: Some(ArtworkCacheInfo {
+                source_kind: 70,
+                cache_state: 5,
+                size_kind: 1,
+                image_format: crate::model::ArtworkImageFormat::Jpeg,
+            }),
             ..SocialProfile::default()
         }];
         lib.pending_cloud_deletions = vec![PendingCloudDeletion {
@@ -1921,6 +2000,159 @@ mod tests {
             )
             .expect("query nullable track sub-structs");
         assert_eq!((vid_w, eq_raw, extra), (None, None, None));
+
+        assert_track_gapless_and_drm_columns(conn);
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct TrackGaplessDrmRow {
+        encoder_delay: Option<i64>,
+        encoder_padding: Option<i64>,
+        playback_flags: Option<i64>,
+        total_samples: Option<i64>,
+        last_eight_frames_offset: Option<i64>,
+        drm_account_id: Option<i64>,
+        drm_platform: Option<i64>,
+        drm_version_restrictions: Option<i64>,
+    }
+
+    fn assert_track_gapless_and_drm_columns(conn: &Connection) {
+        let query = "SELECT gapless_encoder_delay, gapless_encoder_padding, gapless_playback_flags,
+                            gapless_total_samples, gapless_last_eight_frames_offset,
+                            drm_account_id, drm_platform, drm_version_restrictions
+                     FROM tracks WHERE persistent_id = ?1";
+        let read_row = |pid: &str| {
+            conn.query_row(query, [pid], |r| {
+                Ok(TrackGaplessDrmRow {
+                    encoder_delay: r.get(0)?,
+                    encoder_padding: r.get(1)?,
+                    playback_flags: r.get(2)?,
+                    total_samples: r.get(3)?,
+                    last_eight_frames_offset: r.get(4)?,
+                    drm_account_id: r.get(5)?,
+                    drm_platform: r.get(6)?,
+                    drm_version_restrictions: r.get(7)?,
+                })
+            })
+            .expect("query gapless and drm columns")
+        };
+
+        assert_eq!(
+            read_row("DD00000000000001"),
+            TrackGaplessDrmRow {
+                encoder_delay: Some(2112),
+                encoder_padding: Some(576),
+                playback_flags: Some(1),
+                total_samples: Some(10_804_500),
+                last_eight_frames_offset: Some(4096),
+                drm_account_id: Some(2112_1981),
+                drm_platform: Some(1),
+                drm_version_restrictions: Some(0x0701_0100),
+            }
+        );
+        assert_eq!(
+            read_row("DD00000000000002"),
+            TrackGaplessDrmRow {
+                encoder_delay: None,
+                encoder_padding: None,
+                playback_flags: None,
+                total_samples: None,
+                last_eight_frames_offset: None,
+                drm_account_id: None,
+                drm_platform: None,
+                drm_version_restrictions: None,
+            }
+        );
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct ArtworkCacheRow {
+        source_kind: Option<i64>,
+        cache_state: Option<i64>,
+        size_kind: Option<i64>,
+        image_format_raw: Option<i64>,
+        image_format: Option<String>,
+    }
+
+    fn assert_artwork_cache_columns(conn: &Connection) {
+        let query_cache = |table: &str, pid: &str| {
+            let sql = format!(
+                "SELECT artwork_source_kind, artwork_cache_state, artwork_size_kind,
+                        artwork_image_format_raw, artwork_image_format
+                 FROM {table} WHERE persistent_id = ?1"
+            );
+            conn.query_row(&sql, [pid], |r| {
+                Ok(ArtworkCacheRow {
+                    source_kind: r.get(0)?,
+                    cache_state: r.get(1)?,
+                    size_kind: r.get(2)?,
+                    image_format_raw: r.get(3)?,
+                    image_format: r.get(4)?,
+                })
+            })
+            .expect("query artwork_cache columns")
+        };
+
+        assert_eq!(
+            query_cache("tracks", "DD00000000000001"),
+            ArtworkCacheRow {
+                source_kind: Some(12),
+                cache_state: Some(8),
+                size_kind: Some(1),
+                image_format_raw: Some(1),
+                image_format: Some("Jpeg".to_owned()),
+            }
+        );
+        assert_eq!(
+            query_cache("tracks", "DD00000000000002"),
+            ArtworkCacheRow {
+                source_kind: None,
+                cache_state: None,
+                size_kind: None,
+                image_format_raw: None,
+                image_format: None,
+            }
+        );
+        assert_eq!(
+            query_cache("artists", "BB00000000002112"),
+            ArtworkCacheRow {
+                source_kind: Some(45),
+                cache_state: Some(5),
+                size_kind: Some(1),
+                image_format_raw: Some(1),
+                image_format: Some("Jpeg".to_owned()),
+            }
+        );
+        assert_eq!(
+            query_cache("playlists", "CC00000000000003"),
+            ArtworkCacheRow {
+                source_kind: Some(60),
+                cache_state: Some(8),
+                size_kind: Some(1),
+                image_format_raw: Some(2),
+                image_format: Some("Png".to_owned()),
+            }
+        );
+        assert_eq!(
+            query_cache("playlists", "CC00000000000004"),
+            ArtworkCacheRow {
+                source_kind: None,
+                cache_state: None,
+                size_kind: None,
+                image_format_raw: None,
+                image_format: None,
+            }
+        );
+        assert_eq!(
+            query_cache("social_profiles", "EE00000000002112"),
+            ArtworkCacheRow {
+                source_kind: Some(70),
+                cache_state: Some(5),
+                size_kind: Some(1),
+                image_format_raw: Some(1),
+                image_format: Some("Jpeg".to_owned()),
+            }
+        );
     }
 
     #[derive(Debug, PartialEq, Eq)]
@@ -2175,6 +2407,7 @@ mod tests {
 
         assert_library_metadata_columns(&conn);
         assert_track_columns(&conn);
+        assert_artwork_cache_columns(&conn);
         assert_album_artist_and_playlist_columns(&conn);
         assert_views(&conn);
         assert_smart_rules(&conn);

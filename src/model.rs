@@ -16,8 +16,8 @@ use crate::sections::{
     AlbumItem, AlbumItemHeader, AppleTimestamp, ArtistItem, ArtistItemHeader, BomaPayload,
     BomaSection, BomaSubtype, CloudDeletionItem, HfmaHeader, HsmaChild, LibraryMasterHeader,
     LibraryMasterSection, PlaylistItem, PlaylistItemHeader, RawLibraryFile, SlstSection,
-    SmartPlaylistOptions, SmartPlaylistRule, SmartRuleChild, SocialProfileItem, TrackItem,
-    TrackItemHeader, TrackNumerics, TrackPlaysSkips, VideoInfo,
+    SmartPlaylistOptions, SmartPlaylistRule, SmartRuleChild, SocialProfileItem,
+    SocialProfileItemHeader, TrackItem, TrackItemHeader, TrackNumerics, TrackPlaysSkips, VideoInfo,
 };
 
 /// Formats a 16-byte artwork UUID as a standard `XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX` uppercase string.
@@ -989,6 +989,271 @@ impl fmt::Display for EmbeddedArtworkKind {
             Self::Cloud => f.write_str("Cloud"),
             Self::VideoPosterFrame => f.write_str("VideoPosterFrame"),
             Self::Unknown(v) => write!(f, "Unknown({v})"),
+        }
+    }
+}
+
+/// Cached artwork image file format in `artwork.sqlite` (`cache_items.extension`).
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum ArtworkImageFormat {
+    /// `0`: No cached image file / pending.
+    #[default]
+    None,
+    /// `1`: JPEG image (`*.jpeg`).
+    Jpeg,
+    /// `2`: PNG image (`*.png`).
+    Png,
+    /// Unrecognized raw `u32` wire value.
+    Unknown(u32),
+}
+
+impl ArtworkImageFormat {
+    /// Returns the raw wire code stored in `artwork_image_format`.
+    #[must_use]
+    pub const fn raw(self) -> u32 {
+        match self {
+            Self::None => 0,
+            Self::Jpeg => 1,
+            Self::Png => 2,
+            Self::Unknown(v) => v,
+        }
+    }
+
+    /// Returns the lowercase cached filename extension (`"jpeg"` or `"png"`), or `None` when uncached or unknown.
+    #[must_use]
+    pub const fn extension(self) -> Option<&'static str> {
+        match self {
+            Self::Jpeg => Some("jpeg"),
+            Self::Png => Some("png"),
+            Self::None | Self::Unknown(_) => None,
+        }
+    }
+}
+
+impl From<u32> for ArtworkImageFormat {
+    fn from(v: u32) -> Self {
+        match v {
+            0 => Self::None,
+            1 => Self::Jpeg,
+            2 => Self::Png,
+            other => Self::Unknown(other),
+        }
+    }
+}
+
+impl From<ArtworkImageFormat> for u32 {
+    fn from(fmt: ArtworkImageFormat) -> Self {
+        fmt.raw()
+    }
+}
+
+impl fmt::Display for ArtworkImageFormat {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::None => f.write_str("None"),
+            Self::Jpeg => f.write_str("Jpeg"),
+            Self::Png => f.write_str("Png"),
+            Self::Unknown(v) => write!(f, "Unknown({v})"),
+        }
+    }
+}
+
+/// Normalized raw `artwork.sqlite` cache fields across `itma`, `iAma`, `lpma`, and `isma`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RawArtworkCache {
+    pub(crate) source_kind: u32,
+    pub(crate) cache_state: u32,
+    pub(crate) size_kind: u32,
+    pub(crate) image_format: u32,
+}
+
+/// Bridges the four flat Layer 1 headers (`itma`, `iAma`, `lpma`, `isma`) into a uniform
+/// [`RawArtworkCache`], normalizing `artwork_cache_state` (`u8` vs `u32`) in one place.
+pub(crate) trait HasArtworkCache {
+    fn raw_artwork_cache(&self) -> RawArtworkCache;
+}
+
+impl HasArtworkCache for TrackItemHeader {
+    fn raw_artwork_cache(&self) -> RawArtworkCache {
+        RawArtworkCache {
+            source_kind: self.artwork_source_kind,
+            cache_state: u32::from(self.artwork_cache_state),
+            size_kind: self.artwork_size_kind,
+            image_format: self.artwork_image_format,
+        }
+    }
+}
+
+impl HasArtworkCache for ArtistItemHeader {
+    fn raw_artwork_cache(&self) -> RawArtworkCache {
+        RawArtworkCache {
+            source_kind: self.artwork_source_kind,
+            cache_state: u32::from(self.artwork_cache_state),
+            size_kind: self.artwork_size_kind,
+            image_format: self.artwork_image_format,
+        }
+    }
+}
+
+impl HasArtworkCache for PlaylistItemHeader {
+    fn raw_artwork_cache(&self) -> RawArtworkCache {
+        RawArtworkCache {
+            source_kind: self.artwork_source_kind,
+            cache_state: self.artwork_cache_state,
+            size_kind: self.artwork_size_kind,
+            image_format: self.artwork_image_format,
+        }
+    }
+}
+
+impl HasArtworkCache for SocialProfileItemHeader {
+    fn raw_artwork_cache(&self) -> RawArtworkCache {
+        RawArtworkCache {
+            source_kind: self.artwork_source_kind,
+            cache_state: u32::from(self.artwork_cache_state),
+            size_kind: self.artwork_size_kind,
+            image_format: self.artwork_image_format,
+        }
+    }
+}
+
+/// Cached artwork metadata paired with an entity's `artwork_uuid` for `artwork.sqlite` lookup.
+///
+/// Combines the four non-contiguous wire fields decoded across `itma` (tracks), `iAma` (artists),
+/// `lpma` (playlists), and `isma` (social profiles). `source_kind`, `cache_state`, and `size_kind`
+/// are raw `artwork.sqlite` join/state codes (e.g. `size_kind == 1` + `image_format == Jpeg`
+/// resolves to `<artwork_uuid>_sk1.jpeg`).
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct ArtworkCacheInfo {
+    /// Raw `artwork.sqlite` `item_to_artwork.source_kind` code (e.g. `6` = local embedded, `12` = catalog track, `45` = artist, `60`/`63`/`102` = playlist, `70` = social profile avatar; `0` when unset or local embedded not in `artwork.sqlite`).
+    pub source_kind: u32,
+    /// Raw artwork cache state bitfield (`0` = none, `3` = local embedded not in `artwork.sqlite`, `5` = cached dynamic/recipe/artist/avatar, `8` = cached static/catalog/custom, `10`/`12` = pending/unformatted).
+    pub cache_state: u32,
+    /// Raw `artwork.sqlite` `cache_items.size_kind` code (`1` = `_sk1`, `0` = none).
+    pub size_kind: u32,
+    /// Cached image format (`cache_items.extension`).
+    pub image_format: ArtworkImageFormat,
+}
+
+impl ArtworkCacheInfo {
+    /// Builds `Some(ArtworkCacheInfo)` when any of the four raw fields is non-zero.
+    pub(crate) fn from_raw(raw: RawArtworkCache) -> Option<Self> {
+        if raw.source_kind == 0
+            && raw.cache_state == 0
+            && raw.size_kind == 0
+            && raw.image_format == 0
+        {
+            return None;
+        }
+        Some(Self {
+            source_kind: raw.source_kind,
+            cache_state: raw.cache_state,
+            size_kind: raw.size_kind,
+            image_format: ArtworkImageFormat::from(raw.image_format),
+        })
+    }
+
+    pub(crate) fn from_header<H: HasArtworkCache>(header: &H) -> Option<Self> {
+        Self::from_raw(header.raw_artwork_cache())
+    }
+}
+
+/// Gapless playback metadata decoded from `TrackNumerics` (`iTunSMPB` words and flags).
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct TrackGaplessInfo {
+    /// Encoder delay in samples (word 1 of `iTunSMPB`, `TrackNumerics` offset 108..112).
+    pub encoder_delay: u32,
+    /// Encoder padding in samples (word 2 of `iTunSMPB`, `TrackNumerics` offset 112..116).
+    pub encoder_padding: u32,
+    /// Raw gapless playback flags (e.g. `1` or `0x0200_0003` when `iTunSMPB` is present, `TrackNumerics` offset 120..124).
+    pub flags: u32,
+    /// Total sample count (words 3..4 of `iTunSMPB`, `TrackNumerics` offset 256..264).
+    pub total_samples: u64,
+    /// Byte offset to the 8th-from-last MPEG frame (word 5 of `iTunSMPB` for MP3s; `0` for M4A, `TrackNumerics` offset 272..280).
+    pub last_eight_frames_offset: u64,
+}
+
+impl TrackGaplessInfo {
+    pub(crate) fn from_numerics(num: &TrackNumerics) -> Option<Self> {
+        if num.gapless_encoder_delay == 0
+            && num.gapless_encoder_padding == 0
+            && num.gapless_playback_flags == 0
+            && num.gapless_total_samples == 0
+            && num.gapless_last_eight_frames_offset == 0
+        {
+            return None;
+        }
+        Some(Self {
+            encoder_delay: num.gapless_encoder_delay,
+            encoder_padding: num.gapless_encoder_padding,
+            flags: num.gapless_playback_flags,
+            total_samples: num.gapless_total_samples,
+            last_eight_frames_offset: num.gapless_last_eight_frames_offset,
+        })
+    }
+
+    pub(crate) const fn backfill_from(&mut self, other: Self) {
+        if self.encoder_delay == 0 {
+            self.encoder_delay = other.encoder_delay;
+        }
+        if self.encoder_padding == 0 {
+            self.encoder_padding = other.encoder_padding;
+        }
+        if self.flags == 0 {
+            self.flags = other.flags;
+        }
+        if self.total_samples == 0 {
+            self.total_samples = other.total_samples;
+        }
+        if self.last_eight_frames_offset == 0 {
+            self.last_eight_frames_offset = other.last_eight_frames_offset;
+        }
+    }
+}
+
+/// `FairPlay` / MP4 `sinf` DRM metadata decoded from `TrackNumerics`.
+///
+/// `platform` and `version_restrictions` are raw `FairPlay` `sinf/schi/righ` box codes preserved
+/// as stored on disk.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct TrackDrmInfo {
+    /// `FairPlay` DRM authorized Apple Store account ID (`dsid`) on downloaded `.m4p` / `.movpkg` tracks (`TrackNumerics` offset 248..256).
+    pub account_id: Option<u64>,
+    /// Raw MP4 `sinf/schi/righ` `Platform` low word (`0` = macOS/none, `1` = Windows / Matched AAC / `.m4p`, `2` = alternate platform; `TrackNumerics` offset 100..104).
+    pub platform: u32,
+    /// Raw `FairPlay` `sinf/schi/righ` `VersionRestrictions` bitfield (e.g. `0x0701_0100` on `.m4p`/`.movpkg` audio, `0x0601_0100` on `.m4v` music videos; `0` on DRM-free tracks; `TrackNumerics` offset 104..108).
+    pub version_restrictions: u32,
+}
+
+impl TrackDrmInfo {
+    pub(crate) fn from_numerics(num: &TrackNumerics) -> Option<Self> {
+        if num.drm_account_id == 0 && num.drm_platform == 0 && num.drm_version_restrictions == 0 {
+            return None;
+        }
+        Some(Self {
+            account_id: (num.drm_account_id != 0).then_some(num.drm_account_id),
+            platform: num.drm_platform,
+            version_restrictions: num.drm_version_restrictions,
+        })
+    }
+
+    pub(crate) const fn backfill_from(&mut self, other: Self) {
+        if self.account_id.is_none() {
+            self.account_id = other.account_id;
+        }
+        if self.platform == 0 {
+            self.platform = other.platform;
+        }
+        if self.version_restrictions == 0 {
+            self.version_restrictions = other.version_restrictions;
         }
     }
 }
@@ -2295,6 +2560,8 @@ pub struct SocialProfile {
     pub avatar_url: Option<String>,
     /// Artwork UUID in `artwork.sqlite` (`isma` offset 32..48).
     pub artwork_uuid: Option<String>,
+    /// Cached artwork metadata in `artwork.sqlite` (`isma` offsets 48..52, 52, 56..60, 60..64).
+    pub artwork_cache: Option<ArtworkCacheInfo>,
 }
 
 /// Library-level metadata combined from `hfma`, `plma`, `Preferences.plist`, and `preferences/Songs.plist`.
@@ -2468,6 +2735,8 @@ pub struct Artist {
     pub apple_music_store_artist_id: Option<u64>,
     /// Artwork UUID in `artwork.sqlite` (`iAma` offset 64..80).
     pub artwork_uuid: Option<String>,
+    /// Cached artwork metadata in `artwork.sqlite` (`iAma` offsets 96..100, 100, 104..108, 108..112).
+    pub artwork_cache: Option<ArtworkCacheInfo>,
     /// Decoded artist artwork URL from `boma 0x0192` XML or binary plist (`artwork-url` key).
     pub artwork_url: Option<String>,
 }
@@ -2559,14 +2828,8 @@ pub struct Track {
     pub volume_adjustment: i32,
     /// Sound Check volume normalization (`iTunNORM`, `TrackNumerics` offset 132..136).
     pub normalization: Option<u32>,
-    /// Gapless playback encoder delay in samples (`TrackNumerics` offset 108..112).
-    pub gapless_encoder_delay: Option<u32>,
-    /// Gapless playback encoder padding in samples (`TrackNumerics` offset 112..116).
-    pub gapless_encoder_padding: Option<u32>,
-    /// Gapless playback total sample count (`TrackNumerics` offset 256..264).
-    pub gapless_total_samples: Option<u64>,
-    /// Gapless playback byte offset to the 8th-from-last MPEG frame (`TrackNumerics` offset 272..280).
-    pub gapless_last_eight_frames_offset: Option<u64>,
+    /// Gapless playback metadata (`iTunSMPB` words and flags from `TrackNumerics`).
+    pub gapless: Option<TrackGaplessInfo>,
     /// Decoded equalizer preset (`boma 0x0007`).
     pub equalizer_preset: Option<EqualizerPreset>,
     /// Raw star rating (`0..=100` in steps of 20, `itma` offset 65).
@@ -2625,8 +2888,8 @@ pub struct Track {
     pub downloaded_audio_traits: AudioTraits,
     /// Purchaser Apple Store account ID (`dsid`, `TrackNumerics` offset 280..288).
     pub purchaser_account_id: Option<u64>,
-    /// `FairPlay` DRM authorized Apple Store account ID (`dsid`) on downloaded tracks (`TrackNumerics` offset 248..256).
-    pub drm_account_id: Option<u64>,
+    /// `FairPlay` / MP4 `sinf` DRM metadata from `TrackNumerics`.
+    pub drm: Option<TrackDrmInfo>,
     /// iCloud Music Library `sagaId` (`itma` offset 236..244, falling back through `itma` offsets 220..228, 320..328 and `TrackNumerics` offsets 288..296, 328..336; excludes `0` and the `-3` catalog sentinel).
     pub cloud_saga_id: Option<u64>,
     /// 64-bit Apple Music / iTunes Store track `adamId` (`TrackNumerics` offset 304..312, falling back through mirrors at 320..328, 340..348, and 348..356).
@@ -2713,6 +2976,8 @@ pub struct Track {
     pub artist_persistent_id: Option<PersistentId>,
     /// Artwork UUID in `artwork.sqlite` (`itma` offset 256..272).
     pub artwork_uuid: Option<String>,
+    /// Cached artwork metadata in `artwork.sqlite` (`itma` offsets 308..312, 328, 344..348, 348..352).
+    pub artwork_cache: Option<ArtworkCacheInfo>,
     /// Number of attached artworks (`TrackNumerics` offset 76..78).
     pub artwork_count: Option<u16>,
     /// Embedded / scanned artwork state (`TrackNumerics` offset 80..82).
@@ -2800,8 +3065,6 @@ pub struct Playlist {
     pub refresh_interval_seconds: u32,
     /// Cloud share / visibility mode (`lpma` offset 308..312).
     pub share_mode: PlaylistShareMode,
-    /// Artwork cache state bitfield (`lpma` offset 300..304).
-    pub artwork_cache_state: u32,
     /// iCloud Music Library playlist `sagaId` (`lpma` offset 70..78, falling back to offset 196..204).
     pub cloud_saga_id: Option<u64>,
     /// Universal library playlist ID (`pl.u-...`) from `boma 0x00CD`.
@@ -2834,6 +3097,8 @@ pub struct Playlist {
     pub group_sort_key: Option<String>,
     /// Artwork UUID in `artwork.sqlite` (`lpma` offset 263..279).
     pub artwork_uuid: Option<String>,
+    /// Cached artwork metadata in `artwork.sqlite` (`lpma` offsets 296..300, 300..304, 316..320, 320..324).
+    pub artwork_cache: Option<ArtworkCacheInfo>,
     /// Declared track count in `lpma` header (`lpma` offset 16..20).
     pub declared_track_count: u32,
     /// Ordered list of track [`PersistentId`]s (`ipfa` / `IPfa` items).
@@ -3508,12 +3773,17 @@ fn apply_social_boma_string(profile: &mut SocialProfile, sub: SocialBoma, val: S
 }
 
 impl SocialProfile {
-    fn from_owned(isma: SocialProfileItem) -> Self {
-        let mut profile = Self {
-            persistent_id: PersistentId::new(isma.header.profile_persistent_id),
-            artwork_uuid: format_artwork_uuid(&isma.header.artwork_uuid),
+    fn from_header(h: &SocialProfileItemHeader) -> Self {
+        Self {
+            persistent_id: PersistentId::new(h.profile_persistent_id),
+            artwork_uuid: format_artwork_uuid(&h.artwork_uuid),
+            artwork_cache: ArtworkCacheInfo::from_header(h),
             ..Self::default()
-        };
+        }
+    }
+
+    fn from_owned(isma: SocialProfileItem) -> Self {
+        let mut profile = Self::from_header(&isma.header);
         for boma in isma.bomas {
             if let BomaOwner::Social(sub) = boma.kind().classify()
                 && let Some(s) = boma.into_string()
@@ -3527,11 +3797,7 @@ impl SocialProfile {
 
 impl From<&SocialProfileItem> for SocialProfile {
     fn from(isma: &SocialProfileItem) -> Self {
-        let mut profile = Self {
-            persistent_id: PersistentId::new(isma.header.profile_persistent_id),
-            artwork_uuid: format_artwork_uuid(&isma.header.artwork_uuid),
-            ..Self::default()
-        };
+        let mut profile = Self::from_header(&isma.header);
         for boma in &isma.bomas {
             if let BomaOwner::Social(sub) = boma.kind().classify()
                 && let Some(s) = boma.decode_text()
@@ -3850,6 +4116,7 @@ impl Artist {
                 h.apple_music_store_artist_id_2,
             ]),
             artwork_uuid: format_artwork_uuid(&h.artwork_uuid),
+            artwork_cache: ArtworkCacheInfo::from_header(h),
             ..Self::default()
         }
     }
@@ -3965,6 +4232,7 @@ impl Track {
                 .then_some(PersistentId::new(h.artist_persistent_id)),
             date_cloud_synced: h.date_cloud_synced.to_utc(),
             artwork_uuid: format_artwork_uuid(&h.artwork_uuid),
+            artwork_cache: ArtworkCacheInfo::from_header(h),
             ..Self::default()
         }
     }
@@ -4145,14 +4413,7 @@ fn apply_primary_track_numerics(track: &mut Track, num: &TrackNumerics, tz_offse
     track.file_type_fourcc = num.file_type_fourcc_str();
     track.codec_fourcc = num.codec_fourcc_str();
     track.normalization = (num.normalization != 0).then_some(num.normalization);
-    track.gapless_encoder_delay =
-        (num.gapless_encoder_delay != 0).then_some(num.gapless_encoder_delay);
-    track.gapless_encoder_padding =
-        (num.gapless_encoder_padding != 0).then_some(num.gapless_encoder_padding);
-    track.gapless_total_samples =
-        (num.gapless_total_samples != 0).then_some(num.gapless_total_samples);
-    track.gapless_last_eight_frames_offset =
-        (num.gapless_last_eight_frames_offset != 0).then_some(num.gapless_last_eight_frames_offset);
+    track.gapless = TrackGaplessInfo::from_numerics(num);
     track.store_genre_id = (num.store_genre_id != 0).then_some(num.store_genre_id);
     track.custom_lyrics_hash = (num.custom_lyrics_hash != 0).then_some(num.custom_lyrics_hash);
     track.date_added = num.date_added.to_utc_with_offset(tz_offset_seconds);
@@ -4185,9 +4446,7 @@ fn apply_primary_track_numerics(track: &mut Track, num: &TrackNumerics, tz_offse
     if num.purchaser_account_id != 0 {
         track.purchaser_account_id = Some(num.purchaser_account_id);
     }
-    if num.drm_account_id != 0 {
-        track.drm_account_id = Some(num.drm_account_id);
-    }
+    track.drm = TrackDrmInfo::from_numerics(num);
     if num.subrecord_kind == 1 && num.downloaded_audio_traits != 0 {
         track.downloaded_audio_traits = AudioTraits::from_bits_retain(num.downloaded_audio_traits);
     }
@@ -4316,8 +4575,17 @@ fn apply_secondary_track_numerics(track: &mut Track, num: &TrackNumerics) {
     if track.purchaser_account_id.is_none() && num.purchaser_account_id != 0 {
         track.purchaser_account_id = Some(num.purchaser_account_id);
     }
-    if track.drm_account_id.is_none() && num.drm_account_id != 0 {
-        track.drm_account_id = Some(num.drm_account_id);
+    if let Some(secondary_gapless) = TrackGaplessInfo::from_numerics(num) {
+        match &mut track.gapless {
+            Some(existing) => existing.backfill_from(secondary_gapless),
+            None => track.gapless = Some(secondary_gapless),
+        }
+    }
+    if let Some(secondary_drm) = TrackDrmInfo::from_numerics(num) {
+        match &mut track.drm {
+            Some(existing) => existing.backfill_from(secondary_drm),
+            None => track.drm = Some(secondary_drm),
+        }
     }
     if track.downloaded_audio_traits.is_empty()
         && num.subrecord_kind == 1
@@ -4565,7 +4833,6 @@ impl Playlist {
             true_play_count: h.true_play_count,
             refresh_interval_seconds: h.refresh_interval_seconds,
             share_mode: PlaylistShareMode::from(h.cloud_share_mode),
-            artwork_cache_state: h.artwork_cache_state,
             cloud_saga_id: first_nonzero_u64([
                 h.cloud_playlist_saga_id_1,
                 h.cloud_playlist_saga_id_2,
@@ -4575,6 +4842,7 @@ impl Playlist {
                 .filter(|&id| id != 0)
                 .map(PersistentId::new),
             artwork_uuid: format_artwork_uuid(&h.artwork_uuid),
+            artwork_cache: ArtworkCacheInfo::from_header(h),
             declared_track_count: h.track_count,
             ..Self::default()
         }
@@ -6686,5 +6954,209 @@ mod tests {
             },
         );
         assert_eq!(t_adam4.store_track_adam_id, Some(1_440_821_124));
+    }
+
+    #[test]
+    fn artwork_image_format_and_empty_cache_headers() {
+        assert_eq!(ArtworkImageFormat::from(0), ArtworkImageFormat::None);
+        assert_eq!(ArtworkImageFormat::from(1), ArtworkImageFormat::Jpeg);
+        assert_eq!(ArtworkImageFormat::from(2), ArtworkImageFormat::Png);
+        assert_eq!(
+            ArtworkImageFormat::from(99),
+            ArtworkImageFormat::Unknown(99)
+        );
+        assert_eq!(u32::from(ArtworkImageFormat::Jpeg), 1);
+        assert_eq!(ArtworkImageFormat::Jpeg.extension(), Some("jpeg"));
+        assert_eq!(ArtworkImageFormat::Png.extension(), Some("png"));
+        assert_eq!(ArtworkImageFormat::None.extension(), None);
+        assert_eq!(ArtworkImageFormat::Unknown(99).extension(), None);
+        assert_eq!(ArtworkImageFormat::Jpeg.to_string(), "Jpeg");
+        assert_eq!(ArtworkImageFormat::Unknown(99).to_string(), "Unknown(99)");
+
+        // All four zeros produce None across all four entities.
+        assert_eq!(
+            Track::from_header(&crate::sections::TrackItemHeader::default()).artwork_cache,
+            None
+        );
+        assert_eq!(
+            Artist::from_header(&crate::sections::ArtistItemHeader::default()).artwork_cache,
+            None
+        );
+        assert_eq!(
+            Playlist::from_header(&crate::sections::PlaylistItemHeader::default(), 0).artwork_cache,
+            None
+        );
+        assert_eq!(
+            SocialProfile::from_header(&crate::sections::SocialProfileItemHeader::default())
+                .artwork_cache,
+            None
+        );
+    }
+
+    #[test]
+    fn artwork_cache_info_all_four_entities() {
+        // Local embedded artwork (source_kind == 0, cache_state == 3) is preserved as Some.
+        let local_track = Track::from_header(&crate::sections::TrackItemHeader {
+            artwork_source_kind: 0,
+            artwork_cache_state: 3,
+            artwork_size_kind: 0,
+            artwork_image_format: 0,
+            ..Default::default()
+        });
+        assert_eq!(
+            local_track.artwork_cache,
+            Some(ArtworkCacheInfo {
+                source_kind: 0,
+                cache_state: 3,
+                size_kind: 0,
+                image_format: ArtworkImageFormat::None,
+            })
+        );
+
+        let artist = Artist::from_header(&crate::sections::ArtistItemHeader {
+            artwork_source_kind: 45,
+            artwork_cache_state: 5,
+            artwork_size_kind: 1,
+            artwork_image_format: 1,
+            ..Default::default()
+        });
+        assert_eq!(
+            artist.artwork_cache,
+            Some(ArtworkCacheInfo {
+                source_kind: 45,
+                cache_state: 5,
+                size_kind: 1,
+                image_format: ArtworkImageFormat::Jpeg,
+            })
+        );
+
+        // Playlist carries u32 cache_state and normalizes through HasArtworkCache without truncation.
+        let playlist = Playlist::from_header(
+            &crate::sections::PlaylistItemHeader {
+                artwork_source_kind: 60,
+                artwork_cache_state: 0x0108,
+                artwork_size_kind: 1,
+                artwork_image_format: 2,
+                ..Default::default()
+            },
+            0,
+        );
+        assert_eq!(
+            playlist.artwork_cache,
+            Some(ArtworkCacheInfo {
+                source_kind: 60,
+                cache_state: 0x0108,
+                size_kind: 1,
+                image_format: ArtworkImageFormat::Png,
+            })
+        );
+
+        let social_raw = SocialProfileItem {
+            header: crate::sections::SocialProfileItemHeader {
+                profile_persistent_id: 0x2112,
+                artwork_source_kind: 70,
+                artwork_cache_state: 5,
+                artwork_size_kind: 1,
+                artwork_image_format: 1,
+                ..Default::default()
+            },
+            bomas: Vec::new(),
+        };
+        let expected_social_cache = Some(ArtworkCacheInfo {
+            source_kind: 70,
+            cache_state: 5,
+            size_kind: 1,
+            image_format: ArtworkImageFormat::Jpeg,
+        });
+        assert_eq!(
+            SocialProfile::from(&social_raw).artwork_cache,
+            expected_social_cache
+        );
+        assert_eq!(
+            SocialProfile::from_owned(social_raw).artwork_cache,
+            expected_social_cache
+        );
+    }
+
+    #[test]
+    fn track_gapless_and_drm_info_primary_and_secondary_merge() {
+        // All-zero numerics yield None for both sub-structs.
+        let mut empty = Track::default();
+        apply_primary_track_numerics(&mut empty, &crate::sections::TrackNumerics::default(), 0);
+        assert_eq!(empty.gapless, None);
+        assert_eq!(empty.drm, None);
+
+        // Secondary backfills both sub-structs from scratch when primary has all zeros.
+        apply_secondary_track_numerics(
+            &mut empty,
+            &crate::sections::TrackNumerics {
+                gapless_playback_flags: 1,
+                drm_platform: 2,
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            empty.gapless,
+            Some(TrackGaplessInfo {
+                encoder_delay: 0,
+                encoder_padding: 0,
+                flags: 1,
+                total_samples: 0,
+                last_eight_frames_offset: 0,
+            })
+        );
+        assert_eq!(
+            empty.drm,
+            Some(TrackDrmInfo {
+                account_id: None,
+                platform: 2,
+                version_restrictions: 0,
+            })
+        );
+
+        // Partial primary keeps its non-zero fields and backfills only zeros from secondary.
+        let mut merged = Track::default();
+        apply_primary_track_numerics(
+            &mut merged,
+            &crate::sections::TrackNumerics {
+                gapless_encoder_delay: 2112,
+                gapless_playback_flags: 0x0200_0003,
+                drm_platform: 1,
+                ..Default::default()
+            },
+            0,
+        );
+        apply_secondary_track_numerics(
+            &mut merged,
+            &crate::sections::TrackNumerics {
+                gapless_encoder_delay: 9999,
+                gapless_encoder_padding: 576,
+                gapless_playback_flags: 1,
+                gapless_total_samples: 10_804_500,
+                gapless_last_eight_frames_offset: 4096,
+                drm_account_id: 2112_1981,
+                drm_platform: 2,
+                drm_version_restrictions: 0x0701_0100,
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            merged.gapless,
+            Some(TrackGaplessInfo {
+                encoder_delay: 2112,
+                encoder_padding: 576,
+                flags: 0x0200_0003,
+                total_samples: 10_804_500,
+                last_eight_frames_offset: 4096,
+            })
+        );
+        assert_eq!(
+            merged.drm,
+            Some(TrackDrmInfo {
+                account_id: Some(2112_1981),
+                platform: 1,
+                version_restrictions: 0x0701_0100,
+            })
+        );
     }
 }

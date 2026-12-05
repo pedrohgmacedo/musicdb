@@ -14,15 +14,16 @@ pub use crypto::{
 };
 pub use error::{MusicDbError, Result};
 pub use model::{
-    Album, Artist, AudioTraits, CatalogAlbumType, CloudDeletionKind, CloudLibraryState,
-    CloudStatus, ContentRating, DistinguishedPlaylistKind, DownloadedStatus, EmbeddedArtworkKind,
-    EqualizerPreset, IntoPersistentId, Library, LibraryMetadata, MediaKind, MediaKindFlags,
-    ParsePersistentIdError, PendingCloudDeletion, PersistentId, Playlist, PlaylistKind,
-    PlaylistShareMode, PlaylistViewPreferences, RelativeTimeUnit, SmartCondition, SmartConjunction,
-    SmartField, SmartLimitUnit, SmartOperator, SmartOperatorFlags, SmartPlaylistConfig,
-    SmartPlaylistLimit, SmartRuleGroup, SmartRuleNode, SmartRuleValue, SmartSelectionMethod,
-    SocialProfile, SortMode, SortModeFlags, SuggestionFlag, SuggestionFlags, Track, TrackSortModes,
-    TrackVideoInfo, discover_default_library_path,
+    Album, Artist, ArtworkCacheInfo, ArtworkImageFormat, AudioTraits, CatalogAlbumType,
+    CloudDeletionKind, CloudLibraryState, CloudStatus, ContentRating, DistinguishedPlaylistKind,
+    DownloadedStatus, EmbeddedArtworkKind, EqualizerPreset, IntoPersistentId, Library,
+    LibraryMetadata, MediaKind, MediaKindFlags, ParsePersistentIdError, PendingCloudDeletion,
+    PersistentId, Playlist, PlaylistKind, PlaylistShareMode, PlaylistViewPreferences,
+    RelativeTimeUnit, SmartCondition, SmartConjunction, SmartField, SmartLimitUnit, SmartOperator,
+    SmartOperatorFlags, SmartPlaylistConfig, SmartPlaylistLimit, SmartRuleGroup, SmartRuleNode,
+    SmartRuleValue, SmartSelectionMethod, SocialProfile, SortMode, SortModeFlags, SuggestionFlag,
+    SuggestionFlags, Track, TrackDrmInfo, TrackGaplessInfo, TrackSortModes, TrackVideoInfo,
+    discover_default_library_path,
 };
 pub use sections::{AppleTimestamp, RawLibraryFile, SectionKind};
 
@@ -854,6 +855,15 @@ mod tests {
         );
         assert!(!lib.artists[0].playlist_only);
         assert_eq!(lib.artists[0].apple_music_store_artist_id, Some(900_001));
+        assert_eq!(
+            lib.artists[0].artwork_cache,
+            Some(ArtworkCacheInfo {
+                source_kind: 45,
+                cache_state: 5,
+                size_kind: 1,
+                image_format: ArtworkImageFormat::Jpeg,
+            })
+        );
         assert_eq!(lib.pending_cloud_deletions.len(), 2);
         assert_eq!(lib.pending_cloud_deletions[0].cloud_saga_id, 198_102_112);
         assert_eq!(
@@ -896,6 +906,33 @@ mod tests {
         );
         assert_eq!(t.embedded_artwork, Some(EmbeddedArtworkKind::Embedded));
         assert!(t.has_embedded_artwork());
+        assert_eq!(
+            t.artwork_cache,
+            Some(ArtworkCacheInfo {
+                source_kind: 12,
+                cache_state: 8,
+                size_kind: 1,
+                image_format: ArtworkImageFormat::Jpeg,
+            })
+        );
+        assert_eq!(
+            t.gapless,
+            Some(TrackGaplessInfo {
+                encoder_delay: 2112,
+                encoder_padding: 576,
+                flags: 1,
+                total_samples: 10_804_500,
+                last_eight_frames_offset: 0,
+            })
+        );
+        assert_eq!(
+            t.drm,
+            Some(TrackDrmInfo {
+                account_id: None,
+                platform: 1,
+                version_restrictions: 0x0701_0100,
+            })
+        );
         assert!(t.purchased);
         assert_eq!(
             t.equalizer_preset.as_ref().map(|e| e.name.as_str()),
