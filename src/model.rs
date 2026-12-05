@@ -525,10 +525,10 @@ impl fmt::Display for DownloadedStatus {
 }
 
 bitflags! {
-    /// Apple Music catalog `audioTraits` bitmask (`itma` offset 331).
+    /// Apple Music `audioTraits` bitmask (`itma` offset 331, `TrackNumerics` offset 336..340).
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-    pub struct AudioTraits: u8 {
+    pub struct AudioTraits: u32 {
         /// `0x01`: Dolby Atmos spatial audio (`atmos`).
         const DOLBY_ATMOS     = 0x01;
         /// `0x02`: Dolby Audio / Surround 5.1 (`surround`).
@@ -3892,7 +3892,7 @@ impl Track {
             has_pending_cloud_lyrics: h.has_pending_cloud_lyrics != 0,
             has_unsynced_local_changes: h.has_unsynced_local_changes != 0,
             cloud_saga_id,
-            audio_traits: AudioTraits::from_bits_retain(h.audio_traits),
+            audio_traits: AudioTraits::from_bits_retain(u32::from(h.audio_traits)),
             apple_music_store_artist_id: (h.apple_music_store_artist_id != 0)
                 .then_some(u64::from(h.apple_music_store_artist_id)),
             downloaded_state: DownloadedStatus::from(h.downloaded_status),
@@ -4123,11 +4123,8 @@ fn apply_primary_track_numerics(track: &mut Track, num: &TrackNumerics, tz_offse
     if num.drm_account_id != 0 {
         track.drm_account_id = Some(num.drm_account_id);
     }
-    if num.subrecord_kind == 1
-        && let Ok(bits) = u8::try_from(num.downloaded_audio_traits)
-        && bits != 0
-    {
-        track.downloaded_audio_traits = AudioTraits::from_bits_retain(bits);
+    if num.subrecord_kind == 1 && num.downloaded_audio_traits != 0 {
+        track.downloaded_audio_traits = AudioTraits::from_bits_retain(num.downloaded_audio_traits);
     }
     if num.store_track_adam_id != 0 {
         track.store_track_adam_id = Some(num.store_track_adam_id);
@@ -4241,10 +4238,9 @@ fn apply_secondary_track_numerics(track: &mut Track, num: &TrackNumerics) {
     }
     if track.downloaded_audio_traits.is_empty()
         && num.subrecord_kind == 1
-        && let Ok(bits) = u8::try_from(num.downloaded_audio_traits)
-        && bits != 0
+        && num.downloaded_audio_traits != 0
     {
-        track.downloaded_audio_traits = AudioTraits::from_bits_retain(bits);
+        track.downloaded_audio_traits = AudioTraits::from_bits_retain(num.downloaded_audio_traits);
     }
     if track.codec_fourcc.is_none() {
         track.codec_fourcc = num.codec_fourcc_str();
@@ -5889,7 +5885,7 @@ mod tests {
             file_size: 9_500_000,
             bit_rate: 256,
             has_embedded_artwork: -1,
-            downloaded_audio_traits: u32::from(AudioTraits::LOSSLESS.bits()),
+            downloaded_audio_traits: AudioTraits::LOSSLESS.bits(),
             ..Default::default()
         };
         let cloud_num = TrackNumerics {
@@ -5903,7 +5899,7 @@ mod tests {
             codec_fourcc: 0x6D70_3461, // "mp4a"
             store_track_adam_id: 1_440_821_120,
             // Non-zero value on sub3 must NOT leak into downloaded_audio_traits
-            downloaded_audio_traits: u32::from(AudioTraits::DOLBY_ATMOS.bits()),
+            downloaded_audio_traits: AudioTraits::DOLBY_ATMOS.bits(),
             ..Default::default()
         };
         let make_boma = |n: TrackNumerics| BomaSection {
@@ -5945,6 +5941,62 @@ mod tests {
         assert_eq!(t_cloud.downloaded_audio_traits, AudioTraits::empty());
         assert_eq!(t_cloud.embedded_artwork, Some(EmbeddedArtworkKind::Cloud));
         assert!(!t_cloud.has_embedded_artwork());
+    }
+
+    #[test]
+    fn downloaded_audio_traits_preserves_high_bits() {
+        let high_bits_mask: u32 = 0x0104; // unknown bit 8 (0x100) + LOSSLESS (0x04)
+        let local_num = TrackNumerics {
+            subrecord_kind: 1,
+            downloaded_audio_traits: high_bits_mask,
+            ..Default::default()
+        };
+        let cloud_num = TrackNumerics {
+            subrecord_kind: 3,
+            is_apple_music_catalog: 1,
+            ..Default::default()
+        };
+        let make_boma = |n: TrackNumerics| BomaSection {
+            header_size: 20,
+            total_size: 20 + 364,
+            subtype: 0x0001,
+            unk_16_end: crate::sections::Unknown::new(crate::sections::TailBytes::from([0u8; 4])),
+            payload: BomaPayload::TrackNumerics(Box::new(n)),
+        };
+
+        // Primary local TrackNumerics path
+        let primary_item = TrackItem {
+            header: TrackItemHeader::default(),
+            bomas: vec![make_boma(local_num.clone())],
+        };
+        let t_primary = Track::from_raw_with_tz(&primary_item, 0);
+        assert!(
+            t_primary
+                .downloaded_audio_traits
+                .contains(AudioTraits::LOSSLESS)
+        );
+        assert_eq!(t_primary.downloaded_audio_traits.bits(), high_bits_mask);
+        assert_eq!(
+            t_primary.downloaded_audio_traits.to_string(),
+            "Lossless, Unknown(0x100)"
+        );
+
+        // Secondary local TrackNumerics merge path (subrecord_kind 3 before subrecord_kind 1)
+        let secondary_item = TrackItem {
+            header: TrackItemHeader::default(),
+            bomas: vec![make_boma(cloud_num), make_boma(local_num)],
+        };
+        let t_secondary = Track::from_raw_with_tz(&secondary_item, 0);
+        assert!(
+            t_secondary
+                .downloaded_audio_traits
+                .contains(AudioTraits::LOSSLESS)
+        );
+        assert_eq!(t_secondary.downloaded_audio_traits.bits(), high_bits_mask);
+        assert_eq!(
+            t_secondary.downloaded_audio_traits.to_string(),
+            "Lossless, Unknown(0x100)"
+        );
     }
 
     #[test]

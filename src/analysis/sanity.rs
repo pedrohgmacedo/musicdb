@@ -2005,7 +2005,7 @@ fn check_track_sort_and_media(c: &mut SanityCollector, track: &TrackItem, ctx: &
         "331",
         "audio_traits",
         u32::from(h.audio_traits),
-        u32::from(AudioTraits::all().bits()),
+        AudioTraits::all().bits(),
         ctx,
         None,
     );
@@ -2096,10 +2096,7 @@ fn check_audio_traits_combination(
     ctx: &str,
     sub: Option<String>,
 ) {
-    let Ok(bits) = u8::try_from(raw) else {
-        return;
-    };
-    let traits = AudioTraits::from_bits_retain(bits);
+    let traits = AudioTraits::from_bits_retain(raw);
     if traits.contains(AudioTraits::HI_RES_LOSSLESS) && !traits.contains(AudioTraits::LOSSLESS) {
         c.check_bitflag_combination(
             section,
@@ -2201,7 +2198,7 @@ fn check_track_numerics_traits_and_fourcc(
         "336..340",
         "downloaded_audio_traits",
         n.downloaded_audio_traits,
-        u32::from(AudioTraits::all().bits()),
+        AudioTraits::all().bits(),
         ctx,
         sub.clone(),
     );
@@ -4396,7 +4393,7 @@ mod tests {
             "itma",
             "331",
             "audio_traits",
-            u32::from(AudioTraits::HI_RES_LOSSLESS.bits()),
+            AudioTraits::HI_RES_LOSSLESS.bits(),
             "itma[2112]",
             None,
         );
@@ -4405,7 +4402,16 @@ mod tests {
             "itma",
             "331",
             "audio_traits",
-            u32::from(AudioTraits::SPATIAL_AUDIO.bits()),
+            AudioTraits::SPATIAL_AUDIO.bits(),
+            "itma[2112]",
+            None,
+        );
+        check_audio_traits_combination(
+            &mut c,
+            "TrackNumerics",
+            "336..340",
+            "downloaded_audio_traits",
+            0x0100 | AudioTraits::HI_RES_LOSSLESS.bits(),
             "itma[2112]",
             None,
         );
@@ -4436,7 +4442,7 @@ mod tests {
         let report = c.finish(&opts, &HfmaHeader::default());
         let rules: Vec<&str> = report.findings.iter().map(|g| g.rule_id).collect();
         assert!(rules.contains(&"bitflag.invalid_combination"));
-        assert!(report.total_warnings >= 10);
+        assert!(report.total_warnings >= 11);
     }
 
     #[test]
@@ -4469,7 +4475,7 @@ mod tests {
 
         let mut num = TrackNumerics::default();
         num.subrecord_kind = 3;
-        num.downloaded_audio_traits = u32::from(AudioTraits::LOSSLESS.bits());
+        num.downloaded_audio_traits = AudioTraits::LOSSLESS.bits();
         num.asset_container_kind = 99;
         num.catalog_lyrics_state = 9;
         num.container_format_kind = 77;

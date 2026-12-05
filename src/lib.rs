@@ -426,9 +426,8 @@ mod tests {
             unk_316_320: Unknown::new(0),
             store_track_adam_id_2: 0,
             cloud_saga_id_2: 0,
-            downloaded_audio_traits: u32::from(
-                AudioTraits::DOLBY_ATMOS.bits() | AudioTraits::SPATIAL_AUDIO.bits(),
-            ),
+            downloaded_audio_traits: AudioTraits::DOLBY_ATMOS.bits()
+                | AudioTraits::SPATIAL_AUDIO.bits(),
             store_track_adam_id_3: 0,
             store_track_adam_id_4: 0,
             date_cloud_synced: AppleTimestamp::new(2),
@@ -572,9 +571,12 @@ mod tests {
                 cloud_saga_id_2: 0,
                 artwork_cache_state: 8,
                 unk_329_331: Unknown::new([0; 2]),
-                audio_traits: AudioTraits::HI_RES_LOSSLESS.bits()
-                    | AudioTraits::LOSSLESS.bits()
-                    | AudioTraits::LOSSY_STEREO.bits(),
+                audio_traits: u8::try_from(
+                    AudioTraits::HI_RES_LOSSLESS.bits()
+                        | AudioTraits::LOSSLESS.bits()
+                        | AudioTraits::LOSSY_STEREO.bits(),
+                )
+                .unwrap(),
                 unk_332: Unknown::new(0),
                 date_suggestion_flag_modified: AppleTimestamp::new(3_800_000_000),
                 unk_340: Unknown::new(0),
