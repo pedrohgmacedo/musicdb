@@ -1129,9 +1129,9 @@ impl HasArtworkCache for SocialProfileItemHeader {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ArtworkCacheInfo {
-    /// Raw `artwork.sqlite` `item_to_artwork.source_kind` code (e.g. `6` = local embedded, `12` = catalog track, `45` = artist, `60`/`63`/`102` = playlist, `70` = social profile avatar; `0` when unset or local embedded not in `artwork.sqlite`).
+    /// Raw `artwork.sqlite` `item_to_artwork.source_kind` code (`0` = unset, `6` = local embedded, `12` = catalog track, `13` = subscribed catalog playlist track, `45` = artist, `60`/`63`/`102` = playlist, `70` = social profile avatar).
     pub source_kind: u32,
-    /// Raw artwork cache state bitfield (`0` = none, `3` = local embedded not in `artwork.sqlite`, `5` = cached dynamic/recipe/artist/avatar, `8` = cached static/catalog/custom, `10`/`12` = pending/unformatted).
+    /// Raw artwork cache state bitfield (`0` = none, `3` = local embedded not in `artwork.sqlite` [stored with `source_kind = 6, size_kind = 0, image_format = None`], `5` = cached dynamic/recipe/artist/avatar, `8` = cached static/catalog/custom, `10`/`12` = pending/unformatted).
     pub cache_state: u32,
     /// Raw `artwork.sqlite` `cache_items.size_kind` code (`1` = `_sk1`, `0` = none).
     pub size_kind: u32,
@@ -1197,24 +1197,6 @@ impl TrackGaplessInfo {
             last_eight_frames_offset: num.gapless_last_eight_frames_offset,
         })
     }
-
-    pub(crate) const fn backfill_from(&mut self, other: Self) {
-        if self.encoder_delay == 0 {
-            self.encoder_delay = other.encoder_delay;
-        }
-        if self.encoder_padding == 0 {
-            self.encoder_padding = other.encoder_padding;
-        }
-        if self.flags == 0 {
-            self.flags = other.flags;
-        }
-        if self.total_samples == 0 {
-            self.total_samples = other.total_samples;
-        }
-        if self.last_eight_frames_offset == 0 {
-            self.last_eight_frames_offset = other.last_eight_frames_offset;
-        }
-    }
 }
 
 /// `FairPlay` / MP4 `sinf` DRM metadata decoded from `TrackNumerics`.
@@ -1243,18 +1225,6 @@ impl TrackDrmInfo {
             platform: num.drm_platform,
             version_restrictions: num.drm_version_restrictions,
         })
-    }
-
-    pub(crate) const fn backfill_from(&mut self, other: Self) {
-        if self.account_id.is_none() {
-            self.account_id = other.account_id;
-        }
-        if self.platform == 0 {
-            self.platform = other.platform;
-        }
-        if self.version_restrictions == 0 {
-            self.version_restrictions = other.version_restrictions;
-        }
     }
 }
 
@@ -4575,17 +4545,13 @@ fn apply_secondary_track_numerics(track: &mut Track, num: &TrackNumerics) {
     if track.purchaser_account_id.is_none() && num.purchaser_account_id != 0 {
         track.purchaser_account_id = Some(num.purchaser_account_id);
     }
-    if let Some(secondary_gapless) = TrackGaplessInfo::from_numerics(num) {
-        match &mut track.gapless {
-            Some(existing) => existing.backfill_from(secondary_gapless),
-            None => track.gapless = Some(secondary_gapless),
-        }
+    // Whole-struct fallback: `0` is a valid member value (e.g. M4A `last_eight_frames_offset == 0`,
+    // `encoder_padding == 0`, or `drm.version_restrictions == 0`), so never splice fields across subrecords.
+    if track.gapless.is_none() {
+        track.gapless = TrackGaplessInfo::from_numerics(num);
     }
-    if let Some(secondary_drm) = TrackDrmInfo::from_numerics(num) {
-        match &mut track.drm {
-            Some(existing) => existing.backfill_from(secondary_drm),
-            None => track.drm = Some(secondary_drm),
-        }
+    if track.drm.is_none() {
+        track.drm = TrackDrmInfo::from_numerics(num);
     }
     if track.downloaded_audio_traits.is_empty()
         && num.subrecord_kind == 1
@@ -7114,25 +7080,31 @@ mod tests {
             })
         );
 
-        // Partial primary keeps its non-zero fields and backfills only zeros from secondary.
-        let mut merged = Track::default();
+        // When primary is Some(...) with legitimate 0/None fields, primary wins atomically
+        // and zero fields leak from secondary (whole-struct fallback, not field-level splice).
+        let mut atomic = Track::default();
         apply_primary_track_numerics(
-            &mut merged,
+            &mut atomic,
             &crate::sections::TrackNumerics {
                 gapless_encoder_delay: 2112,
+                gapless_encoder_padding: 0,
                 gapless_playback_flags: 0x0200_0003,
+                gapless_total_samples: 10_804_500,
+                gapless_last_eight_frames_offset: 0,
+                drm_account_id: 0,
                 drm_platform: 1,
+                drm_version_restrictions: 0,
                 ..Default::default()
             },
             0,
         );
         apply_secondary_track_numerics(
-            &mut merged,
+            &mut atomic,
             &crate::sections::TrackNumerics {
                 gapless_encoder_delay: 9999,
                 gapless_encoder_padding: 576,
                 gapless_playback_flags: 1,
-                gapless_total_samples: 10_804_500,
+                gapless_total_samples: 99_999_999,
                 gapless_last_eight_frames_offset: 4096,
                 drm_account_id: 2112_1981,
                 drm_platform: 2,
@@ -7141,21 +7113,21 @@ mod tests {
             },
         );
         assert_eq!(
-            merged.gapless,
+            atomic.gapless,
             Some(TrackGaplessInfo {
                 encoder_delay: 2112,
-                encoder_padding: 576,
+                encoder_padding: 0,
                 flags: 0x0200_0003,
                 total_samples: 10_804_500,
-                last_eight_frames_offset: 4096,
+                last_eight_frames_offset: 0,
             })
         );
         assert_eq!(
-            merged.drm,
+            atomic.drm,
             Some(TrackDrmInfo {
-                account_id: Some(2112_1981),
+                account_id: None,
                 platform: 1,
-                version_restrictions: 0x0701_0100,
+                version_restrictions: 0,
             })
         );
     }
