@@ -143,7 +143,7 @@ musicdb donate-library
 
 ## SQLite schema
 
-`Library::export_sqlite` (`musicdb export-sqlite`) writes nine tables and two convenience views (with `PRAGMA user_version = 1` and standardized `<name>_raw` / `<name>` columns for wire-backed enums):
+`Library::export_sqlite` (`musicdb export-sqlite`) writes ten tables and two convenience views (with `PRAGMA user_version = 2`, exposed as `SQLITE_SCHEMA_VERSION`, and standardized `<name>_raw` / `<name>` columns for wire-backed enums; see `docs/sqlite-schema.sql` for the canonical DDL):
 
 | Table / View | Contents |
 | :--- | :--- |
@@ -153,7 +153,8 @@ musicdb donate-library
 | `artists` | Artist records (`iAma`), sort names, favorites, Store/cloud IDs, and artwork references. |
 | `playlists` | Folders, user playlists, smart playlists, subscribed catalog playlists, and system playlists, plus smart-playlist options and view preferences. |
 | `playlist_items` | Ordered `(playlist_persistent_id, position, track_persistent_id)` rows. |
-| `smart_playlist_rules` | `SLst` rule conditions with `(group_id, parent_group_id, depth)` tree linkage, `conjunction`, field/operator names, human-readable `description`, and `value_json`. |
+| `smart_playlist_rule_groups` | Normalized `SLst` rule group tree nodes (`group_id`, `parent_group_id`, `position`, `depth`, `conjunction`, `negated`), including group-only and empty groups. |
+| `smart_playlist_rules` | `SLst` leaf rule conditions linked via `(playlist_persistent_id, group_id)` with sibling `position`, `field_raw`/`field`, `operator_raw`/`operator`, human-readable `description`, and `value_json`. |
 | `social_profiles` | Apple Music social profiles (`isma`) referenced by shared playlists. |
 | `pending_cloud_deletions` | Pending offline iCloud Music Library track deletions (`dCma`). |
 | `v_playlist_tracks` | View joining `playlists`, `playlist_items`, and `tracks` in playlist order (excluding the internal master playlist, folder unions, and hidden cloud-only container). |

@@ -26,6 +26,8 @@ pub use model::{
     discover_default_library_path,
 };
 pub use sections::{AppleTimestamp, RawLibraryFile, SectionKind};
+#[cfg(feature = "sqlite")]
+pub use sqlite::SQLITE_SCHEMA_VERSION;
 
 #[cfg(test)]
 mod tests {

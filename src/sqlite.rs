@@ -12,14 +12,14 @@ use serde::Serialize;
 
 use crate::error::{MusicDbError, Result};
 use crate::model::{
-    Album, Artist, ArtworkCacheInfo, EqualizerPreset, Library, LibraryMetadata,
-    PendingCloudDeletion, PersistentId, Playlist, PlaylistViewPreferences, SmartCondition,
-    SmartPlaylistConfig, SmartPlaylistLimit, SmartRuleGroup, SmartRuleNode, SocialProfile, Track,
-    TrackDrmInfo, TrackGaplessInfo, TrackSortModes, TrackVideoInfo,
+    Album, Artist, ArtworkCacheInfo, DistinguishedPlaylistKind, EqualizerPreset, Library,
+    LibraryMetadata, PendingCloudDeletion, PersistentId, Playlist, PlaylistViewPreferences,
+    SmartCondition, SmartPlaylistConfig, SmartPlaylistLimit, SmartRuleGroup, SmartRuleNode,
+    SocialProfile, Track, TrackDrmInfo, TrackGaplessInfo, TrackSortModes, TrackVideoInfo,
 };
 
 /// Current exported SQLite schema revision written to `PRAGMA user_version`.
-const SQLITE_SCHEMA_VERSION: i32 = 1;
+pub const SQLITE_SCHEMA_VERSION: i32 = 2;
 
 /// Reinterprets a 64-bit unsigned integer into SQLite's two's-complement 64-bit `INTEGER` (`i64`),
 /// preserving sentinel bit patterns such as `0xFFFF_FFFF_FFFF_FFFD` (`-3` on Apple Music catalog `sagaId`s).
@@ -215,6 +215,11 @@ impl<D: fmt::Display> SqlCell for DisplayCell<D> {
     }
 }
 
+/// Sink abstraction shared by [`SchemaCollector`] (DDL) and [`RowBinder`] (DML).
+///
+/// **Invariant:** [`SchemaCollector`] runs each `visit_*` function once on `Entity::default()`, so
+/// visitors must emit an identical column sequence regardless of runtime field values — never wrap
+/// `s.col(...)` calls in data-dependent `if` branches (use `Option<T>` or [`visit_opt`] instead).
 trait ColumnSink {
     fn primary_key<T: SqlCell>(&mut self, name: &'static str, val: &T) -> Result<()>;
     fn col<T: SqlCell>(&mut self, name: &'static str, val: &T) -> Result<()>;
@@ -320,7 +325,8 @@ impl TableSchema {
             let _ = write!(sql, "    {} {}", col.name, col.sql_type.as_sql());
             if col.primary_key {
                 sql.push_str(" PRIMARY KEY");
-            } else if col.not_null {
+            }
+            if col.not_null {
                 sql.push_str(" NOT NULL");
             }
         }
@@ -1106,7 +1112,9 @@ fn visit_smart_playlist_limit<S: ColumnSink>(limit: &SmartPlaylistLimit, s: &mut
     } = limit;
 
     s.col("smart_limit_count", count)?;
-    s.col("smart_limit_unit", &DisplayCell(*unit))?;
+    s.enum_pair("smart_limit_unit", unit.raw(), *unit)?;
+    // `SmartSelectionMethod` is a non-injective 2-byte `(method, negate)` pair (like `SortMode`),
+    // so it intentionally stays TEXT-only.
     s.col("smart_limit_selection", &DisplayCell(*selection))?;
     Ok(())
 }
@@ -1154,7 +1162,7 @@ fn visit_playlist_view_preferences<S: ColumnSink>(
 
 #[expect(
     clippy::too_many_lines,
-    reason = "single-source exhaustive 60-column SQLite projection for Playlist"
+    reason = "single-source exhaustive 61-column SQLite projection for Playlist"
 )]
 fn visit_playlist<S: ColumnSink>(p: &Playlist, s: &mut S) -> Result<()> {
     let Playlist {
@@ -1306,10 +1314,11 @@ fn visit_pending_cloud_deletion<S: ColumnSink>(d: &PendingCloudDeletion, s: &mut
 impl Library {
     /// Exports the entire [`Library`] domain model into a normalized, indexed SQLite database file at `path`.
     ///
-    /// Sets `PRAGMA user_version = 1`. Wire-backed enums are exported as `<name>_raw INTEGER`
-    /// followed by `<name> TEXT` (for `suggestion_flag_raw`, the integer stores
+    /// Sets `PRAGMA user_version = 2` ([`SQLITE_SCHEMA_VERSION`]). Wire-backed enums are exported as
+    /// `<name>_raw INTEGER` followed by `<name> TEXT` (for `suggestion_flag_raw`, the integer stores
     /// [`crate::SuggestionFlag::raw`] — the canonical base code `0..=3` or `Unknown(v)` — while
-    /// `suggestion_locally_modified` holds the `0x0100` wire bit).
+    /// `suggestion_locally_modified` holds the `0x0100` wire bit). Smart playlist rule trees are
+    /// normalized across `smart_playlist_rule_groups` and `smart_playlist_rules`.
     ///
     /// Writes to a temporary file in the destination directory first and atomically renames it to `path`
     /// on completion so an existing file is never left half-written on failure.
@@ -1387,31 +1396,38 @@ fn create_tables(conn: &Connection, schemas: &EntitySchemas) -> Result<()> {
     }
 
     conn.execute_batch(
-        "
-        CREATE TABLE playlist_items (
-            playlist_persistent_id TEXT NOT NULL,
-            position INTEGER NOT NULL,
-            track_persistent_id TEXT NOT NULL,
-            PRIMARY KEY (playlist_persistent_id, position)
-        );
+        "\
+CREATE TABLE playlist_items (
+    playlist_persistent_id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    track_persistent_id TEXT NOT NULL,
+    PRIMARY KEY (playlist_persistent_id, position)
+);
 
-        CREATE TABLE smart_playlist_rules (
-            playlist_persistent_id TEXT NOT NULL,
-            rule_index INTEGER NOT NULL,
-            group_id INTEGER NOT NULL,
-            parent_group_id INTEGER,
-            depth INTEGER NOT NULL,
-            conjunction TEXT NOT NULL,
-            group_negated INTEGER NOT NULL,
-            field_id INTEGER NOT NULL,
-            field TEXT NOT NULL,
-            operator TEXT NOT NULL,
-            comparison_raw INTEGER NOT NULL,
-            description TEXT NOT NULL,
-            value_json TEXT NOT NULL,
-            PRIMARY KEY (playlist_persistent_id, rule_index)
-        );
-        ",
+CREATE TABLE smart_playlist_rule_groups (
+    playlist_persistent_id TEXT NOT NULL,
+    group_id INTEGER NOT NULL,
+    parent_group_id INTEGER,
+    position INTEGER NOT NULL,
+    depth INTEGER NOT NULL,
+    conjunction TEXT NOT NULL,
+    negated INTEGER NOT NULL,
+    PRIMARY KEY (playlist_persistent_id, group_id)
+);
+
+CREATE TABLE smart_playlist_rules (
+    playlist_persistent_id TEXT NOT NULL,
+    rule_index INTEGER NOT NULL,
+    group_id INTEGER NOT NULL,
+    position INTEGER NOT NULL,
+    field_raw INTEGER NOT NULL,
+    field TEXT NOT NULL,
+    operator_raw INTEGER NOT NULL,
+    operator TEXT NOT NULL,
+    description TEXT NOT NULL,
+    value_json TEXT NOT NULL,
+    PRIMARY KEY (playlist_persistent_id, rule_index)
+);",
     )?;
     Ok(())
 }
@@ -1445,12 +1461,17 @@ fn insert_playlists(
             playlist_persistent_id, position, track_persistent_id
         ) VALUES (?1, ?2, ?3)",
     )?;
+    let mut group_stmt = tx.prepare(
+        "INSERT INTO smart_playlist_rule_groups (
+            playlist_persistent_id, group_id, parent_group_id, position, depth,
+            conjunction, negated
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+    )?;
     let mut rule_stmt = tx.prepare(
         "INSERT INTO smart_playlist_rules (
-            playlist_persistent_id, rule_index, group_id, parent_group_id, depth,
-            conjunction, group_negated, field_id, field, operator, comparison_raw,
-            description, value_json
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            playlist_persistent_id, rule_index, group_id, position, field_raw,
+            field, operator_raw, operator, description, value_json
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
     )?;
 
     for p in playlists {
@@ -1469,137 +1490,161 @@ fn insert_playlists(
         if let Some(smart) = &p.smart_playlist
             && let Some(group) = &smart.rule_group
         {
-            let mut state = SmartRuleInsertState {
+            let mut inserter = SmartRuleInserter {
+                group_stmt: &mut group_stmt,
+                rule_stmt: &mut rule_stmt,
+                playlist_pid: p_pid,
                 rule_index: 0,
                 next_group_id: 1,
             };
-            insert_smart_rules_recursive(&mut rule_stmt, p_pid, group, 0, None, 0, &mut state)?;
+            inserter.insert_group(
+                group,
+                GroupPlacement {
+                    group_id: 0,
+                    parent_group_id: None,
+                    position: 0,
+                    depth: 0,
+                },
+            )?;
         }
     }
     Ok(())
 }
 
-struct SmartRuleInsertState {
+#[derive(Clone, Copy)]
+struct GroupPlacement {
+    group_id: i64,
+    parent_group_id: Option<i64>,
+    position: i64,
+    depth: i64,
+}
+
+struct SmartRuleInserter<'a, 'tx> {
+    group_stmt: &'a mut Statement<'tx>,
+    rule_stmt: &'a mut Statement<'tx>,
+    playlist_pid: &'a str,
     rule_index: i64,
     next_group_id: i64,
 }
 
-fn insert_smart_rules_recursive(
-    stmt: &mut Statement<'_>,
-    playlist_pid: &str,
-    group: &SmartRuleGroup,
-    group_id: i64,
-    parent_group_id: Option<i64>,
-    depth: i64,
-    state: &mut SmartRuleInsertState,
-) -> Result<()> {
-    let SmartRuleGroup {
-        conjunction,
-        negated,
-        rules,
-    } = group;
-    let conj_str = conjunction.to_string();
-    for node in rules {
-        match node {
-            SmartRuleNode::Group(sub) => {
-                let child_group_id = state.next_group_id;
-                state.next_group_id = state.next_group_id.saturating_add(1);
-                insert_smart_rules_recursive(
-                    stmt,
-                    playlist_pid,
-                    sub,
-                    child_group_id,
-                    Some(group_id),
-                    depth.saturating_add(1),
-                    state,
-                )?;
-            }
-            SmartRuleNode::Condition(cond) => {
-                let SmartCondition {
-                    field_id,
-                    field,
-                    operator,
-                    comparison_raw,
-                    value,
-                    description,
-                } = cond;
-                let val_json = serde_json::to_string(value)?;
-                stmt.execute(params![
-                    playlist_pid,
-                    state.rule_index,
-                    group_id,
-                    parent_group_id,
-                    depth,
-                    conj_str,
-                    i32::from(*negated),
-                    field_id,
-                    field.to_string(),
-                    operator.to_string(),
-                    comparison_raw,
-                    description,
-                    val_json,
-                ])?;
-                state.rule_index = state.rule_index.saturating_add(1);
+impl SmartRuleInserter<'_, '_> {
+    fn insert_group(&mut self, group: &SmartRuleGroup, placement: GroupPlacement) -> Result<()> {
+        let SmartRuleGroup {
+            conjunction,
+            negated,
+            rules,
+        } = group;
+        self.group_stmt.execute(params![
+            self.playlist_pid,
+            placement.group_id,
+            placement.parent_group_id,
+            placement.position,
+            placement.depth,
+            conjunction.to_string(),
+            i32::from(*negated),
+        ])?;
+
+        for (pos, node) in rules.iter().enumerate() {
+            let pos_i64 = i64::try_from(pos).unwrap_or(i64::MAX);
+            match node {
+                SmartRuleNode::Group(sub) => {
+                    let child_group_id = self.next_group_id;
+                    self.next_group_id = self.next_group_id.saturating_add(1);
+                    self.insert_group(
+                        sub,
+                        GroupPlacement {
+                            group_id: child_group_id,
+                            parent_group_id: Some(placement.group_id),
+                            position: pos_i64,
+                            depth: placement.depth.saturating_add(1),
+                        },
+                    )?;
+                }
+                SmartRuleNode::Condition(cond) => {
+                    let SmartCondition {
+                        field_id,
+                        field,
+                        operator,
+                        comparison_raw,
+                        value,
+                        description,
+                    } = cond;
+                    let val_json = serde_json::to_string(value)?;
+                    self.rule_stmt.execute(params![
+                        self.playlist_pid,
+                        self.rule_index,
+                        placement.group_id,
+                        pos_i64,
+                        field_id,
+                        field.to_string(),
+                        comparison_raw,
+                        operator.to_string(),
+                        description,
+                        val_json,
+                    ])?;
+                    self.rule_index = self.rule_index.saturating_add(1);
+                }
             }
         }
+        Ok(())
     }
-    Ok(())
 }
 
 fn create_indexes_and_views(conn: &Connection) -> Result<()> {
-    conn.execute_batch(
-        "
-        CREATE INDEX idx_tracks_album_pid ON tracks(album_persistent_id);
-        CREATE INDEX idx_tracks_artist_pid ON tracks(artist_persistent_id);
-        CREATE INDEX idx_tracks_title ON tracks(title);
-        CREATE INDEX idx_tracks_artist ON tracks(artist);
-        CREATE INDEX idx_tracks_album ON tracks(album);
-        CREATE INDEX idx_tracks_cloud_status ON tracks(cloud_status);
-        CREATE INDEX idx_tracks_suggestion ON tracks(suggestion_flag);
-        CREATE INDEX idx_tracks_unsynced ON tracks(has_unsynced_local_changes);
-        CREATE INDEX idx_albums_artist ON albums(artist);
-        CREATE INDEX idx_albums_title ON albums(title);
-        CREATE INDEX idx_artists_name ON artists(name);
-        CREATE INDEX idx_playlists_parent ON playlists(parent_persistent_id);
-        CREATE INDEX idx_playlists_name ON playlists(name);
-        CREATE INDEX idx_playlists_kind ON playlists(kind);
-        CREATE INDEX idx_playlist_items_track ON playlist_items(track_persistent_id);
+    let hidden_cloud_kind = DistinguishedPlaylistKind::HiddenCloudPlaylistOnlyTracks.raw();
+    conn.execute_batch(&format!(
+        "\
+CREATE INDEX idx_tracks_album_pid ON tracks(album_persistent_id);
+CREATE INDEX idx_tracks_artist_pid ON tracks(artist_persistent_id);
+CREATE INDEX idx_tracks_title ON tracks(title);
+CREATE INDEX idx_tracks_artist ON tracks(artist);
+CREATE INDEX idx_tracks_album ON tracks(album);
+CREATE INDEX idx_tracks_cloud_status ON tracks(cloud_status);
+CREATE INDEX idx_tracks_suggestion ON tracks(suggestion_flag);
+CREATE INDEX idx_tracks_unsynced ON tracks(has_unsynced_local_changes);
+CREATE INDEX idx_albums_artist ON albums(artist);
+CREATE INDEX idx_albums_title ON albums(title);
+CREATE INDEX idx_artists_name ON artists(name);
+CREATE INDEX idx_playlists_parent ON playlists(parent_persistent_id);
+CREATE INDEX idx_playlists_name ON playlists(name);
+CREATE INDEX idx_playlists_kind ON playlists(kind);
+CREATE INDEX idx_playlist_items_track ON playlist_items(track_persistent_id);
+CREATE INDEX idx_smart_playlist_rules_group ON smart_playlist_rules(playlist_persistent_id, group_id);
 
-        CREATE VIEW v_playlist_tracks AS
-        SELECT
-            p.persistent_id AS playlist_persistent_id,
-            p.name AS playlist_name,
-            p.kind AS playlist_kind,
-            p.system_kind AS playlist_system_kind,
-            pi.position AS position,
-            t.persistent_id AS track_persistent_id,
-            t.title AS track_title,
-            t.artist AS track_artist,
-            t.album AS track_album,
-            t.duration_ms AS duration_ms,
-            t.playlist_only AS track_playlist_only,
-            t.store_track_adam_id AS store_track_adam_id
-        FROM playlist_items pi
-        JOIN playlists p ON p.persistent_id = pi.playlist_persistent_id
-        LEFT JOIN tracks t ON t.persistent_id = pi.track_persistent_id
-        WHERE p.is_master = 0
-          AND p.is_folder = 0
-          AND p.system_kind_raw != 63
-        ORDER BY pi.playlist_persistent_id, pi.position;
+CREATE VIEW v_playlist_tracks AS
+SELECT
+    p.persistent_id AS playlist_persistent_id,
+    p.name AS playlist_name,
+    p.kind AS playlist_kind,
+    p.system_kind AS playlist_system_kind,
+    pi.position AS position,
+    t.persistent_id AS track_persistent_id,
+    t.title AS track_title,
+    t.artist AS track_artist,
+    t.album AS track_album,
+    t.duration_ms AS duration_ms,
+    t.playlist_only AS track_playlist_only,
+    t.store_track_adam_id AS store_track_adam_id
+FROM playlist_items pi
+JOIN playlists p ON p.persistent_id = pi.playlist_persistent_id
+LEFT JOIN tracks t ON t.persistent_id = pi.track_persistent_id
+WHERE p.is_master = 0
+  AND p.is_folder = 0
+  AND p.system_kind_raw != {hidden_cloud_kind}
+ORDER BY pi.playlist_persistent_id, pi.position;
 
-        CREATE VIEW v_tracks_enriched AS
-        SELECT
-            t.*,
-            al.title AS linked_album_title,
-            al.catalog_genre AS album_catalog_genre,
-            al.suggestion_flag AS album_suggestion_flag,
-            ar.name AS linked_artist_name,
-            ar.suggestion_flag AS artist_suggestion_flag
-        FROM tracks t
-        LEFT JOIN albums al ON al.persistent_id = t.album_persistent_id
-        LEFT JOIN artists ar ON ar.persistent_id = t.artist_persistent_id;
-        ",
-    )?;
+CREATE VIEW v_tracks_enriched AS
+SELECT
+    t.*,
+    al.title AS linked_album_title,
+    al.catalog_genre AS album_catalog_genre,
+    al.suggestion_flag AS album_suggestion_flag,
+    ar.name AS linked_artist_name,
+    ar.suggestion_flag AS artist_suggestion_flag
+FROM tracks t
+LEFT JOIN albums al ON al.persistent_id = t.album_persistent_id
+LEFT JOIN artists ar ON ar.persistent_id = t.artist_persistent_id;"
+    ))?;
     Ok(())
 }
 
@@ -1610,9 +1655,9 @@ mod tests {
     use super::*;
     use crate::model::{
         AudioTraits, CatalogAlbumType, CloudDeletionKind, CloudLibraryState, CloudStatus,
-        ContentRating, DistinguishedPlaylistKind, DownloadedStatus, EmbeddedArtworkKind, MediaKind,
-        PlaylistKind, PlaylistShareMode, SmartConjunction, SmartField, SmartLimitUnit,
-        SmartOperator, SmartRuleValue, SmartSelectionMethod, SortMode, SuggestionFlag,
+        ContentRating, DownloadedStatus, EmbeddedArtworkKind, MediaKind, PlaylistKind,
+        PlaylistShareMode, SmartConjunction, SmartField, SmartLimitUnit, SmartOperator,
+        SmartRuleValue, SmartSelectionMethod, SortMode, SuggestionFlag,
     };
 
     #[test]
@@ -1923,14 +1968,24 @@ mod tests {
     }
 
     #[derive(Debug, PartialEq, Eq)]
+    struct SmartRuleGroupRow {
+        group_id: i64,
+        parent_group_id: Option<i64>,
+        position: i64,
+        depth: i64,
+        conjunction: String,
+        negated: i64,
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
     struct SmartRuleRow {
         rule_index: i64,
         group_id: i64,
-        parent_group_id: Option<i64>,
-        depth: i64,
-        conjunction: String,
-        group_negated: i64,
+        position: i64,
+        field_raw: i64,
         field: String,
+        operator_raw: i64,
+        operator: String,
     }
 
     fn assert_track_columns(conn: &Connection) {
@@ -2164,6 +2219,8 @@ mod tests {
         suggestion_flag_raw: i64,
         smart_is_genius: Option<i64>,
         smart_limit_count: Option<i64>,
+        smart_limit_unit_raw: Option<i64>,
+        smart_limit_unit: Option<String>,
         view_as: Option<String>,
     }
 
@@ -2171,6 +2228,8 @@ mod tests {
     struct StandardPlaylistOptsRow {
         smart_live_updating: Option<i64>,
         smart_is_genius: Option<i64>,
+        smart_limit_unit_raw: Option<i64>,
+        smart_limit_unit: Option<String>,
         smart_playlist_json: Option<String>,
         view_as: Option<String>,
         view_preferences_json: Option<String>,
@@ -2191,7 +2250,7 @@ mod tests {
         );
     }
 
-    fn assert_album_artist_and_playlist_columns(conn: &Connection) {
+    fn assert_album_and_artist_columns(conn: &Connection) {
         let album_sf: (i64, String) = conn
             .query_row(
                 "SELECT suggestion_flag_raw, suggestion_flag FROM albums",
@@ -2209,11 +2268,14 @@ mod tests {
             )
             .expect("query artist suggestion_flag");
         assert_eq!(artist_sf, (3, "SuggestLess".to_owned()));
+    }
 
+    fn assert_playlist_columns(conn: &Connection) {
         let smart_row = conn
             .query_row(
                 "SELECT system_kind_raw, system_kind, share_mode_raw, share_mode,
-                        suggestion_flag_raw, smart_is_genius, smart_limit_count, view_as
+                        suggestion_flag_raw, smart_is_genius, smart_limit_count,
+                        smart_limit_unit_raw, smart_limit_unit, view_as
                  FROM playlists WHERE persistent_id = 'CC00000000000003'",
                 [],
                 |r| {
@@ -2225,7 +2287,9 @@ mod tests {
                         suggestion_flag_raw: r.get(4)?,
                         smart_is_genius: r.get(5)?,
                         smart_limit_count: r.get(6)?,
-                        view_as: r.get(7)?,
+                        smart_limit_unit_raw: r.get(7)?,
+                        smart_limit_unit: r.get(8)?,
+                        view_as: r.get(9)?,
                     })
                 },
             )
@@ -2240,23 +2304,27 @@ mod tests {
                 suggestion_flag_raw: 2,
                 smart_is_genius: Some(1),
                 smart_limit_count: Some(25),
+                smart_limit_unit_raw: Some(i64::from(SmartLimitUnit::Items.raw())),
+                smart_limit_unit: Some("Items".to_owned()),
                 view_as: Some("Playlist".to_owned()),
             }
         );
 
         let std_opts = conn
             .query_row(
-                "SELECT smart_live_updating, smart_is_genius, smart_playlist_json, view_as,
-                        view_preferences_json
+                "SELECT smart_live_updating, smart_is_genius, smart_limit_unit_raw,
+                        smart_limit_unit, smart_playlist_json, view_as, view_preferences_json
                  FROM playlists WHERE persistent_id = 'CC00000000000004'",
                 [],
                 |r| {
                     Ok(StandardPlaylistOptsRow {
                         smart_live_updating: r.get(0)?,
                         smart_is_genius: r.get(1)?,
-                        smart_playlist_json: r.get(2)?,
-                        view_as: r.get(3)?,
-                        view_preferences_json: r.get(4)?,
+                        smart_limit_unit_raw: r.get(2)?,
+                        smart_limit_unit: r.get(3)?,
+                        smart_playlist_json: r.get(4)?,
+                        view_as: r.get(5)?,
+                        view_preferences_json: r.get(6)?,
                     })
                 },
             )
@@ -2266,6 +2334,8 @@ mod tests {
             StandardPlaylistOptsRow {
                 smart_live_updating: None,
                 smart_is_genius: None,
+                smart_limit_unit_raw: None,
+                smart_limit_unit: None,
                 smart_playlist_json: None,
                 view_as: None,
                 view_preferences_json: None,
@@ -2306,10 +2376,74 @@ mod tests {
         assert_eq!(te_count, 2);
     }
 
+    fn assert_smart_rule_groups(conn: &Connection) {
+        let mut group_stmt = conn
+            .prepare(
+                "SELECT group_id, parent_group_id, position, depth, conjunction, negated
+                 FROM smart_playlist_rule_groups
+                 WHERE playlist_persistent_id = 'CC00000000000003'
+                 ORDER BY group_id",
+            )
+            .expect("prepare smart_playlist_rule_groups");
+        let groups: Vec<SmartRuleGroupRow> = group_stmt
+            .query_map([], |r| {
+                Ok(SmartRuleGroupRow {
+                    group_id: r.get(0)?,
+                    parent_group_id: r.get(1)?,
+                    position: r.get(2)?,
+                    depth: r.get(3)?,
+                    conjunction: r.get(4)?,
+                    negated: r.get(5)?,
+                })
+            })
+            .expect("query smart_playlist_rule_groups")
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .expect("collect smart_playlist_rule_groups");
+        assert_eq!(
+            groups,
+            vec![
+                SmartRuleGroupRow {
+                    group_id: 0,
+                    parent_group_id: None,
+                    position: 0,
+                    depth: 0,
+                    conjunction: "All".to_owned(),
+                    negated: 0,
+                },
+                SmartRuleGroupRow {
+                    group_id: 1,
+                    parent_group_id: Some(0),
+                    position: 1,
+                    depth: 1,
+                    conjunction: "Any".to_owned(),
+                    negated: 0,
+                },
+                SmartRuleGroupRow {
+                    group_id: 2,
+                    parent_group_id: Some(1),
+                    position: 1,
+                    depth: 2,
+                    conjunction: "All".to_owned(),
+                    negated: 1,
+                },
+                SmartRuleGroupRow {
+                    group_id: 3,
+                    parent_group_id: Some(0),
+                    position: 2,
+                    depth: 1,
+                    conjunction: "Any".to_owned(),
+                    negated: 0,
+                },
+            ]
+        );
+    }
+
     fn assert_smart_rules(conn: &Connection) {
+        assert_smart_rule_groups(conn);
+
         let mut rule_stmt = conn
             .prepare(
-                "SELECT rule_index, group_id, parent_group_id, depth, conjunction, group_negated, field
+                "SELECT rule_index, group_id, position, field_raw, field, operator_raw, operator
                  FROM smart_playlist_rules
                  WHERE playlist_persistent_id = 'CC00000000000003'
                  ORDER BY rule_index",
@@ -2320,11 +2454,11 @@ mod tests {
                 Ok(SmartRuleRow {
                     rule_index: r.get(0)?,
                     group_id: r.get(1)?,
-                    parent_group_id: r.get(2)?,
-                    depth: r.get(3)?,
-                    conjunction: r.get(4)?,
-                    group_negated: r.get(5)?,
-                    field: r.get(6)?,
+                    position: r.get(2)?,
+                    field_raw: r.get(3)?,
+                    field: r.get(4)?,
+                    operator_raw: r.get(5)?,
+                    operator: r.get(6)?,
                 })
             })
             .expect("query smart_playlist_rules")
@@ -2336,38 +2470,38 @@ mod tests {
                 SmartRuleRow {
                     rule_index: 0,
                     group_id: 0,
-                    parent_group_id: None,
-                    depth: 0,
-                    conjunction: "All".to_owned(),
-                    group_negated: 0,
+                    position: 0,
+                    field_raw: 0x04,
                     field: "Artist".to_owned(),
+                    operator_raw: 0x0100_0002,
+                    operator: "Contains".to_owned(),
                 },
                 SmartRuleRow {
                     rule_index: 1,
                     group_id: 1,
-                    parent_group_id: Some(0),
-                    depth: 1,
-                    conjunction: "Any".to_owned(),
-                    group_negated: 0,
+                    position: 0,
+                    field_raw: 0x03,
                     field: "Album".to_owned(),
+                    operator_raw: 0x0100_0002,
+                    operator: "Contains".to_owned(),
                 },
                 SmartRuleRow {
                     rule_index: 2,
                     group_id: 2,
-                    parent_group_id: Some(1),
-                    depth: 2,
-                    conjunction: "All".to_owned(),
-                    group_negated: 1,
+                    position: 0,
+                    field_raw: 0x02,
                     field: "Title".to_owned(),
+                    operator_raw: 0x0100_0002,
+                    operator: "Contains".to_owned(),
                 },
                 SmartRuleRow {
                     rule_index: 3,
                     group_id: 3,
-                    parent_group_id: Some(0),
-                    depth: 1,
-                    conjunction: "Any".to_owned(),
-                    group_negated: 0,
+                    position: 0,
+                    field_raw: 0x08,
                     field: "Genre".to_owned(),
+                    operator_raw: 0x0100_0002,
+                    operator: "Contains".to_owned(),
                 },
             ]
         );
@@ -2387,7 +2521,7 @@ mod tests {
         let user_version: i32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("query user_version");
-        assert_eq!(user_version, 1);
+        assert_eq!(user_version, SQLITE_SCHEMA_VERSION);
 
         for schema in schemas.all() {
             let mut stmt = conn
@@ -2405,11 +2539,307 @@ mod tests {
             );
         }
 
+        // `PRIMARY KEY NOT NULL` must be explicit on TEXT primary keys so SQLite rejects NULL inserts.
+        let (pk_notnull, pk_flag): (i64, i64) = conn
+            .query_row(
+                "SELECT \"notnull\", pk FROM pragma_table_info('tracks') WHERE name = 'persistent_id'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("query tracks.persistent_id table_info");
+        assert_eq!((pk_notnull, pk_flag), (1, 1));
+        assert!(
+            conn.execute("INSERT INTO tracks (persistent_id) VALUES (NULL)", [])
+                .is_err(),
+            "TEXT PRIMARY KEY NOT NULL must reject NULL persistent_id"
+        );
+
         assert_library_metadata_columns(&conn);
         assert_track_columns(&conn);
         assert_artwork_cache_columns(&conn);
-        assert_album_artist_and_playlist_columns(&conn);
+        assert_album_and_artist_columns(&conn);
+        assert_playlist_columns(&conn);
         assert_views(&conn);
         assert_smart_rules(&conn);
+    }
+
+    struct ReconstructedConditionRow {
+        group_id: i64,
+        position: i64,
+        condition: SmartCondition,
+    }
+
+    fn reconstruct_smart_rule_group(
+        groups: &[SmartRuleGroupRow],
+        rules: &[ReconstructedConditionRow],
+        group_id: i64,
+        expected_depth: i64,
+    ) -> SmartRuleGroup {
+        let g = groups
+            .iter()
+            .find(|row| row.group_id == group_id)
+            .expect("group row must exist");
+        assert_eq!(g.depth, expected_depth);
+        let conjunction = match g.conjunction.as_str() {
+            "All" => SmartConjunction::All,
+            "Any" => SmartConjunction::Any,
+            other => panic!("unexpected conjunction {other}"),
+        };
+
+        let mut children: Vec<(i64, SmartRuleNode)> = Vec::new();
+        for child_g in groups
+            .iter()
+            .filter(|row| row.parent_group_id == Some(group_id))
+        {
+            let sub =
+                reconstruct_smart_rule_group(groups, rules, child_g.group_id, expected_depth + 1);
+            children.push((child_g.position, SmartRuleNode::Group(sub)));
+        }
+        for cond_row in rules.iter().filter(|row| row.group_id == group_id) {
+            children.push((
+                cond_row.position,
+                SmartRuleNode::Condition(cond_row.condition.clone()),
+            ));
+        }
+        children.sort_by_key(|(pos, _)| *pos);
+        for (expected_pos, (actual_pos, _)) in children.iter().enumerate() {
+            assert_eq!(*actual_pos, i64::try_from(expected_pos).unwrap());
+        }
+
+        SmartRuleGroup {
+            conjunction,
+            negated: g.negated != 0,
+            rules: children.into_iter().map(|(_, node)| node).collect(),
+        }
+    }
+
+    fn load_smart_rule_tree(conn: &Connection, pid: &str) -> SmartRuleGroup {
+        let mut g_stmt = conn
+            .prepare(
+                "SELECT group_id, parent_group_id, position, depth, conjunction, negated
+                 FROM smart_playlist_rule_groups
+                 WHERE playlist_persistent_id = ?1
+                 ORDER BY group_id",
+            )
+            .expect("prepare groups");
+        let groups: Vec<SmartRuleGroupRow> = g_stmt
+            .query_map([pid], |r| {
+                Ok(SmartRuleGroupRow {
+                    group_id: r.get(0)?,
+                    parent_group_id: r.get(1)?,
+                    position: r.get(2)?,
+                    depth: r.get(3)?,
+                    conjunction: r.get(4)?,
+                    negated: r.get(5)?,
+                })
+            })
+            .expect("query groups")
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .expect("collect groups");
+
+        let mut r_stmt = conn
+            .prepare(
+                "SELECT group_id, position, field_raw, field, operator_raw, operator,
+                        description, value_json
+                 FROM smart_playlist_rules
+                 WHERE playlist_persistent_id = ?1
+                 ORDER BY rule_index",
+            )
+            .expect("prepare rules");
+        let rules: Vec<ReconstructedConditionRow> = r_stmt
+            .query_map([pid], |r| {
+                let group_id: i64 = r.get(0)?;
+                let position: i64 = r.get(1)?;
+                let field_raw: u32 = r.get(2)?;
+                let field_text: String = r.get(3)?;
+                let operator_raw: u32 = r.get(4)?;
+                let operator_text: String = r.get(5)?;
+                let description: String = r.get(6)?;
+                let value_json: String = r.get(7)?;
+                let field = SmartField::from(field_raw);
+                let operator = SmartOperator::from(operator_raw);
+                assert_eq!(field.to_string(), field_text);
+                assert_eq!(operator.to_string(), operator_text);
+                let value: SmartRuleValue =
+                    serde_json::from_str(&value_json).expect("deserialize value_json");
+                Ok(ReconstructedConditionRow {
+                    group_id,
+                    position,
+                    condition: SmartCondition {
+                        field_id: field_raw,
+                        field,
+                        operator,
+                        comparison_raw: operator_raw,
+                        value,
+                        description,
+                    },
+                })
+            })
+            .expect("query rules")
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .expect("collect rules");
+
+        let root = groups
+            .iter()
+            .find(|g| g.parent_group_id.is_none())
+            .expect("root group must exist");
+        assert_eq!((root.group_id, root.position, root.depth), (0, 0, 0));
+        reconstruct_smart_rule_group(&groups, &rules, root.group_id, 0)
+    }
+
+    fn smart_group(
+        conjunction: SmartConjunction,
+        negated: bool,
+        rules: Vec<SmartRuleNode>,
+    ) -> SmartRuleGroup {
+        SmartRuleGroup {
+            conjunction,
+            negated,
+            rules,
+        }
+    }
+
+    fn build_smart_rule_tree_cases() -> Vec<(PersistentId, &'static str, SmartRuleGroup)> {
+        vec![
+            (
+                PersistentId(0xCC00_0000_0000_1001),
+                "Rush: Negated Group-Only Root",
+                smart_group(
+                    SmartConjunction::Any,
+                    true,
+                    vec![
+                        SmartRuleNode::Group(smart_group(
+                            SmartConjunction::All,
+                            false,
+                            vec![rush_condition(0x04, SmartField::Artist, "Rush")],
+                        )),
+                        SmartRuleNode::Group(smart_group(
+                            SmartConjunction::Any,
+                            true,
+                            vec![rush_condition(0x03, SmartField::Album, "Signals")],
+                        )),
+                    ],
+                ),
+            ),
+            (
+                PersistentId(0xCC00_0000_0000_1002),
+                "Rush: Negated Group-Only Intermediate",
+                smart_group(
+                    SmartConjunction::All,
+                    false,
+                    vec![SmartRuleNode::Group(smart_group(
+                        SmartConjunction::All,
+                        true,
+                        vec![SmartRuleNode::Group(smart_group(
+                            SmartConjunction::Any,
+                            false,
+                            vec![
+                                rush_condition(0x02, SmartField::Title, "Subdivisions"),
+                                rush_condition(0x02, SmartField::Title, "Analog Kid"),
+                            ],
+                        ))],
+                    ))],
+                ),
+            ),
+            (
+                PersistentId(0xCC00_0000_0000_1003),
+                "Rush: Interleaved Siblings",
+                smart_group(
+                    SmartConjunction::All,
+                    false,
+                    vec![
+                        rush_condition(0x04, SmartField::Artist, "Rush"),
+                        SmartRuleNode::Group(smart_group(
+                            SmartConjunction::Any,
+                            false,
+                            vec![
+                                rush_condition(0x03, SmartField::Album, "2112"),
+                                rush_condition(0x03, SmartField::Album, "Hemispheres"),
+                            ],
+                        )),
+                        rush_condition(0x08, SmartField::Genre, "Progressive Rock"),
+                    ],
+                ),
+            ),
+            (
+                PersistentId(0xCC00_0000_0000_1004),
+                "Rush: Standalone Empty Group",
+                smart_group(SmartConjunction::Any, false, Vec::new()),
+            ),
+            (
+                PersistentId(0xCC00_0000_0000_1005),
+                "Rush: Nested Empty Group",
+                smart_group(
+                    SmartConjunction::All,
+                    false,
+                    vec![
+                        SmartRuleNode::Group(smart_group(SmartConjunction::Any, true, Vec::new())),
+                        rush_condition(0x02, SmartField::Title, "La Villa Strangiato"),
+                    ],
+                ),
+            ),
+        ]
+    }
+
+    #[test]
+    fn export_sqlite_smart_rule_trees_roundtrip_without_json() {
+        let cases = build_smart_rule_tree_cases();
+        let mut lib = Library::default();
+        lib.playlists = cases
+            .iter()
+            .map(|(pid, name, tree)| Playlist {
+                persistent_id: *pid,
+                name: Some((*name).to_owned()),
+                kind: PlaylistKind::Smart,
+                is_smart: true,
+                smart_playlist: Some(SmartPlaylistConfig {
+                    live_updating: true,
+                    match_rules: true,
+                    rule_group: Some(tree.clone()),
+                    ..SmartPlaylistConfig::default()
+                }),
+                ..Playlist::default()
+            })
+            .collect();
+        lib.rebuild_indexes();
+
+        let dir = tempfile::tempdir().expect("create tempdir");
+        let db_path = dir.path().join("rush_smart_trees.sqlite");
+        lib.export_sqlite(&db_path).expect("export_sqlite");
+        let conn = Connection::open(&db_path).expect("open sqlite");
+
+        let orphan_rules: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM smart_playlist_rules r
+                 LEFT JOIN smart_playlist_rule_groups g
+                   ON g.playlist_persistent_id = r.playlist_persistent_id
+                  AND g.group_id = r.group_id
+                 WHERE g.group_id IS NULL",
+                [],
+                |r| r.get(0),
+            )
+            .expect("count orphaned rule group refs");
+        assert_eq!(orphan_rules, 0);
+
+        let orphan_parents: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM smart_playlist_rule_groups g
+                 LEFT JOIN smart_playlist_rule_groups p
+                   ON p.playlist_persistent_id = g.playlist_persistent_id
+                  AND p.group_id = g.parent_group_id
+                 WHERE g.parent_group_id IS NOT NULL AND p.group_id IS NULL",
+                [],
+                |r| r.get(0),
+            )
+            .expect("count orphaned parent group refs");
+        assert_eq!(orphan_parents, 0);
+
+        for (pid, name, expected) in &cases {
+            let reconstructed = load_smart_rule_tree(&conn, &pid.to_string());
+            assert_eq!(
+                &reconstructed, expected,
+                "smart rule tree mismatch for playlist {name}"
+            );
+        }
     }
 }

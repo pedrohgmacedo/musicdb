@@ -1732,6 +1732,21 @@ pub enum SmartLimitUnit {
     Unknown(u8),
 }
 
+impl SmartLimitUnit {
+    /// Returns the raw `u8` wire code for this limit unit.
+    #[must_use]
+    pub const fn raw(self) -> u8 {
+        match self {
+            Self::Minutes => 1,
+            Self::Megabytes => 2,
+            Self::Items => 3,
+            Self::Hours => 4,
+            Self::Gigabytes => 5,
+            Self::Unknown(v) => v,
+        }
+    }
+}
+
 impl From<u8> for SmartLimitUnit {
     fn from(v: u8) -> Self {
         match v {
@@ -1742,6 +1757,12 @@ impl From<u8> for SmartLimitUnit {
             5 => Self::Gigabytes,
             other => Self::Unknown(other),
         }
+    }
+}
+
+impl From<SmartLimitUnit> for u8 {
+    fn from(v: SmartLimitUnit) -> Self {
+        v.raw()
     }
 }
 
@@ -6651,43 +6672,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn smart_playlist_options_and_operator_section_model_parity() {
-        // SmartLimitUnit::from(u) <-> SmartPlaylistOptions::limit_unit_name() across all u8.
-        for unit in 0u8..=u8::MAX {
-            let opts = crate::sections::SmartPlaylistOptions {
-                limit_unit: unit,
-                ..Default::default()
-            };
-            let is_known_model = !matches!(SmartLimitUnit::from(unit), SmartLimitUnit::Unknown(_));
-            let is_known_section = opts.limit_unit_name() != "unknown_unit";
-            assert_eq!(
-                is_known_model, is_known_section,
-                "SmartLimitUnit vs limit_unit_name mismatch for unit {unit}"
-            );
-        }
-
-        // SmartSelectionMethod::from((m, n)) <-> SmartPlaylistOptions::selection_method_name().
-        for method in 0u8..=u8::MAX {
-            for negate in [0u8, 1, 2, u8::MAX] {
-                let opts = crate::sections::SmartPlaylistOptions {
-                    limit_selection_method: method,
-                    negate_limit_selection_method: negate,
-                    ..Default::default()
-                };
-                let is_known_model = !matches!(
-                    SmartSelectionMethod::from((method, negate)),
-                    SmartSelectionMethod::Unknown { .. }
-                );
-                let is_known_section = opts.selection_method_name() != "unknown_selection_method";
-                assert_eq!(
-                    is_known_model, is_known_section,
-                    "SmartSelectionMethod vs selection_method_name mismatch for (0x{method:02X}, {negate})"
-                );
-            }
-        }
-
-        // SmartOperator::from(raw) <-> SmartPlaylistRule::comparison_description() across flag combinations.
+    fn assert_smart_operator_section_model_parity() {
         let base_candidates: [u32; 14] = [
             0,
             SmartOperatorFlags::IS.bits(),
@@ -6739,6 +6724,48 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn smart_playlist_options_and_operator_section_model_parity() {
+        // SmartLimitUnit::from(u) <-> SmartPlaylistOptions::limit_unit_name() + raw() across all u8.
+        for unit in 0u8..=u8::MAX {
+            let decoded = SmartLimitUnit::from(unit);
+            assert_eq!(decoded.raw(), unit);
+            assert_eq!(u8::from(decoded), unit);
+            let opts = crate::sections::SmartPlaylistOptions {
+                limit_unit: unit,
+                ..Default::default()
+            };
+            let is_known_model = !matches!(decoded, SmartLimitUnit::Unknown(_));
+            let is_known_section = opts.limit_unit_name() != "unknown_unit";
+            assert_eq!(
+                is_known_model, is_known_section,
+                "SmartLimitUnit vs limit_unit_name mismatch for unit {unit}"
+            );
+        }
+
+        // SmartSelectionMethod::from((m, n)) <-> SmartPlaylistOptions::selection_method_name().
+        for method in 0u8..=u8::MAX {
+            for negate in [0u8, 1, 2, u8::MAX] {
+                let opts = crate::sections::SmartPlaylistOptions {
+                    limit_selection_method: method,
+                    negate_limit_selection_method: negate,
+                    ..Default::default()
+                };
+                let is_known_model = !matches!(
+                    SmartSelectionMethod::from((method, negate)),
+                    SmartSelectionMethod::Unknown { .. }
+                );
+                let is_known_section = opts.selection_method_name() != "unknown_selection_method";
+                assert_eq!(
+                    is_known_model, is_known_section,
+                    "SmartSelectionMethod vs selection_method_name mismatch for (0x{method:02X}, {negate})"
+                );
+            }
+        }
+
+        assert_smart_operator_section_model_parity();
     }
 
     #[test]
