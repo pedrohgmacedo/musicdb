@@ -4926,13 +4926,14 @@ impl Playlist {
         track_persistent_ids: Vec<PersistentId>,
         raw_smart_rules: Option<&SlstSection>,
         raw_smart_options: Option<&SmartPlaylistOptions>,
+        tz_offset_seconds: i32,
     ) {
         self.track_persistent_ids = track_persistent_ids;
         let has_smart_blocks = raw_smart_rules.is_some() || raw_smart_options.is_some();
         self.is_smart = !self.is_folder && has_smart_blocks;
         self.smart_playlist = self
             .is_smart
-            .then(|| decode_smart_playlist(raw_smart_options, raw_smart_rules));
+            .then(|| decode_smart_playlist(raw_smart_options, raw_smart_rules, tz_offset_seconds));
 
         self.kind = if self.is_master {
             PlaylistKind::Master
@@ -4969,7 +4970,13 @@ impl Playlist {
             );
         }
 
-        pl.finalize_playlist(h, track_persistent_ids, raw_smart_rules, raw_smart_options);
+        pl.finalize_playlist(
+            h,
+            track_persistent_ids,
+            raw_smart_rules,
+            raw_smart_options,
+            tz_offset_seconds,
+        );
         pl
     }
 
@@ -4998,6 +5005,7 @@ impl Playlist {
             track_persistent_ids,
             raw_smart_rules.as_deref(),
             raw_smart_options.as_deref(),
+            tz_offset_seconds,
         );
         pl
     }
@@ -5005,8 +5013,8 @@ impl Playlist {
 
 /// Converts a single [`PlaylistItem`] without library timezone context (`timezone_offset_seconds = 0`).
 ///
-/// Local-epoch timestamps (`date_created`, `date_modified`) are left unadjusted; use
-/// [`Library::from`] to apply `outer_header.timezone_offset_seconds`.
+/// Local-epoch timestamps (`date_created`, `date_modified`, and smart playlist date rules) are left
+/// unadjusted; use [`Library::from`] to apply `outer_header.timezone_offset_seconds`.
 impl From<&PlaylistItem> for Playlist {
     fn from(lpma: &PlaylistItem) -> Self {
         Self::from_raw_with_tz(lpma, 0)
@@ -5139,24 +5147,36 @@ struct PlaylistCloudPlist {
     group_sort_key: LossyPlistString,
 }
 
+fn merge_opt<T>(slot: &mut Option<T>, value: Option<T>) {
+    if let Some(v) = value {
+        slot.get_or_insert(v);
+    }
+}
+
 fn apply_playlist_cloud_plist(pl: &mut Playlist, raw_bytes: &[u8]) {
     #[cfg(feature = "serde")]
     {
         if let Ok(parsed) = plist::from_bytes::<PlaylistCloudPlist>(raw_bytes) {
-            pl.universal_library_id = parsed.universal_library_id.0;
-            pl.cloud_uuid = parsed.cloud_uuid.0;
-            pl.subscribed_container_url = parsed.subscribed_container_url.0;
-            pl.owner_name = parsed.owner_name.0;
-            pl.owner_id = parsed.owner_id.0;
-            pl.description = parsed.description.0;
-            pl.cloud_artwork_url = parsed.cloud_artwork_url.0;
-            pl.cloud_artwork_token = parsed.cloud_artwork_token.0;
-            pl.version_hash = parsed.version_hash.0;
-            pl.motion_artwork_url = parsed.motion_artwork_url.0;
-            pl.motion_preview_frame_url = parsed.motion_preview_frame_url.0;
-            pl.motion_artwork_token = parsed.motion_artwork_token.0;
-            pl.cover_artwork_recipe = parsed.cover_artwork_recipe.0;
-            pl.group_sort_key = parsed.group_sort_key.0;
+            merge_opt(&mut pl.universal_library_id, parsed.universal_library_id.0);
+            merge_opt(&mut pl.cloud_uuid, parsed.cloud_uuid.0);
+            merge_opt(
+                &mut pl.subscribed_container_url,
+                parsed.subscribed_container_url.0,
+            );
+            merge_opt(&mut pl.owner_name, parsed.owner_name.0);
+            merge_opt(&mut pl.owner_id, parsed.owner_id.0);
+            merge_opt(&mut pl.description, parsed.description.0);
+            merge_opt(&mut pl.cloud_artwork_url, parsed.cloud_artwork_url.0);
+            merge_opt(&mut pl.cloud_artwork_token, parsed.cloud_artwork_token.0);
+            merge_opt(&mut pl.version_hash, parsed.version_hash.0);
+            merge_opt(&mut pl.motion_artwork_url, parsed.motion_artwork_url.0);
+            merge_opt(
+                &mut pl.motion_preview_frame_url,
+                parsed.motion_preview_frame_url.0,
+            );
+            merge_opt(&mut pl.motion_artwork_token, parsed.motion_artwork_token.0);
+            merge_opt(&mut pl.cover_artwork_recipe, parsed.cover_artwork_recipe.0);
+            merge_opt(&mut pl.group_sort_key, parsed.group_sort_key.0);
         }
     }
 
@@ -5167,26 +5187,54 @@ fn apply_playlist_cloud_plist(pl: &mut Playlist, raw_bytes: &[u8]) {
         else {
             return;
         };
-        pl.universal_library_id = plist_dict_str(&dict, "universal-library-id");
-        pl.cloud_uuid = plist_dict_str(&dict, "uuid");
-        pl.subscribed_container_url = plist_dict_str(&dict, "subscribed-container-url");
-        pl.owner_name = plist_dict_str(&dict, "ownerName");
-        pl.owner_id = plist_dict_str(&dict, "ownerID");
-        pl.description = plist_dict_str(&dict, "description");
-        pl.cloud_artwork_url = plist_dict_str(&dict, "cloud-artwork-url");
-        pl.cloud_artwork_token = plist_dict_str(&dict, "cloud-artwork-token");
-        pl.version_hash = plist_dict_str(&dict, "version-hash");
-        pl.motion_artwork_url = plist_dict_str(&dict, "motion-artwork-url");
-        pl.motion_preview_frame_url = plist_dict_str(&dict, "motion-preview-frame-url");
-        pl.motion_artwork_token = plist_dict_str(&dict, "motion-artwork-token");
-        pl.cover_artwork_recipe = plist_dict_str(&dict, "cover-artwork-recipe");
-        pl.group_sort_key = plist_dict_str(&dict, "group-sort-key");
+        merge_opt(
+            &mut pl.universal_library_id,
+            plist_dict_str(&dict, "universal-library-id"),
+        );
+        merge_opt(&mut pl.cloud_uuid, plist_dict_str(&dict, "uuid"));
+        merge_opt(
+            &mut pl.subscribed_container_url,
+            plist_dict_str(&dict, "subscribed-container-url"),
+        );
+        merge_opt(&mut pl.owner_name, plist_dict_str(&dict, "ownerName"));
+        merge_opt(&mut pl.owner_id, plist_dict_str(&dict, "ownerID"));
+        merge_opt(&mut pl.description, plist_dict_str(&dict, "description"));
+        merge_opt(
+            &mut pl.cloud_artwork_url,
+            plist_dict_str(&dict, "cloud-artwork-url"),
+        );
+        merge_opt(
+            &mut pl.cloud_artwork_token,
+            plist_dict_str(&dict, "cloud-artwork-token"),
+        );
+        merge_opt(&mut pl.version_hash, plist_dict_str(&dict, "version-hash"));
+        merge_opt(
+            &mut pl.motion_artwork_url,
+            plist_dict_str(&dict, "motion-artwork-url"),
+        );
+        merge_opt(
+            &mut pl.motion_preview_frame_url,
+            plist_dict_str(&dict, "motion-preview-frame-url"),
+        );
+        merge_opt(
+            &mut pl.motion_artwork_token,
+            plist_dict_str(&dict, "motion-artwork-token"),
+        );
+        merge_opt(
+            &mut pl.cover_artwork_recipe,
+            plist_dict_str(&dict, "cover-artwork-recipe"),
+        );
+        merge_opt(
+            &mut pl.group_sort_key,
+            plist_dict_str(&dict, "group-sort-key"),
+        );
     }
 }
 
 fn decode_smart_playlist(
     opts: Option<&SmartPlaylistOptions>,
     slst: Option<&SlstSection>,
+    tz_offset_seconds: i32,
 ) -> SmartPlaylistConfig {
     let (live_updating, match_rules, match_only_checked_items, is_genius, limit) =
         if let Some(o) = opts {
@@ -5209,7 +5257,7 @@ fn decode_smart_playlist(
             (true, true, false, false, None)
         };
 
-    let rule_group = slst.map(|s| decode_slst_group(s, false));
+    let rule_group = slst.map(|s| decode_slst_group(s, false, tz_offset_seconds));
 
     SmartPlaylistConfig {
         live_updating,
@@ -5221,13 +5269,17 @@ fn decode_smart_playlist(
     }
 }
 
-fn decode_slst_group(slst: &SlstSection, negated: bool) -> SmartRuleGroup {
+fn decode_slst_group(slst: &SlstSection, negated: bool, tz_offset_seconds: i32) -> SmartRuleGroup {
     let conjunction = if slst.conjunction == 0 {
         SmartConjunction::All
     } else {
         SmartConjunction::Any
     };
-    let rules = slst.rules.iter().map(decode_smart_rule).collect();
+    let rules = slst
+        .rules
+        .iter()
+        .map(|rule| decode_smart_rule(rule, tz_offset_seconds))
+        .collect();
     SmartRuleGroup {
         conjunction,
         negated,
@@ -5235,11 +5287,11 @@ fn decode_slst_group(slst: &SlstSection, negated: bool) -> SmartRuleGroup {
     }
 }
 
-fn decode_smart_rule(rule: &SmartPlaylistRule) -> SmartRuleNode {
+fn decode_smart_rule(rule: &SmartPlaylistRule, tz_offset_seconds: i32) -> SmartRuleNode {
     if let SmartRuleChild::Nested(nested) = &rule.child {
         let negated = SmartOperatorFlags::from_bits_retain(rule.comparison_method)
             .contains(SmartOperatorFlags::NEGATE);
-        return SmartRuleNode::Group(decode_slst_group(nested, negated));
+        return SmartRuleNode::Group(decode_slst_group(nested, negated, tz_offset_seconds));
     }
 
     let field = SmartField::from(rule.field_id);
@@ -5248,7 +5300,9 @@ fn decode_smart_rule(rule: &SmartPlaylistRule) -> SmartRuleNode {
         SmartRuleChild::StringUtf16Be { .. } => SmartRuleValue::Text {
             text: rule.child.decode_text().unwrap_or_default(),
         },
-        SmartRuleChild::Arguments(args) => decode_smart_rule_arguments(field, operator, args),
+        SmartRuleChild::Arguments(args) => {
+            decode_smart_rule_arguments(field, operator, args, tz_offset_seconds)
+        }
         SmartRuleChild::Raw(bytes) => SmartRuleValue::Raw {
             hex: bytes_to_lower_hex(bytes),
         },
@@ -5270,6 +5324,7 @@ fn decode_smart_rule_arguments(
     field: SmartField,
     operator: SmartOperator,
     args: &crate::sections::SmartPlaylistRuleArguments,
+    tz_offset_seconds: i32,
 ) -> SmartRuleValue {
     if matches!(
         operator,
@@ -5320,7 +5375,7 @@ fn decode_smart_rule_arguments(
         SmartField::DateAdded
         | SmartField::DateModified
         | SmartField::LastPlayed
-        | SmartField::LastSkipped => decode_smart_date_arg(args, is_range),
+        | SmartField::LastSkipped => decode_smart_date_arg(args, is_range, tz_offset_seconds),
         _ if is_range => SmartRuleValue::IntegerRange {
             min: args.arg_0,
             max: args.arg_3,
@@ -5361,6 +5416,7 @@ fn decode_smart_rating_arg(
 fn decode_smart_date_arg(
     args: &crate::sections::SmartPlaylistRuleArguments,
     is_range: bool,
+    tz_offset_seconds: i32,
 ) -> SmartRuleValue {
     if is_range {
         SmartRuleValue::DateRange {
@@ -5369,11 +5425,11 @@ fn decode_smart_date_arg(
             start_utc: u32::try_from(args.arg_0)
                 .ok()
                 .map(AppleTimestamp::new)
-                .and_then(AppleTimestamp::to_utc),
+                .and_then(|ts| ts.to_utc_with_offset(tz_offset_seconds)),
             end_utc: u32::try_from(args.arg_3)
                 .ok()
                 .map(AppleTimestamp::new)
-                .and_then(AppleTimestamp::to_utc),
+                .and_then(|ts| ts.to_utc_with_offset(tz_offset_seconds)),
         }
     } else {
         SmartRuleValue::Date {
@@ -5381,7 +5437,7 @@ fn decode_smart_date_arg(
             utc: u32::try_from(args.arg_0)
                 .ok()
                 .map(AppleTimestamp::new)
-                .and_then(AppleTimestamp::to_utc),
+                .and_then(|ts| ts.to_utc_with_offset(tz_offset_seconds)),
         }
     }
 }
@@ -6132,7 +6188,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        let node = decode_smart_rule(&rule);
+        let node = decode_smart_rule(&rule, 0);
         let SmartRuleNode::Condition(cond) = node else {
             panic!("expected SmartRuleNode::Condition");
         };
@@ -6156,7 +6212,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        let SmartRuleNode::Condition(cond) = decode_smart_rule(&is_not_true) else {
+        let SmartRuleNode::Condition(cond) = decode_smart_rule(&is_not_true, 0) else {
             panic!("expected SmartRuleNode::Condition");
         };
         assert_eq!(cond.operator, SmartOperator::IsNot);
@@ -6171,7 +6227,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        let SmartRuleNode::Condition(bw_cond) = decode_smart_rule(&bitwise_true) else {
+        let SmartRuleNode::Condition(bw_cond) = decode_smart_rule(&bitwise_true, 0) else {
             panic!("expected SmartRuleNode::Condition");
         };
         assert_eq!(bw_cond.operator, SmartOperator::Is);
@@ -6185,7 +6241,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        let SmartRuleNode::Condition(false_cond) = decode_smart_rule(&is_false) else {
+        let SmartRuleNode::Condition(false_cond) = decode_smart_rule(&is_false, 0) else {
             panic!("expected SmartRuleNode::Condition");
         };
         assert_eq!(false_cond.value, SmartRuleValue::Boolean { value: false });
@@ -6340,7 +6396,7 @@ mod tests {
             ..Default::default()
         };
 
-        let root = decode_slst_group(&outer, false);
+        let root = decode_slst_group(&outer, false, 0);
         assert!(!root.negated);
         assert_eq!(root.conjunction, SmartConjunction::All);
         assert_eq!(root.rules.len(), 1);
@@ -6681,7 +6737,7 @@ mod tests {
                     ..Default::default()
                 },
             );
-            match decode_smart_rule(&rule) {
+            match decode_smart_rule(&rule, 0) {
                 SmartRuleNode::Condition(SmartCondition {
                     value: SmartRuleValue::RelativeTime { unit, .. },
                     ..
@@ -6896,8 +6952,8 @@ mod tests {
             is_genius: 1,
             ..Default::default()
         };
-        assert!(decode_smart_playlist(Some(&genius_opts), None).is_genius);
-        assert!(!decode_smart_playlist(None, None).is_genius);
+        assert!(decode_smart_playlist(Some(&genius_opts), None, 0).is_genius);
+        assert!(!decode_smart_playlist(None, None, 0).is_genius);
     }
 
     #[test]
@@ -7389,6 +7445,130 @@ mod tests {
         assert_eq!(
             win_borrowed.book_path.as_deref(),
             Some(r"C:\Music\Rush\Limelight.m4a")
+        );
+    }
+
+    #[test]
+    fn playlist_cloud_plist_merges_without_overwriting_existing_fields() {
+        let mut first_dict = plist::Dictionary::new();
+        first_dict.insert(
+            "universal-library-id".to_owned(),
+            plist::Value::String("p.rush-2112".to_owned()),
+        );
+        first_dict.insert(
+            "description".to_owned(),
+            plist::Value::String("Moving Pictures Tour".to_owned()),
+        );
+        let mut second_dict = plist::Dictionary::new();
+        second_dict.insert(
+            "ownerName".to_owned(),
+            plist::Value::String("Geddy Lee".to_owned()),
+        );
+
+        let item = PlaylistItem {
+            header: PlaylistItemHeader::default(),
+            bomas: vec![
+                make_binary_plist_boma(BomaSubtype::PlistCoverArtworkRecipe.raw(), &first_dict),
+                make_binary_plist_boma(BomaSubtype::PlistCoverArtworkRecipe.raw(), &second_dict),
+            ],
+        };
+
+        let borrowed = Playlist::from_raw_with_tz(&item, 0);
+        let owned = Playlist::from_owned_with_tz(item, 0);
+        assert_eq!(borrowed, owned);
+        assert_eq!(
+            borrowed.universal_library_id.as_deref(),
+            Some("p.rush-2112")
+        );
+        assert_eq!(
+            borrowed.description.as_deref(),
+            Some("Moving Pictures Tour")
+        );
+        assert_eq!(borrowed.owner_name.as_deref(), Some("Geddy Lee"));
+    }
+
+    #[test]
+    fn smart_playlist_date_rule_applies_timezone_offset() {
+        use crate::sections::{SlstSection, SmartPlaylistRuleArguments};
+
+        // 2026-11-01T23:59:59 local wall-clock in UTC-3 (-10_800s) -> 2026-11-02T02:59:59Z
+        let local_end_of_day = 3_876_335_999i64;
+        let tz_offset_seconds = -10_800i32;
+        let expected_utc = AppleTimestamp::new(3_876_335_999)
+            .to_utc_with_offset(tz_offset_seconds)
+            .expect("valid utc");
+        let expected_end_utc = AppleTimestamp::new(3_876_335_999 + 86_400)
+            .to_utc_with_offset(tz_offset_seconds)
+            .expect("valid end utc");
+
+        let slst = SlstSection {
+            rules: vec![
+                make_arg_rule(
+                    SmartField::DateAdded.raw(),
+                    SmartOperatorFlags::GREATER_THAN.bits(),
+                    SmartPlaylistRuleArguments {
+                        arg_0: local_end_of_day,
+                        arg_3: local_end_of_day,
+                        ..Default::default()
+                    },
+                ),
+                make_arg_rule(
+                    SmartField::DateModified.raw(),
+                    SmartOperatorFlags::IN_RANGE.bits(),
+                    SmartPlaylistRuleArguments {
+                        arg_0: local_end_of_day,
+                        arg_3: local_end_of_day + 86_400,
+                        ..Default::default()
+                    },
+                ),
+            ],
+            ..Default::default()
+        };
+
+        let item = PlaylistItem {
+            header: PlaylistItemHeader::default(),
+            bomas: vec![make_test_boma(
+                BomaSubtype::SmartPlaylistRules.raw(),
+                BomaPayload::SmartPlaylistRules(Box::new(slst)),
+            )],
+        };
+
+        let borrowed = Playlist::from_raw_with_tz(&item, tz_offset_seconds);
+        let owned = Playlist::from_owned_with_tz(item, tz_offset_seconds);
+        assert_eq!(borrowed, owned);
+
+        let rules = &borrowed
+            .smart_playlist
+            .as_ref()
+            .expect("smart playlist")
+            .rule_group
+            .as_ref()
+            .expect("rule group")
+            .rules;
+        assert_eq!(rules.len(), 2);
+
+        let SmartRuleNode::Condition(c0) = &rules[0] else {
+            panic!("expected condition");
+        };
+        assert_eq!(
+            c0.value,
+            SmartRuleValue::Date {
+                apple_timestamp: local_end_of_day,
+                utc: Some(expected_utc),
+            }
+        );
+
+        let SmartRuleNode::Condition(c1) = &rules[1] else {
+            panic!("expected condition");
+        };
+        assert_eq!(
+            c1.value,
+            SmartRuleValue::DateRange {
+                start_apple: local_end_of_day,
+                end_apple: local_end_of_day + 86_400,
+                start_utc: Some(expected_utc),
+                end_utc: Some(expected_end_utc),
+            }
         );
     }
 }
