@@ -76,6 +76,8 @@ jobs:
       - run: cargo doc --no-deps --no-default-features
       - run: cargo clippy --all-targets --no-default-features --features serde -- -D warnings
       - run: cargo test --no-default-features --features serde
+      - run: cargo clippy --all-targets --no-default-features --features json -- -D warnings
+      - run: cargo test --no-default-features --features json
       - run: cargo test --no-default-features --features sqlite
 
   msrv:

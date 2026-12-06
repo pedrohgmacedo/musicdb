@@ -34,12 +34,13 @@ cargo add musicdb --no-default-features
 
 ### Cargo features
 
-Default features are `["serde", "sqlite", "cli"]` so `cargo install musicdb` works out of the box.
+Default features are `["serde", "json", "sqlite", "cli"]` so `cargo install musicdb` works out of the box.
 
 - ***(none)***: Core decryption, raw section parser (`musicdb::sections`), and domain model (`Library`, `Track`, `Album`, `Artist`, `Playlist`, `SocialProfile`).
 - **`serde`**: `Serialize` / `Deserialize` implementations across the domain model and raw AST.
-- **`sqlite`**: `Library::export_sqlite` (uses bundled `rusqlite`) and `Library::to_json_pretty` (implies `serde`).
-- **`cli`**: Builds the `musicdb` binary (implies `serde` and `sqlite`).
+- **`json`**: Unified relational export model (`LibraryExport`, `Library::to_export`, `Library::export_json`, `Library::to_export_json_pretty`, `Library::to_export_json_compact`) without pulling in SQLite (implies `serde`).
+- **`sqlite`**: `Library::export_sqlite` via bundled `rusqlite` and `serde_rusqlite`, sharing the exact same schema as JSON export (implies `json`).
+- **`cli`**: Builds the `musicdb` binary (implies `json` and `sqlite`).
 
 ## Library usage
 
@@ -71,6 +72,9 @@ fn main() -> musicdb::Result<()> {
         }
     }
 
+    #[cfg(feature = "json")]
+    lib.export_json("music.json")?;
+
     #[cfg(feature = "sqlite")]
     lib.export_sqlite("music.sqlite")?;
 
@@ -92,7 +96,7 @@ Most inspection commands accept an optional path and fall back to your default A
 # Export to a normalized SQLite database
 musicdb export-sqlite "path/to/Apple Music Library.musiclibrary" music.sqlite
 
-# Export the parsed Library model as pretty-printed JSON (writes to stdout if -o is omitted)
+# Export the same normalized relational tables as JSON (writes to stdout if -o is omitted; pass --compact for minified JSON)
 musicdb export-json "path/to/Apple Music Library.musiclibrary" -o music.json
 ```
 
@@ -141,24 +145,27 @@ musicdb decrypt path/to/Library.musicdb raw_library.bin
 musicdb donate-library
 ```
 
-## SQLite schema
+## Export schema (SQLite & JSON)
 
-`Library::export_sqlite` (`musicdb export-sqlite`) writes ten tables and two convenience views (with `PRAGMA user_version = 2`, exposed as `SQLITE_SCHEMA_VERSION`, and standardized `<name>_raw` / `<name>` columns for wire-backed enums; see `docs/sqlite-schema.sql` for the canonical DDL):
+`Library::export_sqlite` (`musicdb export-sqlite`) and `Library::export_json` (`musicdb export-json`) share the same relational schema (`EXPORT_SCHEMA_VERSION = 3`, written to SQLite `PRAGMA user_version` and JSON `schema_version`), built from one set of row structs in `musicdb::export`. In JSON, `library_metadata` is a single object and every other table is an array of row objects; SQLite also adds indexes and convenience views (see `docs/sqlite-schema.sql` for the canonical DDL):
 
 | Table / View | Contents |
 | :--- | :--- |
-| `library_metadata` | Single row with library IDs, app/format version, timezone offset, media folder paths, and global preferences. |
+| `library_metadata` | Single row/object with library IDs, app/format version, timezone offset, media folder paths, global preferences, and Songs view sort/mode settings. |
+| `songs_visible_columns` | Ordered visible column names for the global Songs view (from `Songs.plist`). |
 | `tracks` | Track tags, sort strings and modes, audio/codec properties, gapless metadata, ratings, play/skip counts, UTC timestamps, file URLs, and iCloud/Store IDs. |
+| `track_extra_strings` | Normalized extra track string tags (`(track_persistent_id, key, value)`). |
 | `albums` | Album records (`iama`), including ratings, favorites, Apple Music catalog genre, motion artwork URLs, editorial notes, and Store/cloud IDs. |
 | `artists` | Artist records (`iAma`), sort names, favorites, Store/cloud IDs, and artwork references. |
 | `playlists` | Folders, user playlists, smart playlists, subscribed catalog playlists, and system playlists, plus smart-playlist options and view preferences. |
 | `playlist_items` | Ordered `(playlist_persistent_id, position, track_persistent_id)` rows. |
+| `playlist_visible_columns` | Ordered visible column names per playlist (from `Playlist_<ID>.plist`). |
 | `smart_playlist_rule_groups` | Normalized `SLst` rule group tree nodes (`group_id`, `parent_group_id`, `position`, `depth`, `conjunction`, `negated`), including group-only and empty groups. |
 | `smart_playlist_rules` | `SLst` leaf rule conditions linked via `(playlist_persistent_id, group_id)` with sibling `position`, `field_raw`/`field`, `operator_raw`/`operator`, human-readable `description`, and `value_json`. |
 | `social_profiles` | Apple Music social profiles (`isma`) referenced by shared playlists. |
 | `pending_cloud_deletions` | Pending offline iCloud Music Library track deletions (`dCma`). |
-| `v_playlist_tracks` | View joining `playlists`, `playlist_items`, and `tracks` in playlist order (excluding the internal master playlist, folder unions, and hidden cloud-only container). |
-| `v_tracks_enriched` | View joining `tracks` with linked `albums` and `artists` fields. |
+| `v_playlist_tracks` | SQLite view joining `playlists`, `playlist_items`, and `tracks` in playlist order (excluding the internal master playlist, folder unions, and hidden cloud-only container). |
+| `v_tracks_enriched` | SQLite view joining `tracks` with linked `albums` and `artists` fields. |
 
 ## Acknowledgments
 

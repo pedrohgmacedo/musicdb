@@ -3,6 +3,8 @@
 
 pub mod crypto;
 pub mod error;
+#[cfg(feature = "json")]
+pub mod export;
 /// High-level domain model for Apple Music libraries (`Library`, `Track`, `Album`, `Artist`, `Playlist`).
 pub mod model;
 pub mod sections;
@@ -13,6 +15,8 @@ pub use crypto::{
     DEFAULT_MUSICDB_KEY, compress_and_encrypt_bytes, decrypt_and_decompress_bytes, load_raw_musicdb,
 };
 pub use error::{MusicDbError, Result};
+#[cfg(feature = "json")]
+pub use export::{EXPORT_SCHEMA_VERSION, LibraryExport};
 pub use model::{
     Album, Artist, ArtworkCacheInfo, ArtworkImageFormat, AudioTraits, CatalogAlbumType,
     CloudDeletionKind, CloudLibraryState, CloudStatus, ContentRating, DistinguishedPlaylistKind,
@@ -26,8 +30,6 @@ pub use model::{
     discover_default_library_path,
 };
 pub use sections::{AppleTimestamp, RawLibraryFile, SectionKind};
-#[cfg(feature = "sqlite")]
-pub use sqlite::SQLITE_SCHEMA_VERSION;
 
 #[cfg(test)]
 mod tests {
@@ -957,14 +959,23 @@ mod tests {
             assert_eq!(opened_from_parent.sidecar_warnings().len(), 1);
         }
 
-        #[cfg(all(feature = "serde", any(feature = "sqlite", feature = "cli")))]
+        #[cfg(feature = "json")]
         {
-            let json = lib.to_json_pretty().expect("serialize Library to JSON");
-            let deser: Library = serde_json::from_str(&json).expect("deserialize Library");
+            let model_json = serde_json::to_string_pretty(&lib).expect("serialize Library model");
+            let deser: Library = serde_json::from_str(&model_json).expect("deserialize Library");
             assert_eq!(deser, lib);
             assert!(deser.track_by_id("DD00000000000004").is_some());
             assert_eq!(deser.album_tracks("AA00000000000001").count(), 1);
             assert_eq!(deser.artist_tracks("BB00000000000002").count(), 1);
+
+            let export_json = lib
+                .to_export_json_pretty()
+                .expect("serialize unified LibraryExport to JSON");
+            let exported: serde_json::Value =
+                serde_json::from_str(&export_json).expect("parse LibraryExport JSON");
+            assert_eq!(exported["schema_version"], EXPORT_SCHEMA_VERSION);
+            assert_eq!(exported["tracks"][0]["title"], "Tom Sawyer");
+            assert_eq!(exported["library_metadata"]["app_version"], "1.7.0.156");
         }
 
         #[cfg(feature = "sqlite")]

@@ -1,9 +1,9 @@
--- Canonical SQLite DDL exported by `musicdb::Library::export_sqlite`.
--- Checked read-only by `tests/sqlite_schema.rs`.
--- Review any diff intentionally: confirm it matches your anticipated change,
--- and bump `SQLITE_SCHEMA_VERSION` when introducing a breaking DDL change.
+-- Canonical SQLite DDL (schema version 3) executed directly by `musicdb::Library::export_sqlite`.
+-- Also defines the relational table and column layout mirrored 1:1 by `musicdb::LibraryExport` / JSON export.
+-- Verified against every `*Row` struct by `tests/sqlite_schema.rs`.
+-- Bump `EXPORT_SCHEMA_VERSION` (and `PRAGMA user_version` below) on any breaking DDL change.
 
-PRAGMA user_version = 2;
+PRAGMA user_version = 3;
 
 -- Tables
 
@@ -42,7 +42,14 @@ CREATE TABLE library_metadata (
     media_folder_uri TEXT,
     media_folder_path TEXT,
     imported_itl_path TEXT,
-    songs_view_preferences_json TEXT
+    songs_view_as TEXT,
+    songs_sort_field TEXT,
+    songs_sort_ascending INTEGER
+);
+
+CREATE TABLE songs_visible_columns (
+    position INTEGER PRIMARY KEY NOT NULL,
+    column_name TEXT NOT NULL
 );
 
 CREATE TABLE albums (
@@ -251,8 +258,14 @@ CREATE TABLE tracks (
     file_folder_count INTEGER,
     library_folder_count INTEGER,
     isrc TEXT,
-    copyright TEXT,
-    extra_strings_json TEXT
+    copyright TEXT
+);
+
+CREATE TABLE track_extra_strings (
+    track_persistent_id TEXT NOT NULL,
+    key TEXT NOT NULL,
+    value TEXT NOT NULL,
+    PRIMARY KEY (track_persistent_id, key)
 );
 
 CREATE TABLE playlists (
@@ -313,38 +326,22 @@ CREATE TABLE playlists (
     smart_limit_unit TEXT,
     smart_limit_selection TEXT,
     smart_conjunction TEXT,
-    smart_playlist_json TEXT,
     view_as TEXT,
     sort_field TEXT,
-    sort_ascending INTEGER,
-    view_preferences_json TEXT
-);
-
-CREATE TABLE social_profiles (
-    persistent_id TEXT PRIMARY KEY NOT NULL,
-    profile_id TEXT,
-    name TEXT,
-    handle TEXT,
-    avatar_id TEXT,
-    avatar_url TEXT,
-    artwork_uuid TEXT,
-    artwork_source_kind INTEGER,
-    artwork_cache_state INTEGER,
-    artwork_size_kind INTEGER,
-    artwork_image_format_raw INTEGER,
-    artwork_image_format TEXT
-);
-
-CREATE TABLE pending_cloud_deletions (
-    cloud_saga_id INTEGER NOT NULL,
-    deletion_kind_raw INTEGER NOT NULL,
-    deletion_kind TEXT NOT NULL
+    sort_ascending INTEGER
 );
 
 CREATE TABLE playlist_items (
     playlist_persistent_id TEXT NOT NULL,
     position INTEGER NOT NULL,
     track_persistent_id TEXT NOT NULL,
+    PRIMARY KEY (playlist_persistent_id, position)
+);
+
+CREATE TABLE playlist_visible_columns (
+    playlist_persistent_id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    column_name TEXT NOT NULL,
     PRIMARY KEY (playlist_persistent_id, position)
 );
 
@@ -371,6 +368,27 @@ CREATE TABLE smart_playlist_rules (
     description TEXT NOT NULL,
     value_json TEXT NOT NULL,
     PRIMARY KEY (playlist_persistent_id, rule_index)
+);
+
+CREATE TABLE social_profiles (
+    persistent_id TEXT PRIMARY KEY NOT NULL,
+    profile_id TEXT,
+    name TEXT,
+    handle TEXT,
+    avatar_id TEXT,
+    avatar_url TEXT,
+    artwork_uuid TEXT,
+    artwork_source_kind INTEGER,
+    artwork_cache_state INTEGER,
+    artwork_size_kind INTEGER,
+    artwork_image_format_raw INTEGER,
+    artwork_image_format TEXT
+);
+
+CREATE TABLE pending_cloud_deletions (
+    cloud_saga_id INTEGER NOT NULL,
+    kind_raw INTEGER NOT NULL,
+    kind TEXT NOT NULL
 );
 
 -- Indexes
@@ -413,7 +431,7 @@ JOIN playlists p ON p.persistent_id = pi.playlist_persistent_id
 LEFT JOIN tracks t ON t.persistent_id = pi.track_persistent_id
 WHERE p.is_master = 0
   AND p.is_folder = 0
-  AND p.system_kind_raw != 63
+  AND p.system_kind_raw != 63 -- 63 = DistinguishedPlaylistKind::HiddenCloudPlaylistOnlyTracks
 ORDER BY pi.playlist_persistent_id, pi.position;
 
 CREATE VIEW v_tracks_enriched AS
@@ -427,179 +445,3 @@ SELECT
 FROM tracks t
 LEFT JOIN albums al ON al.persistent_id = t.album_persistent_id
 LEFT JOIN artists ar ON ar.persistent_id = t.artist_persistent_id;
-
--- View columns: v_playlist_tracks (12 columns)
---   0: playlist_persistent_id
---   1: playlist_name
---   2: playlist_kind
---   3: playlist_system_kind
---   4: position
---   5: track_persistent_id
---   6: track_title
---   7: track_artist
---   8: track_album
---   9: duration_ms
---   10: track_playlist_only
---   11: store_track_adam_id
-
--- View columns: v_tracks_enriched (160 columns)
---   0: persistent_id
---   1: title
---   2: album
---   3: artist
---   4: album_artist
---   5: composer
---   6: genre
---   7: store_genre_id
---   8: kind
---   9: comments
---   10: grouping
---   11: work_name
---   12: movement_name
---   13: movement_number
---   14: movement_total
---   15: sort_title
---   16: sort_album
---   17: sort_artist
---   18: sort_album_artist
---   19: sort_composer
---   20: sort_show
---   21: sort_title_mode
---   22: sort_album_mode
---   23: sort_artist_mode
---   24: sort_album_artist_mode
---   25: sort_composer_mode
---   26: sort_show_mode
---   27: track_number
---   28: track_total
---   29: disc_number
---   30: disc_total
---   31: year
---   32: bpm
---   33: duration_ms
---   34: file_size
---   35: bit_rate
---   36: is_vbr
---   37: sample_rate
---   38: audio_channel_count
---   39: file_type_fourcc
---   40: codec_fourcc
---   41: video_width
---   42: video_height
---   43: video_codec_fourcc
---   44: video_bit_rate_kbps
---   45: video_avc_profile_idc
---   46: video_avc_level_idc
---   47: video_frame_rate_milli
---   48: video_color_bit_depth
---   49: volume_adjustment
---   50: normalization
---   51: gapless_encoder_delay
---   52: gapless_encoder_padding
---   53: gapless_playback_flags
---   54: gapless_total_samples
---   55: gapless_last_eight_frames_offset
---   56: equalizer_raw
---   57: equalizer_preset_id
---   58: equalizer_name
---   59: star_rating
---   60: stars
---   61: suggestion_flag_raw
---   62: suggestion_flag
---   63: suggestion_locally_modified
---   64: date_suggestion_flag_modified_utc
---   65: disabled
---   66: skip_when_shuffling
---   67: has_been_played
---   68: remember_playback_position
---   69: show_composer_in_all_views
---   70: use_work_and_movement
---   71: album_is_compilation
---   72: part_of_gapless_album
---   73: playlist_only
---   74: purchased
---   75: has_custom_lyrics
---   76: has_local_custom_lyrics
---   77: has_pending_cloud_lyrics
---   78: has_unsynced_local_changes
---   79: custom_lyrics_hash
---   80: has_catalog_synced_lyrics
---   81: is_itunes_matched
---   82: is_apple_music_catalog
---   83: is_apple_digital_master
---   84: is_cloud_unavailable
---   85: is_available_in_catalog
---   86: audio_traits_raw
---   87: audio_traits
---   88: downloaded_audio_traits_raw
---   89: downloaded_audio_traits
---   90: purchaser_account_id
---   91: drm_account_id
---   92: drm_platform
---   93: drm_version_restrictions
---   94: cloud_saga_id
---   95: store_track_adam_id
---   96: apple_music_store_album_id
---   97: apple_music_store_artist_id
---   98: apple_music_store_album_artist_id
---   99: storefront_id
---   100: purchaser_email
---   101: purchaser_name
---   102: downloaded_state_raw
---   103: downloaded_state
---   104: cloud_status_raw
---   105: cloud_status
---   106: cloud_album_id
---   107: cloud_artist_id
---   108: cloud_artwork_url
---   109: cloud_artwork_token
---   110: cloud_artwork_color_values
---   111: cloud_lyrics
---   112: cloud_lyrics_token
---   113: universal_playback_position_key
---   114: cloud_universal_library_id
---   115: redownload_params
---   116: content_advisory_raw
---   117: content_advisory
---   118: media_type_raw
---   119: media_type
---   120: playback_start_ms
---   121: playback_stop_ms
---   122: playback_bookmark_ms
---   123: play_count
---   124: true_play_count
---   125: skip_count
---   126: true_skip_count
---   127: date_added_utc
---   128: date_modified_utc
---   129: date_last_played_utc
---   130: date_has_been_played_modified_utc
---   131: date_last_skipped_utc
---   132: date_released_utc
---   133: date_purchased_utc
---   134: date_cloud_synced_utc
---   135: file_url
---   136: legacy_file_path
---   137: book_path
---   138: album_persistent_id
---   139: artist_persistent_id
---   140: artwork_uuid
---   141: artwork_source_kind
---   142: artwork_cache_state
---   143: artwork_size_kind
---   144: artwork_image_format_raw
---   145: artwork_image_format
---   146: artwork_count
---   147: embedded_artwork_raw
---   148: embedded_artwork
---   149: artwork_total_size_bytes
---   150: file_folder_count
---   151: library_folder_count
---   152: isrc
---   153: copyright
---   154: extra_strings_json
---   155: linked_album_title
---   156: album_catalog_genre
---   157: album_suggestion_flag
---   158: linked_artist_name
---   159: artist_suggestion_flag

@@ -104,7 +104,7 @@ pub enum MusicDbError {
     Plist(#[from] plist::Error),
 
     /// JSON serialization error.
-    #[cfg(any(feature = "sqlite", feature = "cli"))]
+    #[cfg(feature = "json")]
     #[error("json serialization error")]
     Json(#[from] serde_json::Error),
 }

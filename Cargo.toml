@@ -29,17 +29,17 @@ required-features = ["cli"]
 name = "musicdb"
 
 [features]
-default = ["serde", "sqlite", "cli"]
+default = ["serde", "json", "sqlite", "cli"]
 serde = ["dep:serde", "bitflags/serde", "jiff/serde"]
-sqlite = ["dep:rusqlite", "serde", "dep:serde_json"]
+json = ["serde", "dep:serde_json"]
+sqlite = ["json", "dep:rusqlite", "dep:serde_rusqlite"]
 cli = [
   "dep:anyhow",
   "dep:clap",
   "dep:clap_complete",
   "dep:directories",
-  "dep:serde_json",
   "dep:tar",
-  "serde",
+  "json",
   "sqlite",
 ]
 adhoc = ["cli"]
@@ -60,6 +60,7 @@ plist = "1.10.5"
 rusqlite = { version = "0.43.0", features = ["bundled"], optional = true }
 serde = { version = "1.0.229", features = ["derive"], optional = true }
 serde_json = { version = "1.0.154", optional = true }
+serde_rusqlite = { version = "0.45.0", optional = true }
 tar = { version = "0.4.46", optional = true }
 thiserror = "2.0.21"
 

@@ -536,6 +536,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "serde_rusqlite",
  "tar",
  "tempfile",
  "thiserror",
@@ -788,6 +789,16 @@ dependencies = [
  "serde",
  "serde_core",
  "zmij",
+]
+
+[[package]]
+name = "serde_rusqlite"
+version = "0.45.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "97802a13b286a23838e5d4ce495ad82c98be4756e40ff0608596399bc0b2f625"
+dependencies = [
+ "rusqlite",
+ "serde_core",
 ]
 
 [[package]]

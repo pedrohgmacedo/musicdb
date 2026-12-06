@@ -2027,6 +2027,64 @@ pub enum SmartField {
     Unknown(u32),
 }
 
+impl SmartField {
+    /// Returns the raw `SLst` field ID (`u32`).
+    #[must_use]
+    pub const fn raw(self) -> u32 {
+        match self {
+            Self::Title => 0x02,
+            Self::Album => 0x03,
+            Self::Artist => 0x04,
+            Self::BitRate => 0x05,
+            Self::SampleRate => 0x06,
+            Self::Year => 0x07,
+            Self::Genre => 0x08,
+            Self::Kind => 0x09,
+            Self::DateModified => 0x0A,
+            Self::TrackNumber => 0x0B,
+            Self::Size => 0x0C,
+            Self::Time => 0x0D,
+            Self::Comments => 0x0E,
+            Self::DateAdded => 0x10,
+            Self::Composer => 0x12,
+            Self::Plays => 0x16,
+            Self::LastPlayed => 0x17,
+            Self::DiscNumber => 0x18,
+            Self::Rating => 0x19,
+            Self::Checked => 0x1D,
+            Self::Compilation => 0x1F,
+            Self::Bpm => 0x23,
+            Self::AlbumArtwork => 0x25,
+            Self::Grouping => 0x27,
+            Self::Playlist => 0x28,
+            Self::Purchased => 0x29,
+            Self::Description => 0x36,
+            Self::Category => 0x37,
+            Self::MediaKind => 0x3C,
+            Self::Skips => 0x44,
+            Self::LastSkipped => 0x45,
+            Self::AlbumArtist => 0x47,
+            Self::SortTitle => 0x4E,
+            Self::SortAlbum => 0x4F,
+            Self::SortArtist => 0x50,
+            Self::SortAlbumArtist => 0x51,
+            Self::SortComposer => 0x52,
+            Self::SortShow => 0x53,
+            Self::VideoRating => 0x59,
+            Self::AlbumRating => 0x5A,
+            Self::Location => 0x85,
+            Self::CloudStatus => 0x86,
+            Self::Favorite => 0x9A,
+            Self::AlbumFavorite => 0x9C,
+            Self::Work => 0x9F,
+            Self::MovementName => 0xA0,
+            Self::MovementNumber => 0xA1,
+            Self::HasVideo => 0xA4,
+            Self::Unknown(id) => id,
+        }
+    }
+}
+
 impl From<u32> for SmartField {
     fn from(id: u32) -> Self {
         match id {
@@ -2414,9 +2472,7 @@ pub enum SmartRuleValue {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SmartCondition {
-    /// Raw `SLst` field ID.
-    pub field_id: u32,
-    /// Decoded target [`SmartField`].
+    /// Decoded target [`SmartField`] (use [`SmartField::raw`] for the raw `SLst` field ID).
     pub field: SmartField,
     /// Decoded [`SmartOperator`].
     pub operator: SmartOperator,
@@ -3448,16 +3504,6 @@ impl Library {
             .and_then(|pid| self.tracks_by_artist.get(&pid))
             .map_or(&[][..], Vec::as_slice);
         indices.iter().filter_map(|&idx| self.tracks.get(idx))
-    }
-
-    /// Serializes the library to a pretty-printed JSON string.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`MusicDbError::Json`] if JSON serialization fails.
-    #[cfg(any(feature = "sqlite", feature = "cli"))]
-    pub fn to_json_pretty(&self) -> Result<String> {
-        Ok(serde_json::to_string_pretty(self)?)
     }
 }
 
@@ -5212,7 +5258,6 @@ fn decode_smart_rule(rule: &SmartPlaylistRule) -> SmartRuleNode {
     let description = format_smart_condition_description(rule, &value);
 
     SmartRuleNode::Condition(SmartCondition {
-        field_id: rule.field_id,
         field,
         operator,
         comparison_raw: rule.comparison_method,
@@ -6663,7 +6708,13 @@ mod tests {
                 child_size: 0,
                 child: SmartRuleChild::Raw(Vec::new()),
             };
-            let is_known_model = !matches!(SmartField::from(id), SmartField::Unknown(_));
+            let model_field = SmartField::from(id);
+            assert_eq!(
+                model_field.raw(),
+                id,
+                "SmartField::raw round-trip failed for 0x{id:02X}"
+            );
+            let is_known_model = !matches!(model_field, SmartField::Unknown(_));
             let is_known_section = rule.field_name() != "Unknown";
             assert_eq!(
                 is_known_model, is_known_section,

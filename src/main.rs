@@ -172,7 +172,7 @@ enum Commands {
         output: PathBuf,
     },
 
-    /// Export the high-level parsed Library model to JSON.
+    /// Export the Apple Music Library as normalized relational JSON matching the SQLite schema.
     /// Note: The exported JSON includes personal metadata from Library.musicdb (such as account IDs and purchaser emails).
     ExportJson {
         /// Path to Library.musicdb or .musiclibrary directory
@@ -180,6 +180,9 @@ enum Commands {
         /// Optional output JSON file path (prints to stdout if omitted)
         #[arg(short, long)]
         output: Option<PathBuf>,
+        /// Emit compact single-line JSON instead of pretty-printed JSON
+        #[arg(long)]
+        compact: bool,
     },
 
     /// Export the entire Apple Music Library into a normalized, indexed SQLite database (.sqlite / .db).
@@ -327,7 +330,11 @@ fn dispatch_command(command: Commands) -> Result<()> {
             json,
         } => run_xml_check(&musicdb_path, &xml_path, json),
         Commands::Decrypt { input, output } => run_decrypt(&input, &output),
-        Commands::ExportJson { input, output } => run_export_json(&input, output.as_deref()),
+        Commands::ExportJson {
+            input,
+            output,
+            compact,
+        } => run_export_json(&input, output.as_deref(), compact),
         Commands::ExportSqlite { input, output } => run_export_sqlite(&input, &output),
         Commands::QueryPlaylist { input, query, json } => {
             run_query_playlist(&input, query.as_deref(), json)
@@ -895,9 +902,13 @@ fn run_decrypt(input: &Path, output: &Path) -> Result<()> {
     Ok(())
 }
 
-fn run_export_json(input: &Path, output: Option<&Path>) -> Result<()> {
+fn run_export_json(input: &Path, output: Option<&Path>, compact: bool) -> Result<()> {
     let lib = Library::open(input)?;
-    let json_str = lib.to_json_pretty()?;
+    let json_str = if compact {
+        lib.to_export_json_compact()?
+    } else {
+        lib.to_export_json_pretty()?
+    };
     if let Some(out_path) = output {
         eprintln!(
             "Note: Exporting library data to {} (includes account IDs and purchaser metadata from Library.musicdb).",

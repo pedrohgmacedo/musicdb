@@ -113,7 +113,7 @@ Run **all four** gates (1–4) once whenever `git log -1` before your work is a 
   - Return iterators (`impl Iterator<Item = &Track> + '_`) instead of `Vec<&Track>`, use small named structs instead of unnamed public tuples (`Vec<(u32, String, usize)>`), and take `impl AsRef<Path>` for path parameters.
   - Store one canonical typed enum (with an `Unknown(raw)` variant + `.raw()` method) instead of duplicating raw and decoded fields.
   - Build an index once for repeated ID lookups rather than scanning linearly in loops.
-- **Layer 1 → 2 → 3 boundary & three-tier bar:** Layer 1 (`src/sections/`) is the lossless wire AST, Layer 2 (`src/model.rs`) the curated domain model, and Layer 3 (`src/sqlite.rs`) a 1:1 `ColumnSink` projection. Triage new wire fields into Tier 1 (Layer 2 + SQLite), Tier 2 (`extra_strings`), or Tier 3 (Layer 1 only until semantics settle).
+- **Layer 1 → 2 → 3 boundary & three-tier bar:** Layer 1 (`src/sections/`) is the lossless wire AST, Layer 2 (`src/model.rs`) the curated domain model, and Layer 3 (`src/export.rs` + `src/sqlite.rs`) the unified relational export shared 1:1 by SQLite and JSON. Triage new wire fields into Tier 1 (Layer 2 + export), Tier 2 (`extra_strings`), or Tier 3 (Layer 1 only until semantics settle).
 
 ### Documentation & our reverse-engineering journal
 - Give every `pub` item a doc comment, with `# Errors` on fallible functions and `# Panics` on anything that can panic. Use intra-doc links (`` [`Track`] ``) for crate items.
@@ -125,7 +125,7 @@ Run **all four** gates (1–4) once whenever `git log -1` before your work is a 
 ### Dependencies, features & licensing
 - Keep the library and CLI in a **single crate (`musicdb`)** so `cargo add musicdb` and `cargo install musicdb` share one package name (stay single-crate unless asked to split).
 - Prefer the standard library; every new dependency should have a clear reason and pass `cargo deny check`.
-- Keep CLI and research-only dependencies (`clap`, `clap_complete`, `anyhow`, `tar`, `directories`, `serde_json`, …) optional for library users behind plain Cargo feature names (`serde`, `sqlite`, `cli` — not `use-serde` or `with-sqlite`).
+- Keep CLI and research-only dependencies (`clap`, `clap_complete`, `anyhow`, `tar`, `directories`, `serde_json`, …) optional for library users behind plain Cargo feature names (`serde`, `json`, `sqlite`, `cli` — not `use-serde` or `with-sqlite`).
 - Keep the license as standalone **`Apache-2.0`** with [`NOTICE`](NOTICE) so Section 4(d) attribution notices stay mandatory (never change it to `MIT OR Apache-2.0`).
 - Stay within the MSRV declared by `rust-version` in `Cargo.toml`.
 
@@ -135,7 +135,7 @@ Run **all four** gates (1–4) once whenever `git log -1` before your work is a 
 - Always list explicit column names in SQL `INSERT` statements.
 - Keep format registries and lookup tables flat, declarative, and single-sourced (`define_boma_subtypes!`, smart-playlist tables — no control flow in macros) or parity-tested so `src/sections/` and `src/model.rs` never drift; dispatch on typed owner/subtype enums rather than raw hex literals or `_ => {}`.
 - Make output file writes atomic: write to a sibling temporary file with both PID and an atomic sequence counter (`.{name}.{pid}.{seq}.tmp`), finish encoders explicitly (`GzEncoder::finish()` rather than relying on `Drop`), and `rename` into place on success.
-- **SQLite `ColumnSink` & schema accountability:** Keep visitors branch-free (`Option<T>` / `visit_opt`) and export 1:1 wire enums paired (`<name>_raw` + `<name>`). Treat `docs/sqlite-schema.sql` as an accountability diff — anticipate DDL changes before running tests, and bump `SQLITE_SCHEMA_VERSION` on breaking diffs.
+- **Unified export & SQLite schema parity:** Keep `src/export.rs` row structs flat (no `#[serde(flatten)]`, exhaustive Layer 2 destructuring) and pair wire enums (`<name>_raw` + `<name>`). `docs/sqlite-schema.sql` is the hand-written canonical DDL executed directly by `src/sqlite.rs` and parity-checked against every row struct by `tests/sqlite_schema.rs`; bump `EXPORT_SCHEMA_VERSION` and `PRAGMA user_version` together on breaking schema changes.
 
 ## CLI & reverse-engineering tools (`src/main.rs` and CLI-only modules)
 

@@ -374,14 +374,23 @@ fn cli_export_json_and_sqlite_end_to_end() {
     std::fs::write(&db_path, build_rush_musicdb(&baseline_tracks())).unwrap();
     let db_str = db_path.to_str().unwrap();
 
-    // `musicdb export-json` to stdout and to file
+    // `musicdb export-json` to stdout, --compact, and to file
     let json_stdout = run_musicdb(&["export-json", db_str]);
     let exported: Value = serde_json::from_slice(&json_stdout.stdout).unwrap();
+    assert_eq!(exported["schema_version"], musicdb::EXPORT_SCHEMA_VERSION);
+    assert_eq!(exported["library_metadata"]["app_version"], "1.7.0.156");
     assert_eq!(exported["tracks"].as_array().unwrap().len(), 2);
     assert_eq!(exported["tracks"][0]["title"], "Tom Sawyer");
     assert_eq!(exported["albums"][0]["title"], "Moving Pictures");
     assert_eq!(exported["artists"][0]["name"], "Rush");
     assert_eq!(exported["playlists"][0]["name"], "Rush: Studio");
+    assert_eq!(exported["playlist_items"].as_array().unwrap().len(), 2);
+
+    let compact_stdout = run_musicdb(&["export-json", db_str, "--compact"]);
+    let compact_text = String::from_utf8(compact_stdout.stdout).unwrap();
+    assert_eq!(compact_text.lines().count(), 1);
+    let compact_val: Value = serde_json::from_str(&compact_text).unwrap();
+    assert_eq!(compact_val, exported);
 
     let json_file = dir.path().join("rush.json");
     run_musicdb(&["export-json", db_str, "-o", json_file.to_str().unwrap()]);
@@ -392,6 +401,10 @@ fn cli_export_json_and_sqlite_end_to_end() {
     let sqlite_path = dir.path().join("rush.sqlite");
     run_musicdb(&["export-sqlite", db_str, sqlite_path.to_str().unwrap()]);
     let conn = rusqlite::Connection::open(&sqlite_path).unwrap();
+    let user_version: i32 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(user_version, musicdb::EXPORT_SCHEMA_VERSION);
     let track_count: i64 = conn
         .query_row("SELECT COUNT(*) FROM tracks", [], |r| r.get(0))
         .unwrap();
