@@ -18,8 +18,20 @@ pub const DEFAULT_MUSICDB_KEY: &[u8; 16] = b"BHUILuilfghuila3";
 /// Maximum allowed decompressed payload size (2 GiB) to guard against zip-bomb inputs.
 pub const MAX_DECOMPRESSED_SIZE: u64 = 2 * 1024 * 1024 * 1024;
 
+/// Initial pre-allocation ceiling (16 MiB) before `ZlibDecoder` validates the stream.
+/// Genuine larger libraries grow incrementally as bytes decompress, still bounded by [`MAX_DECOMPRESSED_SIZE`].
+const MAX_INITIAL_DECOMPRESS_CAPACITY: usize = 16 * 1024 * 1024;
+
 /// Minimum outer `hfma` header size required to read the encryption envelope fields (up to offset 92).
 const MIN_OUTER_HEADER_SIZE: u32 = 92;
+
+fn initial_decompress_capacity(header_len: usize, payload_len: usize) -> usize {
+    let max_cap = usize::try_from(MAX_DECOMPRESSED_SIZE)
+        .unwrap_or(usize::MAX)
+        .min(MAX_INITIAL_DECOMPRESS_CAPACITY);
+    let estimated_decompressed = payload_len.saturating_mul(5).min(max_cap);
+    header_len.saturating_add(estimated_decompressed)
+}
 
 fn read_u16_le(bytes: &[u8], offset: usize) -> Option<u16> {
     let end = offset.checked_add(2)?;
@@ -145,12 +157,13 @@ pub fn decrypt_and_decompress_bytes(file_bytes: &[u8], key: &[u8; 16]) -> Result
         return Ok(raw_bytes);
     }
 
-    // Estimate decompressed size from the actual in-memory compressed length (~4.5-5x typical for .musicdb)
-    // while strictly capping against MAX_DECOMPRESSED_SIZE.
-    let max_cap = usize::try_from(MAX_DECOMPRESSED_SIZE).unwrap_or(usize::MAX);
-    let estimated_decompressed = payload_size.saturating_mul(5).min(max_cap);
-    let mut raw_bytes =
-        Vec::with_capacity(header_slice.len().saturating_add(estimated_decompressed));
+    // Estimate initial buffer capacity (~5x typical for .musicdb) capped to avoid multi-GiB
+    // pre-allocation before ZlibDecoder validates the stream; actual output stays bounded by
+    // MAX_DECOMPRESSED_SIZE via `.take(...)`.
+    let mut raw_bytes = Vec::with_capacity(initial_decompress_capacity(
+        header_slice.len(),
+        payload_size,
+    ));
     raw_bytes.extend_from_slice(header_slice);
     let decoder = ZlibDecoder::new(decrypted_prefix.as_slice().chain(plain_tail));
     let mut bounded_decoder = decoder.take(MAX_DECOMPRESSED_SIZE.saturating_add(1));
@@ -266,5 +279,35 @@ mod tests {
         let decrypted =
             decrypt_and_decompress_bytes(&encrypted, DEFAULT_MUSICDB_KEY).expect("decrypt");
         assert_eq!(decrypted[header_size as usize..], payload[..]);
+    }
+
+    #[test]
+    fn initial_decompress_capacity_caps_large_unvalidated_payloads() {
+        let header_len = 164;
+        // Normal library (~200 KiB compressed): 5x estimate avoids reallocs.
+        assert_eq!(
+            initial_decompress_capacity(header_len, 200 * 1024),
+            header_len + 1000 * 1024
+        );
+        // Crafted 500 MiB payload must NOT pre-allocate 2 GiB before zlib validation.
+        assert_eq!(
+            initial_decompress_capacity(header_len, 500 * 1024 * 1024),
+            header_len + MAX_INITIAL_DECOMPRESS_CAPACITY
+        );
+
+        // Non-zlib payload cleanly returns Decompression error.
+        let header_size = 92u32;
+        let mut bogus = vec![0u8; header_size as usize + 64];
+        bogus[0..4].copy_from_slice(b"hfma");
+        bogus[4..8].copy_from_slice(&header_size.to_le_bytes());
+        let file_size = u32::try_from(bogus.len()).expect("len");
+        bogus[8..12].copy_from_slice(&file_size.to_le_bytes());
+        bogus[12..14].copy_from_slice(&23u16.to_le_bytes());
+        let err = decrypt_and_decompress_bytes(&bogus, DEFAULT_MUSICDB_KEY)
+            .expect_err("non-zlib payload must fail");
+        assert!(
+            matches!(err, MusicDbError::Decompression(_)),
+            "expected Decompression error, got {err:?}"
+        );
     }
 }
