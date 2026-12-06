@@ -115,7 +115,7 @@ pub struct HsmaHeader {
     /// - 5: `lAma` (Artists)
     /// - 6: `plma` (Library Master)
     /// - 8: `DCma` (Pending Offline Cloud Deletions)
-    /// - 10: 65-byte per-save trailer token (byte-identical between paired `Library.musicdb` and `Library Preferences.musicdb` on every save, and freshly generated non-zero even on brand-new offline signed-out 0-track libraries — falsifying full-file-hash and cloud-only hypotheses)
+    /// - 10: 65-byte opaque library-scoped trailer token (byte-identical between paired `Library.musicdb` and `Library Preferences.musicdb`, freshly generated non-zero even on brand-new offline signed-out 0-track libraries, staying stable across some multi-day edits yet rotating on other sessions; exact rotation trigger under investigation)
     /// - 15: `Lsma` (Social Profiles)
     /// - 17: `LPma` (Padding / Footer)
     pub subtype: u32,
@@ -184,7 +184,7 @@ pub enum SectionKind {
     LibraryMaster,
     /// Subtype 8: Pending offline cloud deletions (`DCma` / `dCma`).
     PendingCloudDeletions,
-    /// Subtype 10: 65-byte per-save trailer token (shared identically between paired `Library.musicdb` and `Library Preferences.musicdb`, non-zero even on offline signed-out libraries).
+    /// Subtype 10: 65-byte opaque library-scoped trailer token (shared identically between paired `Library.musicdb` and `Library Preferences.musicdb`, non-zero even on offline signed-out libraries; stays stable across some multi-day edits and rotates on other sessions).
     Trailer,
     /// Subtype 15: Social profile list (`Lsma`).
     SocialProfileList,
