@@ -89,12 +89,10 @@ impl<'a> DiffInputs<'a> {
                 }
                 HsmaChild::Unknown {
                     kind: SectionKind::Trailer,
-                    signature,
                     raw_bytes,
+                    ..
                 } => {
-                    let mut bytes = signature.to_vec();
-                    bytes.extend_from_slice(raw_bytes);
-                    inputs.hsma_10_hex = Some(hex::encode(bytes));
+                    inputs.hsma_10_hex = Some(hex::encode(raw_bytes));
                 }
                 _ => {}
             }
@@ -925,6 +923,49 @@ mod tests {
         assert!(
             date_msg.contains("(24,"),
             "expected word 24 diff for date_created change, got: {date_msg}"
+        );
+    }
+
+    #[test]
+    fn diff_trailer_hex_does_not_duplicate_signature() {
+        let mut trailer_a = vec![0xA5u8; 65];
+        trailer_a[0..4].copy_from_slice(&[0x3F, 0x26, 0x05, 0xDA]);
+        let mut trailer_b = vec![0x5Au8; 65];
+        trailer_b[0..4].copy_from_slice(&[0x19, 0x81, 0x21, 0x12]);
+
+        let make_raw = |trailer: &[u8]| {
+            let hfma_size = 160u32;
+            let hsma_header_size = 56u32;
+            let hsma_total = hsma_header_size + u32::try_from(trailer.len()).unwrap();
+            let file_size = hfma_size + hsma_total;
+
+            let mut buf = vec![0u8; hfma_size as usize];
+            buf[0..4].copy_from_slice(b"hfma");
+            buf[4..8].copy_from_slice(&hfma_size.to_le_bytes());
+            buf[8..12].copy_from_slice(&file_size.to_le_bytes());
+            buf[12..14].copy_from_slice(&22u16.to_le_bytes());
+
+            let mut hsma = vec![0u8; hsma_header_size as usize];
+            hsma[0..4].copy_from_slice(b"hsma");
+            hsma[4..8].copy_from_slice(&hsma_header_size.to_le_bytes());
+            hsma[8..12].copy_from_slice(&hsma_total.to_le_bytes());
+            hsma[12..16].copy_from_slice(&u32::from(SectionKind::Trailer).to_le_bytes());
+            buf.extend_from_slice(&hsma);
+            buf.extend_from_slice(trailer);
+
+            RawLibraryFile::from_raw_bytes(&buf).expect("parse synthetic trailer library")
+        };
+
+        let report = diff_libraries(&make_raw(&trailer_a), &make_raw(&trailer_b));
+        assert_eq!(
+            report.hsma_10_hex_a.as_deref(),
+            Some(hex::encode(&trailer_a).as_str()),
+            "hsma_10_hex_a must be exact 65-byte (130-hex-char) trailer without duplicating signature"
+        );
+        assert_eq!(
+            report.hsma_10_hex_b.as_deref(),
+            Some(hex::encode(&trailer_b).as_str()),
+            "hsma_10_hex_b must be exact 65-byte (130-hex-char) trailer without duplicating signature"
         );
     }
 }
