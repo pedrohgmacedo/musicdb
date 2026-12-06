@@ -432,3 +432,37 @@ fn test_all_verified_corpus_musicdb_files_parse_and_roundtrip_losslessly() {
         );
     }
 }
+
+#[cfg(feature = "json")]
+#[test]
+#[ignore = "real-library Layer-1 JSON lossless round-trip; run in release via `cargo test --release --test corpus -- --ignored`"]
+fn test_representative_corpus_layer1_json_roundtrip_losslessly() {
+    let candidates = [
+        corpus_path("library-data/2026-11-01/Apple Music Library.musiclibrary/Library.musicdb"),
+        corpus_path("snapshots/2026-11-07-initial-bitflags/03_smart_playlists/Library.musicdb"),
+    ];
+    for path in candidates {
+        if !path.exists() {
+            continue;
+        }
+        let raw_bytes = musicdb::load_raw_musicdb(&path)
+            .unwrap_or_else(|e| panic!("decrypt {}: {e}", path.display()));
+        let parsed = musicdb::RawLibraryFile::from_raw_bytes(&raw_bytes)
+            .unwrap_or_else(|e| panic!("parse {}: {e}", path.display()));
+        let json = parsed
+            .to_json_compact()
+            .unwrap_or_else(|e| panic!("to_json_compact {}: {e}", path.display()));
+        let back = musicdb::RawLibraryFile::from_json_str(&json)
+            .unwrap_or_else(|e| panic!("from_json_str {}: {e}", path.display()));
+        assert_eq!(back, parsed, "Layer-1 AST mismatch on {}", path.display());
+        let reserialized = back
+            .to_raw_bytes()
+            .unwrap_or_else(|e| panic!("to_raw_bytes {}: {e}", path.display()));
+        assert_eq!(
+            reserialized,
+            raw_bytes,
+            "Layer-1 JSON round-trip byte mismatch on {}",
+            path.display()
+        );
+    }
+}

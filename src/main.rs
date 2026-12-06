@@ -194,6 +194,19 @@ enum Commands {
         output: PathBuf,
     },
 
+    /// Dump the low-level Layer-1 lossless binary AST (`RawLibraryFile`) as JSON for format research.
+    /// Note: The Layer-1 JSON schema is unstable and mirrors internal wire structures; includes personal metadata from Library.musicdb.
+    DumpRaw {
+        /// Path to Library.musicdb or .musiclibrary directory
+        input: PathBuf,
+        /// Optional output JSON file path (prints to stdout if omitted)
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        /// Emit compact single-line JSON instead of pretty-printed JSON
+        #[arg(long)]
+        compact: bool,
+    },
+
     /// Query a specific playlist by name or Persistent ID, or list all playlists when query is omitted
     QueryPlaylist {
         /// Path to Library.musicdb or .musiclibrary directory
@@ -277,6 +290,10 @@ fn main() -> Result<()> {
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "flat 1-to-1 CLI subcommand dispatch table"
+)]
 fn dispatch_command(command: Commands) -> Result<()> {
     match command {
         Commands::Info { path } => run_info(path),
@@ -336,6 +353,11 @@ fn dispatch_command(command: Commands) -> Result<()> {
             compact,
         } => run_export_json(&input, output.as_deref(), compact),
         Commands::ExportSqlite { input, output } => run_export_sqlite(&input, &output),
+        Commands::DumpRaw {
+            input,
+            output,
+            compact,
+        } => run_dump_raw(&input, output.as_deref(), compact),
         Commands::QueryPlaylist { input, query, json } => {
             run_query_playlist(&input, query.as_deref(), json)
         }
@@ -938,6 +960,26 @@ fn run_export_sqlite(input: &Path, output: &Path) -> Result<()> {
         lib.social_profiles.len(),
         output.display()
     );
+    Ok(())
+}
+
+fn run_dump_raw(input: &Path, output: Option<&Path>, compact: bool) -> Result<()> {
+    let raw = RawLibraryFile::open(input)?;
+    let json_str = if compact {
+        raw.to_json_compact()?
+    } else {
+        raw.to_json_pretty()?
+    };
+    if let Some(out_path) = output {
+        eprintln!(
+            "Note: Dumping raw Layer-1 library AST to {} (includes account IDs and purchaser metadata from Library.musicdb).",
+            out_path.display()
+        );
+        write_file_atomic(out_path, json_str.as_bytes())?;
+        println!("Dumped raw Layer-1 library JSON to {}", out_path.display());
+    } else {
+        println!("{json_str}");
+    }
     Ok(())
 }
 

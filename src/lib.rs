@@ -976,6 +976,49 @@ mod tests {
             assert_eq!(exported["schema_version"], EXPORT_SCHEMA_VERSION);
             assert_eq!(exported["tracks"][0]["title"], "Tom Sawyer");
             assert_eq!(exported["library_metadata"]["app_version"], "1.7.0.156");
+
+            // Layer-1 RawLibraryFile lossless JSON round-trip & compact hex buffer check
+            let raw_json_pretty = parsed_raw
+                .to_json_pretty()
+                .expect("RawLibraryFile::to_json_pretty");
+            let raw_json_compact = parsed_raw
+                .to_json_compact()
+                .expect("RawLibraryFile::to_json_compact");
+            assert!(!raw_json_compact.contains('\n'));
+
+            let raw_val: serde_json::Value =
+                serde_json::from_str(&raw_json_compact).expect("parse RawLibraryFile JSON");
+            assert!(
+                raw_val["outer_header"]["version_bytes"]
+                    .as_str()
+                    .is_some_and(|s| s.len() == 64),
+                "version_bytes must serialize as a 64-char hex string"
+            );
+            assert!(
+                raw_val["trailing_bytes"].is_string(),
+                "trailing_bytes must serialize as a hex string"
+            );
+
+            let raw_from_json = RawLibraryFile::from_json_str(&raw_json_pretty)
+                .expect("RawLibraryFile::from_json_str");
+            assert_eq!(raw_from_json, parsed_raw);
+            assert_eq!(
+                raw_from_json
+                    .to_raw_bytes()
+                    .expect("reserialize RawLibraryFile after JSON round-trip"),
+                decrypted_raw
+            );
+
+            let tmp_dir = tempfile::tempdir().expect("create tempdir for raw export_json");
+            let raw_json_path = tmp_dir.path().join("raw.json");
+            parsed_raw
+                .export_json(&raw_json_path)
+                .expect("RawLibraryFile::export_json");
+            let raw_from_file = RawLibraryFile::from_json_str(
+                &std::fs::read_to_string(&raw_json_path).expect("read raw.json"),
+            )
+            .expect("parse raw.json");
+            assert_eq!(raw_from_file, parsed_raw);
         }
 
         #[cfg(feature = "sqlite")]

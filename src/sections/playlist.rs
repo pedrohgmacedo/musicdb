@@ -119,6 +119,7 @@ pub struct PlaylistItemHeader {
     /// Offset 186..190: Unknown flags (typically `00 00 00 01` or `01 00 00 01`).
     pub unk_186_flags: Unknown<[u8; 4]>,
     /// Offset 190..192: Ownership / origin flags (`[191] = 1` on locally writable library/user playlists, `0` on subscribed `[0, 0]` and `"Favourite Songs"` `[1, 0]`; `[190] = 1` on cloud-backed user playlists `[1, 1]` and `"Favourite Songs"` `[1, 0]`, `0` on system playlists and offline-only user playlists/folders `[0, 1]`).
+    #[cfg_attr(feature = "serde", serde(with = "crate::sections::serde_hex::fixed"))]
     pub ownership_flags: [u8; 2],
     /// Offset 192..196: Unknown u32 (`46` on `"Downloaded"` and `"Loved"`, `6` on `"Music"`, `0` on other playlists; falsified as UI sort column — sorting playlists by Title/Artist leaves `unk_192 == 0` and writes `LibraryPage_View_SortingPrimary` / `SortingReverse` to `preferences/Playlist_<pid>.plist`).
     pub unk_192: Unknown<u32>,
@@ -149,6 +150,7 @@ pub struct PlaylistItemHeader {
     /// Offset 262: Checkbox "Show in My Profile and in Search" (1 = checked/public, 0 = unchecked/private).
     pub checkbox_show_in_profile_and_search: u8,
     /// Offset 263..279: Artwork UUID in `artwork.sqlite` (16 bytes).
+    #[cfg_attr(feature = "serde", serde(with = "crate::sections::serde_hex::fixed"))]
     pub artwork_uuid: [u8; 16],
     /// Offset 279: Unknown byte.
     pub unk_279: Unknown<u8>,
@@ -563,10 +565,11 @@ pub enum SmartRuleChild {
     /// UTF-16 Big-Endian string argument.
     StringUtf16Be {
         /// Exact raw UTF-16BE payload bytes.
+        #[cfg_attr(feature = "serde", serde(with = "crate::sections::serde_hex"))]
         raw_bytes: Vec<u8>,
     },
     /// Fallback raw bytes if a rule child does not match the above.
-    Raw(Vec<u8>),
+    Raw(#[cfg_attr(feature = "serde", serde(with = "crate::sections::serde_hex"))] Vec<u8>),
 }
 
 impl SmartRuleChild {

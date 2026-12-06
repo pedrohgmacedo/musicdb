@@ -78,6 +78,53 @@ pub use unknown::{TailBytes, Unknown, UnknownSpan, UnknownValue, UnknownVisitor,
 use unknown::{read_unknown_tail, visit_unknowns};
 pub use validate::FramingIssue;
 
+/// Compact lowercase-hex serde adapters for non-`Unknown` raw byte buffers in Layer 1.
+#[cfg(feature = "serde")]
+pub(crate) mod serde_hex {
+    use serde::de::Error as _;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub(crate) fn serialize<S: Serializer>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&hex::encode(bytes))
+    }
+
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Vec<u8>, D::Error> {
+        let s: String = Deserialize::deserialize(deserializer)?;
+        hex::decode(&s).map_err(D::Error::custom)
+    }
+
+    pub(crate) mod fixed {
+        use serde::de::Error as _;
+        use serde::{Deserialize, Deserializer, Serializer};
+
+        pub(crate) fn serialize<const N: usize, S: Serializer>(
+            bytes: &[u8; N],
+            serializer: S,
+        ) -> Result<S::Ok, S::Error> {
+            serializer.serialize_str(&hex::encode(bytes))
+        }
+
+        pub(crate) fn deserialize<'de, const N: usize, D: Deserializer<'de>>(
+            deserializer: D,
+        ) -> Result<[u8; N], D::Error> {
+            let s: String = Deserialize::deserialize(deserializer)?;
+            let expected_hex_len = N.saturating_mul(2);
+            if s.len() != expected_hex_len {
+                return Err(D::Error::custom(format!(
+                    "expected {expected_hex_len} hex chars ({N} bytes), got {}",
+                    s.len()
+                )));
+            }
+            let vec = hex::decode(&s).map_err(D::Error::custom)?;
+            vec.try_into().map_err(|v: Vec<u8>| {
+                D::Error::custom(format!("expected {N} bytes, got {}", v.len()))
+            })
+        }
+    }
+}
+
 /// Returns the number of bytes remaining from the current cursor position to the end of `reader`.
 pub(crate) fn remaining_stream_bytes<R: Seek>(reader: &mut R) -> BinResult<u64> {
     let pos = reader.stream_position()?;
@@ -301,8 +348,10 @@ pub enum HsmaChild {
         /// Section kind from [`HsmaHeader::kind`].
         kind: SectionKind,
         /// First 4 magic bytes of the child payload (or zeros if shorter than 4 bytes).
+        #[cfg_attr(feature = "serde", serde(with = "crate::sections::serde_hex::fixed"))]
         signature: [u8; 4],
         /// Full raw bytes of the child section (`total_size - header_size`).
+        #[cfg_attr(feature = "serde", serde(with = "crate::sections::serde_hex"))]
         raw_bytes: Vec<u8>,
     },
     /// A section intentionally skipped during [`RawLibraryFile::from_raw_bytes_filtered`],
@@ -311,6 +360,7 @@ pub enum HsmaChild {
         /// Section kind from [`HsmaHeader::kind`].
         kind: SectionKind,
         /// Full unparsed raw bytes of the skipped child section (`total_size - header_size`).
+        #[cfg_attr(feature = "serde", serde(with = "crate::sections::serde_hex"))]
         raw_bytes: Vec<u8>,
     },
 }
@@ -605,6 +655,7 @@ pub struct RawLibraryFile {
     /// Sequence of `hsma` major sections inside the decrypted + decompressed payload.
     pub sections: Vec<HsmaSection>,
     /// Any trailing bytes after the last `hsma` section (e.g. `ssma` EOF padding if outside `hsma`).
+    #[cfg_attr(feature = "serde", serde(with = "crate::sections::serde_hex"))]
     pub trailing_bytes: Vec<u8>,
 }
 
@@ -846,6 +897,57 @@ impl RawLibraryFile {
         let raw = self.to_raw_bytes()?;
         compress_and_encrypt_bytes(&raw, DEFAULT_MUSICDB_KEY)
     }
+
+    /// Serializes this Layer-1 [`RawLibraryFile`] AST into pretty-printed JSON.
+    ///
+    /// **Unstable format:** The JSON layout mirrors the internal binary AST (`hfma` / `hsma` /
+    /// `boma` / `Unknown<T>`) and will evolve as additional unknown wire fields are decoded.
+    /// All raw byte buffers and `Unknown` byte regions serialize as compact lowercase hex strings
+    /// so `RawLibraryFile::from_json_str(&raw.to_json_pretty()?)?.to_raw_bytes()?` remains
+    /// byte-for-byte lossless. For a stable, relational JSON schema matching SQLite, use
+    /// [`crate::Library::to_export_json_pretty`].
+    ///
+    /// # Errors
+    /// Returns [`MusicDbError::Json`] if JSON serialization fails.
+    #[cfg(feature = "json")]
+    pub fn to_json_pretty(&self) -> Result<String> {
+        Ok(serde_json::to_string_pretty(self)?)
+    }
+
+    /// Serializes this Layer-1 [`RawLibraryFile`] AST into compact single-line JSON.
+    ///
+    /// **Unstable format:** Mirrors internal Layer-1 wire structures; see [`Self::to_json_pretty`].
+    ///
+    /// # Errors
+    /// Returns [`MusicDbError::Json`] if JSON serialization fails.
+    #[cfg(feature = "json")]
+    pub fn to_json_compact(&self) -> Result<String> {
+        Ok(serde_json::to_string(self)?)
+    }
+
+    /// Deserializes a Layer-1 [`RawLibraryFile`] AST from JSON previously produced by
+    /// [`Self::to_json_pretty`] or [`Self::to_json_compact`].
+    ///
+    /// **Unstable format:** Expects the exact Layer-1 schema of this crate version.
+    ///
+    /// # Errors
+    /// Returns [`MusicDbError::Json`] if the JSON is malformed or does not match the Layer-1 AST.
+    #[cfg(feature = "json")]
+    pub fn from_json_str(json: &str) -> Result<Self> {
+        Ok(serde_json::from_str(json)?)
+    }
+
+    /// Exports this Layer-1 [`RawLibraryFile`] AST as pretty-printed JSON to `path` atomically.
+    ///
+    /// **Unstable format:** Mirrors internal Layer-1 wire structures; see [`Self::to_json_pretty`].
+    ///
+    /// # Errors
+    /// Returns [`MusicDbError`] if JSON serialization or atomic file replacement fails.
+    #[cfg(feature = "json")]
+    pub fn export_json(&self, path: impl AsRef<Path>) -> Result<()> {
+        let json = self.to_json_pretty()?;
+        crate::export::write_file_atomic(path.as_ref(), json.as_bytes(), "raw_library.json")
+    }
 }
 
 impl VisitUnknowns for RawLibraryFile {
@@ -1021,8 +1123,37 @@ mod tests {
 
         for child in cases {
             let json = serde_json::to_string(&child).expect("serialize HsmaChild");
+            let val: serde_json::Value = serde_json::from_str(&json).expect("parse HsmaChild JSON");
+            // Verify raw byte buffers serialize as compact lowercase hex strings, not int arrays.
+            match &val {
+                serde_json::Value::Object(map) => {
+                    let inner = map
+                        .values()
+                        .next()
+                        .and_then(serde_json::Value::as_object)
+                        .expect("externally tagged HsmaChild variant object");
+                    assert!(
+                        inner["raw_bytes"].is_string(),
+                        "raw_bytes must serialize as hex string, got {val}"
+                    );
+                    if let Some(sig) = inner.get("signature") {
+                        assert!(
+                            sig.is_string(),
+                            "signature must serialize as hex string, got {val}"
+                        );
+                    }
+                }
+                other => panic!("expected object, got {other}"),
+            }
             let back: HsmaChild = serde_json::from_str(&json).expect("deserialize HsmaChild");
             assert_eq!(back, child);
         }
+
+        // Fixed-length hex adapter rejects wrong-length strings cleanly without panicking.
+        let bad_sig_json =
+            r#"{"Unknown":{"kind":"Trailer","signature":"dead","raw_bytes":"0102"}}"#;
+        assert!(serde_json::from_str::<HsmaChild>(bad_sig_json).is_err());
+        let bad_hex_json = r#"{"Skipped":{"kind":"Trailer","raw_bytes":"zzzz"}}"#;
+        assert!(serde_json::from_str::<HsmaChild>(bad_hex_json).is_err());
     }
 }

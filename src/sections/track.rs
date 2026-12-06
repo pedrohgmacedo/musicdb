@@ -130,6 +130,7 @@ pub struct TrackItemHeader {
     /// Offset 65: Star rating (0..=100 in steps of 20).
     pub star_rating: u8,
     /// Offset 66..72: Sort string bitflags for `[Title, Album, Artist, Album Artist, Composer, Show]` (bit 0 `0x01` = sort `boma` present, bit 1 `0x02` = user/tag custom sort override, bit 7 `0x80` = local auto-sort rule; e.g. `0x80` = auto absent, `0x81` = auto article-stripped, `0x01` = catalog sort string, `0x03` = custom override).
+    #[cfg_attr(feature = "serde", serde(with = "crate::sections::serde_hex::fixed"))]
     pub auto_sort_flags: [u8; 6],
     /// Offset 72..82: Unknown 10 bytes (all zeros).
     pub unk_72_82: Unknown<[u8; 10]>,
@@ -192,6 +193,7 @@ pub struct TrackItemHeader {
     /// Offset 255: Pending cloud custom lyrics download flag (`1` iff `boma 0x0036` carries `cloud-lyrics-token` while `cloud-lyrics` text is not yet cached locally, `0` once `cloud-lyrics` is present or when no cloud custom lyrics exist).
     pub has_pending_cloud_lyrics: u8,
     /// Offset 256..272: Default Artwork UUID in `artwork.sqlite` (16 bytes).
+    #[cfg_attr(feature = "serde", serde(with = "crate::sections::serde_hex::fixed"))]
     pub artwork_uuid: [u8; 16],
     /// Offset 272..280: Secondary Track Persistent ID (or 0).
     pub track_persistent_id_2: u64,
@@ -324,6 +326,7 @@ pub struct TrackNumerics {
     /// Offset 28..32: Unknown 4 bytes (always `0` on `subrecord_kind == 3` and on offline/signed-out `subrecord_kind == 1` `cloud_status == 0` tracks; `1` on iCloud-synced `subrecord_kind == 1` tracks with one reproducible exception on a downloaded `.m4v` video until cloud rebuild).
     pub unk_28_32: Unknown<u32>,
     /// Offset 32..34: iTunes Match flag (`[1, 1]` = `<key>Matched</key><true/>` in iTunes XML).
+    #[cfg_attr(feature = "serde", serde(with = "crate::sections::serde_hex::fixed"))]
     pub is_itunes_matched: [u8; 2],
     /// Offset 34: Apple Music catalog subscription flag (`1` = `<key>Apple Music</key><true/>` in iTunes XML).
     pub is_apple_music_catalog: u8,

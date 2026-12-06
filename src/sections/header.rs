@@ -21,6 +21,7 @@ pub struct HfmaHeader {
     /// Offset 14: File format minor version (e.g., 1).
     pub minor_version: u16,
     /// Offset 16..48: Null-terminated UTF-8 version string of Apple Music / iTunes.
+    #[cfg_attr(feature = "serde", serde(with = "crate::sections::serde_hex::fixed"))]
     pub version_bytes: [u8; 32],
     /// Offset 48..56: Library Persistent ID.
     pub library_persistent_id: u64,

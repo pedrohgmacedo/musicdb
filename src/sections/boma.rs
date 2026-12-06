@@ -78,6 +78,7 @@ pub struct BomaStringSection {
     /// Offset 12..16: Unknown 4 bytes (typically 0).
     pub unk_12: Unknown<u32>,
     /// Exact raw bytes of the string emitted by [`BinWrite`] for 100% lossless round-trip serialization.
+    #[cfg_attr(feature = "serde", serde(with = "crate::sections::serde_hex"))]
     pub raw_string_bytes: Vec<u8>,
 }
 
@@ -133,11 +134,13 @@ pub enum BomaPayload {
     /// Raw UTF-8 string without 16-byte string header (e.g., XML plists `0x36`, `0x38`, `0xCD`, `0x192`, `0x1FC`).
     RawStringUtf8 {
         /// Exact raw payload bytes emitted by [`BinWrite`].
+        #[cfg_attr(feature = "serde", serde(with = "crate::sections::serde_hex"))]
         raw_bytes: Vec<u8>,
     },
     /// Raw UTF-16LE string without 16-byte string header (e.g., `0x1FD`, `0x200` on Windows).
     RawStringUtf16Le {
         /// Exact raw payload bytes emitted by [`BinWrite`].
+        #[cfg_attr(feature = "serde", serde(with = "crate::sections::serde_hex"))]
         raw_bytes: Vec<u8>,
     },
     /// macOS `book` (Bookmark / Alias) structure (e.g., `0x0042`, `0x01FC`, `0x01FD`, `0x0200` on macOS).
@@ -147,17 +150,20 @@ pub enum BomaPayload {
         /// Decoded UTF-8 string and URL components referenced by the bookmark TOC (`0x0101` / `0x0901`; ignored by [`BinWrite`]).
         components: Vec<String>,
         /// Exact raw bookmark payload bytes emitted by [`BinWrite`].
+        #[cfg_attr(feature = "serde", serde(with = "crate::sections::serde_hex"))]
         raw_bytes: Vec<u8>,
     },
     /// Binary property list (`bplist00`) payload (e.g., `0x0135` album motion artwork metadata,
     /// and format 23.x `0x0036`, `0x0038`, `0x00CD`, and `0x0192` cloud metadata plists).
     BinaryPlist {
         /// Exact raw binary plist bytes.
+        #[cfg_attr(feature = "serde", serde(with = "crate::sections::serde_hex"))]
         raw_bytes: Vec<u8>,
     },
     /// Unrecognized or raw `boma` payload preserved losslessly.
     Unknown {
         /// Exact raw payload bytes.
+        #[cfg_attr(feature = "serde", serde(with = "crate::sections::serde_hex"))]
         raw_bytes: Vec<u8>,
     },
 }

@@ -421,6 +421,40 @@ fn cli_export_json_and_sqlite_end_to_end() {
     assert_eq!(track_count, 2);
     assert_eq!(playlist_item_count, 2);
     assert_eq!(first_title, "Tom Sawyer");
+
+    // `musicdb dump-raw` to stdout, --compact, and to file with lossless byte round-trip
+    let dump_stdout = run_musicdb(&["dump-raw", db_str]);
+    let dump_text = String::from_utf8(dump_stdout.stdout).unwrap();
+    let dump_val: Value = serde_json::from_str(&dump_text).unwrap();
+    assert!(
+        dump_val["outer_header"]["version_bytes"]
+            .as_str()
+            .is_some_and(|s| s.len() == 64)
+    );
+    let roundtripped = musicdb::RawLibraryFile::from_json_str(&dump_text).unwrap();
+    assert_eq!(
+        roundtripped.to_raw_bytes().unwrap(),
+        load_raw_musicdb(&db_path).unwrap()
+    );
+
+    let dump_compact = run_musicdb(&["dump-raw", db_str, "--compact"]);
+    let dump_compact_text = String::from_utf8(dump_compact.stdout).unwrap();
+    assert_eq!(dump_compact_text.lines().count(), 1);
+    assert_eq!(
+        serde_json::from_str::<Value>(&dump_compact_text).unwrap(),
+        dump_val
+    );
+
+    let raw_json_file = dir.path().join("rush_raw.json");
+    run_musicdb(&["dump-raw", db_str, "-o", raw_json_file.to_str().unwrap()]);
+    let raw_file_text = std::fs::read_to_string(&raw_json_file).unwrap();
+    assert_eq!(
+        musicdb::RawLibraryFile::from_json_str(&raw_file_text)
+            .unwrap()
+            .to_raw_bytes()
+            .unwrap(),
+        load_raw_musicdb(&db_path).unwrap()
+    );
 }
 
 #[test]
@@ -648,6 +682,7 @@ fn cli_malformed_and_missing_inputs_return_nonzero_without_panicking() {
         vec!["info", bad_db_s],
         vec!["info", missing_s],
         vec!["export-json", bad_db_s],
+        vec!["dump-raw", bad_db_s],
         vec!["sanity-check", bad_db_s],
         vec!["plist", bad_plist_s],
         vec!["xml-check", bad_db_s, bad_plist_s],

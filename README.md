@@ -38,7 +38,7 @@ Default features are `["serde", "json", "sqlite", "cli"]` so `cargo install musi
 
 - ***(none)***: Core decryption, raw section parser (`musicdb::sections`), and domain model (`Library`, `Track`, `Album`, `Artist`, `Playlist`, `SocialProfile`).
 - **`serde`**: `Serialize` / `Deserialize` implementations across the domain model and raw AST.
-- **`json`**: Unified relational export model (`LibraryExport`, `Library::to_export`, `Library::export_json`, `Library::to_export_json_pretty`, `Library::to_export_json_compact`) without pulling in SQLite (implies `serde`).
+- **`json`**: Unified relational export model (`LibraryExport`, `Library::to_export`, `Library::export_json`, `Library::to_export_json_pretty`, `Library::to_export_json_compact`) and lossless Layer-1 AST JSON helpers (`RawLibraryFile::to_json_pretty`, `RawLibraryFile::from_json_str`) without pulling in SQLite (implies `serde`).
 - **`sqlite`**: `Library::export_sqlite` via bundled `rusqlite` and `serde_rusqlite`, sharing the exact same schema as JSON export (implies `json`).
 - **`cli`**: Builds the `musicdb` binary (implies `json` and `sqlite`).
 
@@ -140,6 +140,9 @@ musicdb xml-check path/to/Library.musicdb "path/to/iTunes Music Library.xml"
 
 # Decrypt and decompress Library.musicdb to raw bytes
 musicdb decrypt path/to/Library.musicdb raw_library.bin
+
+# Dump the lossless Layer-1 binary AST (RawLibraryFile) as JSON for format research (unstable schema)
+musicdb dump-raw "path/to/Apple Music Library.musiclibrary" -o raw_ast.json
 
 # Package .musiclibrary metadata (without audio or artwork files) for format research
 musicdb donate-library

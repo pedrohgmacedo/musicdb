@@ -83,6 +83,7 @@ pub struct ArtistItemHeader {
     /// Offset 60..64: Suggestion flag modified date (Apple timestamp).
     pub date_suggestion_flag_modified: AppleTimestamp,
     /// Offset 64..80: Artwork UUID in `artwork.sqlite` (16 bytes).
+    #[cfg_attr(feature = "serde", serde(with = "crate::sections::serde_hex::fixed"))]
     pub artwork_uuid: [u8; 16],
     /// Offset 80..88: Secondary Artist Persistent ID (often matches `artist_persistent_id` if from iTunes, or 0).
     pub artist_persistent_id_2: u64,

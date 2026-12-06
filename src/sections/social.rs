@@ -67,6 +67,7 @@ pub struct SocialProfileItemHeader {
     /// Offset 24..32: Unknown 8 bytes (typically 0).
     pub unk_24_32: Unknown<u64>,
     /// Offset 32..48: Avatar Artwork UUID (16 bytes).
+    #[cfg_attr(feature = "serde", serde(with = "crate::sections::serde_hex::fixed"))]
     pub artwork_uuid: [u8; 16],
     /// Offset 48..52: Artwork source kind in `artwork.sqlite` (`item_to_artwork.source_kind`; 0x46 = 70 = Social Profile Avatar).
     pub artwork_source_kind: u32,
