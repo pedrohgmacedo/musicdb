@@ -7,7 +7,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::{CommandFactory, Parser, Subcommand};
 use clap_complete::{Shell, generate};
 
@@ -198,13 +198,23 @@ enum Commands {
     /// Note: The Layer-1 JSON schema is unstable and mirrors internal wire structures; includes personal metadata from Library.musicdb.
     DumpRaw {
         /// Path to Library.musicdb or .musiclibrary directory
-        input: PathBuf,
-        /// Optional output JSON file path (prints to stdout if omitted)
+        #[arg(required_unless_present_any = ["symbols", "jq_enrichment_script", "python_enrichment_script"])]
+        input: Option<PathBuf>,
+        /// Optional output file path (prints to stdout if omitted)
         #[arg(short, long)]
         output: Option<PathBuf>,
         /// Emit compact single-line JSON instead of pretty-printed JSON
         #[arg(long)]
         compact: bool,
+        /// Emit machine-readable JSON catalog of known wire subtypes, section kinds, enums, and bitflags
+        #[arg(long, conflicts_with_all = ["input", "jq_enrichment_script", "python_enrichment_script"])]
+        symbols: bool,
+        /// Emit the embedded `jq` script (`docs/enrich-raw.jq`) that annotates `dump-raw` JSON using `--symbols`
+        #[arg(long, conflicts_with_all = ["input", "compact", "symbols", "python_enrichment_script"])]
+        jq_enrichment_script: bool,
+        /// Emit the embedded Python 3 script (`docs/enrich-raw.py`) that annotates `dump-raw` JSON using `--symbols`
+        #[arg(long, conflicts_with_all = ["input", "compact", "symbols", "jq_enrichment_script"])]
+        python_enrichment_script: bool,
     },
 
     /// Query a specific playlist by name or Persistent ID, or list all playlists when query is omitted
@@ -357,7 +367,29 @@ fn dispatch_command(command: Commands) -> Result<()> {
             input,
             output,
             compact,
-        } => run_dump_raw(&input, output.as_deref(), compact),
+            symbols,
+            jq_enrichment_script,
+            python_enrichment_script,
+        } => {
+            if symbols {
+                run_dump_raw_symbols(output.as_deref(), compact)
+            } else if jq_enrichment_script {
+                run_dump_raw_script(
+                    output.as_deref(),
+                    analysis::JQ_ENRICHMENT_SCRIPT,
+                    "jq enrichment script",
+                )
+            } else if python_enrichment_script {
+                run_dump_raw_script(
+                    output.as_deref(),
+                    analysis::PYTHON_ENRICHMENT_SCRIPT,
+                    "Python enrichment script",
+                )
+            } else {
+                let input = input.context("missing input path for dump-raw")?;
+                run_dump_raw(&input, output.as_deref(), compact)
+            }
+        }
         Commands::QueryPlaylist { input, query, json } => {
             run_query_playlist(&input, query.as_deref(), json)
         }
@@ -960,6 +992,32 @@ fn run_export_sqlite(input: &Path, output: &Path) -> Result<()> {
         lib.social_profiles.len(),
         output.display()
     );
+    Ok(())
+}
+
+fn run_dump_raw_symbols(output: Option<&Path>, compact: bool) -> Result<()> {
+    let symbols = analysis::build_wire_symbols();
+    let json_str = if compact {
+        serde_json::to_string(&symbols)?
+    } else {
+        serde_json::to_string_pretty(&symbols)?
+    };
+    if let Some(out_path) = output {
+        write_file_atomic(out_path, json_str.as_bytes())?;
+        println!("Wrote wire symbol catalog JSON to {}", out_path.display());
+    } else {
+        println!("{json_str}");
+    }
+    Ok(())
+}
+
+fn run_dump_raw_script(output: Option<&Path>, script: &str, label: &str) -> Result<()> {
+    if let Some(out_path) = output {
+        write_file_atomic(out_path, script.as_bytes())?;
+        println!("Wrote {label} to {}", out_path.display());
+    } else {
+        print!("{script}");
+    }
     Ok(())
 }
 

@@ -457,6 +457,256 @@ fn cli_export_json_and_sqlite_end_to_end() {
     );
 }
 
+fn assert_non_destructive_enrichment(
+    raw: &Value,
+    enriched: &Value,
+    rule_fields: &std::collections::HashSet<&str>,
+    path: &str,
+) {
+    match (raw, enriched) {
+        (Value::Object(raw_map), Value::Object(enr_map)) => {
+            assert_eq!(
+                raw_map.len(),
+                enr_map.len(),
+                "object key count changed at {path}"
+            );
+            for (k, raw_v) in raw_map {
+                let enr_v = enr_map
+                    .get(k)
+                    .unwrap_or_else(|| panic!("enrichment dropped key `{k}` at {path}"));
+                if raw_v.is_number() && rule_fields.contains(k.as_str()) {
+                    if let Some(s) = enr_v.as_str() {
+                        assert!(
+                            s.contains(&raw_v.to_string()),
+                            "enriched string `{s}` at {path}.{k} lost raw value {raw_v}"
+                        );
+                    } else {
+                        assert_eq!(raw_v, enr_v, "unexpected change at {path}.{k}");
+                    }
+                } else {
+                    assert_non_destructive_enrichment(
+                        raw_v,
+                        enr_v,
+                        rule_fields,
+                        &format!("{path}.{k}"),
+                    );
+                }
+            }
+        }
+        (Value::Array(raw_arr), Value::Array(enr_arr)) => {
+            assert_eq!(
+                raw_arr.len(),
+                enr_arr.len(),
+                "array length changed at {path}"
+            );
+            for (idx, (rv, ev)) in raw_arr.iter().zip(enr_arr.iter()).enumerate() {
+                assert_non_destructive_enrichment(rv, ev, rule_fields, &format!("{path}[{idx}]"));
+            }
+        }
+        _ => assert_eq!(raw, enriched, "untouched raw value modified at {path}"),
+    }
+}
+
+fn tool_available(cmd: &str) -> bool {
+    Command::new(cmd)
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success())
+}
+
+fn run_checked_output(cmd: &str, args: &[&str]) -> String {
+    let out = Command::new(cmd)
+        .args(args)
+        .output()
+        .unwrap_or_else(|e| panic!("run {cmd}: {e}"));
+    assert!(
+        out.status.success(),
+        "{cmd} {:?} failed:\n{}",
+        args,
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap()
+}
+
+fn run_enrichment_smoke_checks(
+    dir: &std::path::Path,
+    sym_file: &std::path::Path,
+    raw_file: &std::path::Path,
+    rule_fields: &std::collections::HashSet<&str>,
+) {
+    let raw_val: Value = serde_json::from_str(&std::fs::read_to_string(raw_file).unwrap()).unwrap();
+    let sym_s = sym_file.to_str().unwrap();
+    let raw_s = raw_file.to_str().unwrap();
+
+    let jq_script_file = dir.join("enrich-raw.jq");
+    run_musicdb(&[
+        "dump-raw",
+        "--jq-enrichment-script",
+        "-o",
+        jq_script_file.to_str().unwrap(),
+    ]);
+    let py_script_file = dir.join("enrich-raw.py");
+    run_musicdb(&[
+        "dump-raw",
+        "--python-enrichment-script",
+        "-o",
+        py_script_file.to_str().unwrap(),
+    ]);
+
+    let jq_enriched = tool_available("jq").then(|| {
+        let text = run_checked_output(
+            "jq",
+            &[
+                "--slurpfile",
+                "sym",
+                sym_s,
+                "-f",
+                jq_script_file.to_str().unwrap(),
+                raw_s,
+            ],
+        );
+        let trimmed_lines: Vec<&str> = text.lines().map(str::trim).collect();
+        assert!(
+            trimmed_lines
+                .windows(2)
+                .any(|w| w[0] == "{" && w[1] == "\"subtype\": \"0x0002 Title (title) [2]\","),
+            "expected promoted boma subtype key at top of boma object"
+        );
+        assert!(
+            trimmed_lines
+                .windows(2)
+                .any(|w| w[0].ends_with('{') && w[1] == "\"subtype\": \"0x01 TrackList [1]\","),
+            "expected promoted hsma subtype key at top of hsma header"
+        );
+        let val: Value = serde_json::from_str(&text).unwrap();
+        assert_non_destructive_enrichment(&raw_val, &val, rule_fields, "$");
+        assert_enriched_rush_assertions(&val);
+        (text, val)
+    });
+
+    if tool_available("uv") {
+        let out_file = dir.join("enriched.json");
+        let py_s = py_script_file.to_str().unwrap();
+        run_checked_output(
+            "uv",
+            &[
+                "run",
+                py_s,
+                "--symbols",
+                sym_s,
+                raw_s,
+                "-o",
+                out_file.to_str().unwrap(),
+            ],
+        );
+        let py_text = std::fs::read_to_string(&out_file).unwrap();
+        let py_val: Value = serde_json::from_str(&py_text).unwrap();
+        assert_non_destructive_enrichment(&raw_val, &py_val, rule_fields, "$");
+        assert_enriched_rush_assertions(&py_val);
+        if let Some((jq_text, jq_val)) = jq_enriched {
+            assert_eq!(py_val, jq_val, "jq and python enrichment outputs diverged");
+            assert_eq!(
+                py_text, jq_text,
+                "jq and python key ordering/formatting diverged"
+            );
+        }
+
+        // Refuses to overwrite the input file in place
+        let overwrite = Command::new("uv")
+            .args(["run", py_s, "--symbols", sym_s, raw_s, "-o", raw_s])
+            .output()
+            .expect("run uv overwrite guard");
+        assert!(!overwrite.status.success(), "must refuse overwriting input");
+    }
+}
+
+#[test]
+fn cli_dump_raw_symbols_and_enrichment_scripts_end_to_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("Library.musicdb");
+    std::fs::write(&db_path, build_rush_musicdb(&baseline_tracks())).unwrap();
+
+    // Verify `--symbols` JSON catalog and compact/file outputs
+    let sym_out = run_musicdb(&["dump-raw", "--symbols"]);
+    let sym_text = String::from_utf8(sym_out.stdout).unwrap();
+    let sym_val: Value = serde_json::from_str(&sym_text).unwrap();
+    assert_eq!(sym_val["schema_version"], 1);
+    assert_eq!(
+        sym_val["enums"]["boma_subtypes"]["54"],
+        "0x0036 PlistArtwork (plist_artwork) [54]"
+    );
+    assert_eq!(sym_val["enums"]["section_kinds"]["1"], "0x01 TrackList [1]");
+
+    let rule_fields: std::collections::HashSet<&str> = sym_val["field_rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["field"].as_str().unwrap())
+        .collect();
+
+    let sym_compact = run_musicdb(&["dump-raw", "--symbols", "--compact"]);
+    assert_eq!(
+        String::from_utf8(sym_compact.stdout)
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+
+    let sym_file = dir.path().join("symbols.json");
+    run_musicdb(&["dump-raw", "--symbols", "-o", sym_file.to_str().unwrap()]);
+    assert_eq!(
+        serde_json::from_str::<Value>(&std::fs::read_to_string(&sym_file).unwrap()).unwrap(),
+        sym_val
+    );
+
+    // Verify embedded scripts match checked-in docs/ files byte-for-byte
+    let jq_out = run_musicdb(&["dump-raw", "--jq-enrichment-script"]);
+    assert_eq!(
+        String::from_utf8(jq_out.stdout).unwrap(),
+        include_str!("../docs/enrich-raw.jq")
+    );
+    let py_out = run_musicdb(&["dump-raw", "--python-enrichment-script"]);
+    assert_eq!(
+        String::from_utf8(py_out.stdout).unwrap(),
+        include_str!("../docs/enrich-raw.py")
+    );
+
+    let raw_file = dir.path().join("rush_raw.json");
+    run_musicdb(&[
+        "dump-raw",
+        db_path.to_str().unwrap(),
+        "-o",
+        raw_file.to_str().unwrap(),
+    ]);
+    run_enrichment_smoke_checks(dir.path(), &sym_file, &raw_file, &rule_fields);
+}
+
+fn assert_enriched_rush_assertions(val: &Value) {
+    let sections = val["sections"].as_array().expect("sections array");
+    let track_sec = sections
+        .iter()
+        .find(|s| s["header"]["subtype"] == "0x01 TrackList [1]")
+        .expect("TrackList section");
+
+    let first_track = &track_sec["child"]["TrackList"]["tracks"][0];
+    assert!(first_track["header"]["cloud_status"].is_string());
+    assert!(first_track["header"]["media_kind"].is_string());
+    assert!(first_track["header"]["audio_traits"].is_string());
+    assert!(first_track["header"]["suggestion_flag"].is_string());
+
+    let title_boma = first_track["bomas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["subtype"] == "0x0002 Title (title) [2]")
+        .expect("title boma");
+    assert!(
+        title_boma["payload"]["StringSection"]["raw_string_bytes"].is_string(),
+        "raw_string_bytes must remain intact"
+    );
+}
+
 #[test]
 fn cli_query_track_and_query_playlist_end_to_end() {
     let dir = tempfile::tempdir().unwrap();

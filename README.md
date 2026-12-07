@@ -144,6 +144,19 @@ musicdb decrypt path/to/Library.musicdb raw_library.bin
 # Dump the lossless Layer-1 binary AST (RawLibraryFile) as JSON for format research (unstable schema)
 musicdb dump-raw "path/to/Apple Music Library.musiclibrary" -o raw_ast.json
 
+# Annotate raw AST JSON with known boma subtypes, section kinds, enums, and bitflags (non-destructive)
+# Using jq (script lives in docs/enrich-raw.jq and is also embedded in the binary):
+musicdb dump-raw "path/to/Apple Music Library.musiclibrary" \
+  | jq --argjson sym "$(musicdb dump-raw --symbols)" "$(musicdb dump-raw --jq-enrichment-script)" \
+  | fx
+
+# Same non-destructive enrichment using Python via uv (docs/enrich-raw.py, also embedded):
+musicdb dump-raw "path/to/Apple Music Library.musiclibrary" \
+  | uv run docs/enrich-raw.py --symbols <(musicdb dump-raw --symbols) \
+  | fx
+# Or extract the embedded script without a repo checkout:
+musicdb dump-raw --python-enrichment-script -o enrich-raw.py
+
 # Package .musiclibrary metadata (without audio or artwork files) for format research
 musicdb donate-library
 ```

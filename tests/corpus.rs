@@ -466,3 +466,117 @@ fn test_representative_corpus_layer1_json_roundtrip_losslessly() {
         );
     }
 }
+
+#[cfg(feature = "cli")]
+fn assert_corpus_raw_preserved(
+    raw: &serde_json::Value,
+    enriched: &serde_json::Value,
+    rule_fields: &std::collections::HashSet<&str>,
+    path: &str,
+) {
+    match (raw, enriched) {
+        (serde_json::Value::Object(raw_map), serde_json::Value::Object(enr_map)) => {
+            assert_eq!(
+                raw_map.len(),
+                enr_map.len(),
+                "object key count changed at {path}"
+            );
+            for (k, raw_v) in raw_map {
+                let enr_v = enr_map.get(k).unwrap_or_else(|| {
+                    panic!("enrichment dropped key `{k}` at {path}");
+                });
+                if raw_v.is_number() && rule_fields.contains(k.as_str()) {
+                    if let Some(s) = enr_v.as_str() {
+                        assert!(
+                            s.contains(&raw_v.to_string()),
+                            "enriched string `{s}` at {path}.{k} lost raw value {raw_v}"
+                        );
+                    } else {
+                        assert_eq!(raw_v, enr_v, "unexpected change at {path}.{k}");
+                    }
+                } else {
+                    assert_corpus_raw_preserved(raw_v, enr_v, rule_fields, &format!("{path}.{k}"));
+                }
+            }
+        }
+        (serde_json::Value::Array(raw_arr), serde_json::Value::Array(enr_arr)) => {
+            assert_eq!(
+                raw_arr.len(),
+                enr_arr.len(),
+                "array length changed at {path}"
+            );
+            for (idx, (rv, ev)) in raw_arr.iter().zip(enr_arr.iter()).enumerate() {
+                assert_corpus_raw_preserved(rv, ev, rule_fields, &format!("{path}[{idx}]"));
+            }
+        }
+        _ => assert_eq!(raw, enriched, "untouched raw value modified at {path}"),
+    }
+}
+
+#[cfg(feature = "cli")]
+fn run_corpus_cmd_stdout(cmd: &str, args: &[&str]) -> Vec<u8> {
+    let out = std::process::Command::new(cmd)
+        .args(args)
+        .output()
+        .unwrap_or_else(|e| panic!("run {cmd}: {e}"));
+    assert!(
+        out.status.success(),
+        "{cmd} {:?} failed:\n{}",
+        args,
+        String::from_utf8_lossy(&out.stderr)
+    );
+    out.stdout
+}
+
+#[cfg(feature = "cli")]
+#[test]
+#[ignore = "real-library jq/python enrichment smoke test; run in release via `cargo test --release --test corpus -- --ignored`"]
+fn test_representative_corpus_dump_raw_enrichment_scripts() {
+    let path =
+        corpus_path("snapshots/2026-11-07-initial-bitflags/03_smart_playlists/Library.musicdb");
+    if !path.exists() {
+        return;
+    }
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let bin = env!("CARGO_BIN_EXE_musicdb");
+    let sym_file = dir.path().join("symbols.json");
+    let raw_file = dir.path().join("raw.json");
+    let jq_file = dir.path().join("enrich-raw.jq");
+    let py_file = dir.path().join("enrich-raw.py");
+    let sym_s = sym_file.to_str().unwrap();
+    let raw_s = raw_file.to_str().unwrap();
+    let jq_s = jq_file.to_str().unwrap();
+    let py_s = py_file.to_str().unwrap();
+
+    run_corpus_cmd_stdout(bin, &["dump-raw", "--symbols", "-o", sym_s]);
+    run_corpus_cmd_stdout(bin, &["dump-raw", "--jq-enrichment-script", "-o", jq_s]);
+    run_corpus_cmd_stdout(bin, &["dump-raw", "--python-enrichment-script", "-o", py_s]);
+    run_corpus_cmd_stdout(
+        bin,
+        &["dump-raw", path.to_str().unwrap(), "--compact", "-o", raw_s],
+    );
+
+    let sym_val: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&sym_file).unwrap()).unwrap();
+    let rule_fields: std::collections::HashSet<&str> = sym_val["field_rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["field"].as_str().unwrap())
+        .collect();
+    let raw_val: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&raw_file).unwrap()).unwrap();
+
+    let jq_stdout = run_corpus_cmd_stdout("jq", &["--slurpfile", "sym", sym_s, "-f", jq_s, raw_s]);
+    let jq_val: serde_json::Value = serde_json::from_slice(&jq_stdout).unwrap();
+    assert_corpus_raw_preserved(&raw_val, &jq_val, &rule_fields, "$");
+
+    let py_stdout = run_corpus_cmd_stdout("uv", &["run", py_s, "--symbols", sym_s, raw_s]);
+    let py_val: serde_json::Value = serde_json::from_slice(&py_stdout).unwrap();
+    assert_corpus_raw_preserved(&raw_val, &py_val, &rule_fields, "$");
+    assert_eq!(py_val, jq_val, "jq and python corpus outputs diverged");
+    assert_eq!(
+        py_stdout, jq_stdout,
+        "jq and python corpus key order/formatting diverged"
+    );
+}
