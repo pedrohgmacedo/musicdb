@@ -80,7 +80,7 @@ pub struct ArtistItemHeader {
     pub unk_32_52: Unknown<[u8; 20]>,
     /// Offset 52..60: 64-bit Apple Music Store Artist ID (`atID` atom, 0 if custom local artist).
     pub apple_music_store_artist_id: u64,
-    /// Offset 60..64: Suggestion flag modified date (Apple timestamp).
+    /// Offset 60..64: Suggestion flag modified date (UTC Apple timestamp; matches Apple Data Export `Favorite Artist - Date` to the exact second on `84/84` favorited artists joined via `boma 0x0193` `CloudArtistId`).
     pub date_suggestion_flag_modified: AppleTimestamp,
     /// Offset 64..80: Artwork UUID in `artwork.sqlite` (16 bytes).
     #[cfg_attr(feature = "serde", serde(with = "crate::sections::serde_hex::fixed"))]
@@ -93,7 +93,7 @@ pub struct ArtistItemHeader {
     pub artwork_source_kind: u32,
     /// Offset 100: Artwork cache state bitfield matching `itma[328]`, `lpma[300..304]`, and `isma[52]` (`0` = none, `5` = cached artist artwork in `artwork.sqlite`, `12` = pending/unformatted artist artwork).
     pub artwork_cache_state: u8,
-    /// Offset 101..103: Suggestion/like flag (`0` = neutral/undefined, `1` = none, `2` = favorite, `3` = suggest less; `0x0100` bit = locally modified).
+    /// Offset 101..103: Suggestion/like flag (`0` = neutral/undefined, `1` = none, `2` = favorite, `3` = suggest less; `0x0100` bit = locally modified; exact bijection on `2,047/2,047` artists joined to `Apple Music Library Artists.json` via `boma 0x0193`).
     pub suggestion_flag: u16,
     /// Offset 103: Unknown byte (typically 1).
     pub unk_103: Unknown<u8>,

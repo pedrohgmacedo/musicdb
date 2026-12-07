@@ -172,7 +172,14 @@ pub struct PlaylistItemHeader {
     pub artwork_size_kind: u32,
     /// Offset 320..324: Artwork cached image format in `artwork.sqlite` (`cache_items.extension`; 1 = `jpeg`, 2 = `png`, 0 = not cached / pending status 5).
     pub artwork_image_format: u32,
-    /// Offset 324..328: Cloud sync / suggestion flag modified date (present when `header_size >= 328`).
+    /// Offset 324..328: Local suggestion-flag modification timestamp (UTC Apple timestamp, present when `header_size >= 328`).
+    ///
+    /// Unlike `itma`, `iama`, and `iAma` (whose fields match server `Favorite Date` to the exact second), iCloud playlist sync
+    /// does not download `Favorite Date - Playlist` into `Library.musicdb`. Whenever a cloud-synced playlist is created locally
+    /// with `suggestion_flag != 0` (including `1 = None`, even on playlist folders), Apple Music stamps this field with the
+    /// local sync time (matching `date_added` on rebuilt playlists), whereas `suggestion_flag == 0` playlists stay `0` even
+    /// across full cloud rebuilds. Legacy pre-2024 migrated playlists that already carried `suggestion_flag != 0` also remain
+    /// `0` until transitioned.
     #[br(if(header_size >= 328))]
     pub date_suggestion_flag_modified: Option<AppleTimestamp>,
     /// Offset 328..340: Unknown 12 bytes (present when `header_size >= 368`).

@@ -73,7 +73,7 @@ pub struct TrackItemHeader {
     pub unk_28_30: Unknown<[u8; 2]>,
     /// Offset 30: Checkbox "Skip when shuffling" (0 or 1).
     pub checkbox_skip_when_shuffling: u8,
-    /// Offset 31: Played-state flag (`1` iff `TrackPlaysSkips::date_has_been_played_modified` is non-zero across 1,008,305/1,008,305 verified tracks; persists across play-count resets, though some historical played tracks have both unset).
+    /// Offset 31: Played-state flag (`1` iff `TrackPlaysSkips::date_has_been_played_modified` is non-zero across 1,008,305/1,008,305 verified tracks; Apple's `Playback Activity - Guide.pdf` defines `Has been played?` as "Whether or not the content has previously been played to completion"; persists across play-count resets, though some historical played tracks have both unset).
     pub has_been_played: u8,
     /// Offset 32: Unknown byte (`1` on `2026-11-23` local `.mp4` video and purchased cloud videos; `0` on audio, catalog subscription videos, and 4 fresh offline sandbox local `.mp4`/`.m4v` videos).
     pub unk_32: Unknown<u8>,
@@ -180,7 +180,7 @@ pub struct TrackItemHeader {
     pub unk_192_220: Unknown<[u8; 28]>,
     /// Offset 220..228: iCloud Music Library `sagaId` (or `0xFFFFFFFFFFFFFFFD` = -3 for Apple Music subscription tracks).
     pub cloud_saga_id_1: u64,
-    /// Offset 228..236: 64-bit iTunes Store / Match ID across three namespaces: (a) 32-bit canonical Store/Tag-Matched ID (`hi32 == 0`), (b) secondary `hi32 << 32` internal ID (`lo32 == 0`, sequential per album; exact backend meaning open), and (c) version-incrementing `0x7FFF_FFFF_FFFF_FFFx` unmatched sentinel (`...FFF0`..`...FFF5` across 2024..2026). Wipes to `0` on sign-out and repopulates on local `subrecord_kind == 1` tracks first on sign-in.
+    /// Offset 228..236: 64-bit iTunes Store / Match ID cleanly partitioned across three non-overlapping namespaces (zero mixed values): (a) 32-bit canonical Store/Tag-Matched ID (`hi32 == 0`), (b) secondary `hi32 << 32` internal ID (`lo32 == 0`, sequential per album; absent from 2026 `Identifier Information.json` and `iTunes Match Re-download History.csv`), and (c) version-incrementing `0x7FFF_FFFF_FFFF_FFFx` unmatched sentinel (`...FFF0`..`...FFF5` across 2024..2026). Wipes to `0` on sign-out and repopulates on local `subrecord_kind == 1` tracks first on sign-in.
     pub itunes_store_matched_id: u64,
     /// Offset 236..244: Primary iCloud Music Library `sagaId` (matches `sagaId=` in `boma 0x0038` redownload-params).
     pub cloud_saga_id: u64,
@@ -225,7 +225,7 @@ pub struct TrackItemHeader {
     pub audio_traits: u8,
     /// Offset 332..336: Unknown 4 bytes.
     pub unk_332: Unknown<u32>,
-    /// Offset 336..340: Suggestion flag modified date (Apple timestamp).
+    /// Offset 336..340: Suggestion flag modified date (UTC Apple timestamp; matches Apple Data Export `Favorite Date - Track` to the exact second on `2,885/2,885` tracks, with an exact `25,068/25,068` bijection on `suggestion_flag`).
     pub date_suggestion_flag_modified: AppleTimestamp,
     /// Offset 340..344: Unknown 4 bytes.
     pub unk_340: Unknown<u32>,
@@ -342,7 +342,7 @@ pub struct TrackNumerics {
     pub is_local_mp3: u8,
     /// Offset 41: Local video asset flag (`1` on local/downloaded video `subrecord_kind == 1` such as `.m4v` and DRM-free `.mp4`, `0` on audio and cloud `subrecord_kind == 3`).
     pub is_local_video: u8,
-    /// Offset 42..54: Unknown 12 bytes (bytes `42, 43, 44, 52, 53` are always zero; offset 45 = `[3]` is `1` iff `subrecord_kind == 3 || date_released != 0 || unk_116_cloud_timestamp != 0 || store_track_adam_id != 0` in modern libraries; offset 46 = `[4]` is `1` on all local video `subrecord_kind == 1` including SD 480p, 720p, and 1080p in modern libraries, falsifying `is_hd_video`; offset 47 = `[5]` is `0` on `LocalOnly` `cloud_status == 0` and `1` on cloud-evaluated tracks, remaining invariant on `kind == 1` across sign-out/in; offset 48 = `[6]` is `0` on stereo MP3/AAC/WAV/AIFF and 24-bit/48 kHz ALAC, `1` on 5.1 Surround AAC and a legacy matched MP3 with trailing `APEv2`, `2` on Hi-Res `> 48 kHz` ALAC (24-bit/96 kHz and 24-bit/192 kHz), and `3` on signed-out/broken HLS `.movpkg`; offset 49 = `[7]` is `2` iff iCloud-synced and `0` on `LocalOnly`/`Error`, remaining invariant on `kind == 1` across sign-out/in; offset 50 = `[8]` is `2` on local-origin tracks vs `3` on catalog tracks except 3 NLA `0`; offset 51 = `[9]` equals `TrackNumerics[56]` (`unk_55_59[1]`) across 100% of verified records and encodes 5-tier cloud provenance: `0` = `LocalOnly`, `2` = `Uploaded`, `3` = `Matched`/`Error`, `4` = `AppleMusic`/`NLA` in library or user playlist, `5` = `AppleMusic`/`NLA` subscribed catalog playlist-only; legacy `kind == 1` cloud fields at offsets `39, 50, 51, 56, 320..328, 340..356` clear on sign-out and are not rewritten onto `kind == 1` in format `23.1`, where `kind == 3` owns them).
+    /// Offset 42..54: Unknown 12 bytes (bytes `42, 43, 44, 52, 53` are always zero; offset 45 = `[3]` is `1` iff `subrecord_kind == 3 || date_released != 0 || unk_116_cloud_timestamp != 0 || store_track_adam_id != 0` in modern libraries; offset 46 = `[4]` is `1` on all local video `subrecord_kind == 1` including SD 480p, 720p, and 1080p in modern libraries, falsifying `is_hd_video`; offset 47 = `[5]` is `0` on `LocalOnly` `cloud_status == 0` and `1` on cloud-evaluated tracks, remaining invariant on `kind == 1` across sign-out/in; offset 48 = `[6]` is `0` on stereo MP3/AAC/WAV/AIFF and 24-bit/48 kHz ALAC, `1` on 5.1 Surround AAC and a legacy matched MP3 with trailing `APEv2`, `2` on Hi-Res `> 48 kHz` ALAC (24-bit/96 kHz and 24-bit/192 kHz), and `3` on signed-out/broken HLS `.movpkg`; offset 49 = `[7]` is `2` iff iCloud-synced and `0` on `LocalOnly`/`Error`, remaining invariant on `kind == 1` across sign-out/in; offset 50 = `[8]` is `2` on local-origin tracks vs `3` on catalog tracks except 3 NLA `0`; offset 51 = `[9]` equals `TrackNumerics[56]` (`unk_55_59[1]`) across 100% of verified records and encodes 5-tier cloud provenance: `0` = `LocalOnly`, (`1` = predicted `Purchased` — matches Apple's `Play Activity - Guide.pdf` `Ownership Type` enum `2-Purchased, 3-Uploaded, 4-Matched, 5-Added, 6-Subscribed` shifted by `+1`), `2` = `Uploaded`, `3` = `Matched`/`Error`, `4` = `AppleMusic`/`NLA` in library or user playlist, `5` = `AppleMusic`/`NLA` subscribed catalog playlist-only; legacy `kind == 1` cloud fields at offsets `39, 50, 51, 56, 320..328, 340..356` clear on sign-out and are not rewritten onto `kind == 1` in format `23.1`, where `kind == 3` owns them).
     pub unk_42_54: Unknown<[u8; 12]>,
     /// Offset 54: Cloud/source asset container or Apple Store flavor ID (`1` = MP3/MPEG audio, `2` = `"2:256"` M4A/AAC audio, `18` = `"18:1080p"` 1080p HD video matching `boma 0x0034` `itunes_store_flavor`; `0` on undownloaded video / `.movpkg` / local `subrecord_kind == 1`).
     pub asset_container_kind: u8,

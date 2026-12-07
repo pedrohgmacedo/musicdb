@@ -2699,7 +2699,7 @@ pub struct Album {
     pub persistent_id: PersistentId,
     /// Secondary / iTunes Album Persistent ID (`iama` offset 64..72).
     pub itunes_persistent_id: Option<PersistentId>,
-    /// Persistent ID of the first track in the album (`iama` offset 32..40).
+    /// Persistent ID of the first track in the album (`iama` offset 32..40; populated on a subset of visible main-library albums with locally downloaded tracks, `None` on cloud-only and playlist-only albums).
     pub first_track_persistent_id: Option<PersistentId>,
     /// Album title (`boma 0x012C`).
     pub title: Option<String>,
@@ -3092,7 +3092,10 @@ pub struct Playlist {
     pub suggestion_flag: SuggestionFlag,
     /// Whether `suggestion_flag` has the `0x0100` locally-modified bit set.
     pub suggestion_locally_modified: bool,
-    /// Suggestion flag modification timestamp (`lpma` offset 324..328, when `header_size >= 328`).
+    /// Local suggestion-flag modification timestamp (`lpma` offset 324..328, when `header_size >= 328`).
+    ///
+    /// Unlike tracks, albums, and artists, iCloud playlist sync does not download Apple's server `Favorite Date - Playlist`;
+    /// rebuilt cloud playlists with `suggestion_flag != Neutral` receive the local sync timestamp here (matching `date_added`).
     pub date_suggestion_flag_modified: Option<Timestamp>,
     /// Creation timestamp (`lpma` offset 22..26).
     pub date_created: Option<Timestamp>,

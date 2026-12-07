@@ -69,13 +69,13 @@ pub struct AlbumItemHeader {
     pub unk_24: Unknown<u8>,
     /// Offset 25: Compilation flag (1 = album is a compilation of songs by various artists, 0 = single artist).
     pub is_compilation: u8,
-    /// Offset 26: Album playlist-only flag (`0` = album is in main library with `first_track_persistent_id != 0`, `1` = album is referenced only by playlist-only tracks with `first_track_persistent_id == 0`).
+    /// Offset 26: Album playlist-only flag (`0` = visible in main library with at least one non-`playlist_only` track, matching Apple Data Export `Albums.json` `Visible == true` on `4,794/4,795`; `1` = referenced only by `playlist_only` tracks, `first_track_persistent_id == 0`).
     pub playlist_only: u8,
     /// Offset 27: Unknown byte (typically `1`).
     pub unk_27: Unknown<u8>,
     /// Offset 28..32: Unknown (typically 1).
     pub unk_28: Unknown<u32>,
-    /// Offset 32..40: Persistent ID of the first track in the album (or 0).
+    /// Offset 32..40: Persistent ID of the first track in the album (or `0`; when non-zero, `100%` are visible main-library albums with locally downloaded tracks, whereas cloud-only and some downloaded main-library albums store `0`).
     pub first_track_persistent_id: u64,
     /// Offset 40: Star rating (0..=100 in steps of 20).
     pub star_rating: u8,
@@ -93,7 +93,7 @@ pub struct AlbumItemHeader {
     pub catalog_genre_flag: u8,
     /// Offset 86..96: Unknown 10 bytes (all zeros across observed libraries).
     pub unk_86_96: Unknown<[u8; 10]>,
-    /// Offset 96..100: Suggestion flag modified date (Apple timestamp).
+    /// Offset 96..100: Suggestion flag modified date (UTC Apple timestamp; matches Apple Data Export `Favorite Album - Date` to the exact second on `38/38` favorited albums and updates on `NEUTRAL`/`None` transitions).
     pub date_suggestion_flag_modified: AppleTimestamp,
     /// Offset 100..104: Most recent last-played date of any track in the album (Apple timestamp).
     pub date_last_played: AppleTimestamp,
@@ -109,7 +109,7 @@ pub struct AlbumItemHeader {
     /// Offset 124..128: Album release date (UTC Apple timestamp; present when `header_size >= 128`).
     #[br(if(header_size >= 128))]
     pub date_released: Option<AppleTimestamp>,
-    /// Offset 128..136: Unknown 8 bytes (present when `header_size >= 136`; bytes `128..132` hold a future `AppleTimestamp` — observed `2027-02-01T02:00:00Z`, matching the `02:00Z` local-DST-midnight convention of `TrackNumerics::unk_116_cloud_timestamp` — on select catalog albums in format `23.1`, with `132..136` zero).
+    /// Offset 128..136: Unknown 8 bytes (present when `header_size >= 136`; bytes `128..132` hold a future `AppleTimestamp` — observed `2027-02-01T02:00:00Z`, matching the `02:00Z` local-DST-midnight convention of `TrackNumerics::unk_116_cloud_timestamp` — on select catalog albums in format `23.1`, with `132..136` zero; absent from `Apple Music Library Activity.json` and `Albums.json`, indicating catalog-side metadata rather than a user iCloud transaction).
     #[br(if(header_size >= 136))]
     pub unk_128_136: Option<Unknown<[u8; 8]>>,
     /// Offset 136..140: Apple Music catalog album release/edition type (`0` = none/local, `1` = Standard Album, `3` = Bonus/Deluxe/Expanded Edition, `4` = EP, `5` = Single; present when `header_size >= 140`).
