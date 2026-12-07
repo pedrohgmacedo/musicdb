@@ -13,7 +13,7 @@ use musicdb::{
     ArtworkImageFormat, AudioTraits, CatalogAlbumType, CloudDeletionKind, CloudLibraryState,
     CloudStatus, ContentRating, DistinguishedPlaylistKind, DownloadedStatus, EmbeddedArtworkKind,
     MediaKind, MediaKindFlags, PlaylistShareMode, SectionKind, SmartConjunction, SmartField,
-    SmartLimitUnit, SmartOperatorFlags, SmartSelectionMethod, SortModeFlags, SuggestionFlags,
+    SmartLimitUnit, SmartOperatorFlags, SmartSelectionMethod, SuggestionFlags,
 };
 use serde::Serialize;
 
@@ -45,46 +45,47 @@ pub(crate) struct BitflagEntry {
 }
 
 /// Declarative rule telling generic enrichers how to humanize a raw AST numeric key.
+///
+/// When `table` is omitted, it defaults to `field`.
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct FieldRule {
     pub(crate) field: &'static str,
     pub(crate) kind: &'static str,
-    pub(crate) table: &'static str,
-    pub(crate) hex_width: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) when_has: Option<&'static str>,
+    pub(crate) table: Option<&'static str>,
+    pub(crate) hex_width: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) pair_with: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) enum_table: Option<&'static str>,
-    pub(crate) promote: bool,
 }
 
 impl FieldRule {
-    const fn enum_field(field: &'static str, table: &'static str, hex_width: usize) -> Self {
+    fn enum_field(field: &'static str, table: &'static str, hex_width: usize) -> Self {
         Self {
             field,
             kind: "enum",
-            table,
+            table: (table != field).then_some(table),
             hex_width,
-            when_has: None,
             pair_with: None,
             enum_table: None,
-            promote: false,
         }
     }
 
-    const fn bitflags_field(field: &'static str, table: &'static str, hex_width: usize) -> Self {
+    fn bitflags_field(field: &'static str, table: &'static str, hex_width: usize) -> Self {
         Self {
             field,
             kind: "bitflags",
-            table,
+            table: (table != field).then_some(table),
             hex_width,
-            when_has: None,
             pair_with: None,
             enum_table: None,
-            promote: false,
         }
+    }
+
+    #[cfg(test)]
+    fn resolved_table(&self) -> &'static str {
+        self.table.unwrap_or(self.field)
     }
 }
 
@@ -236,12 +237,12 @@ fn collect_all_enums() -> BTreeMap<&'static str, BTreeMap<String, String>> {
     let max_u16 = u32::from(u16::MAX);
     BTreeMap::from([
         (
-            "section_kinds",
+            "section_kind",
             collect_u32_enum(max_u16, 2, SectionKind::from, |v| {
                 !matches!(v, SectionKind::Unknown(_))
             }),
         ),
-        ("boma_subtypes", collect_boma_subtypes()),
+        ("boma_subtype", collect_boma_subtypes()),
         (
             "cloud_status",
             collect_u8_enum(CloudStatus::from, |v| !matches!(v, CloudStatus::Unknown(_))),
@@ -322,26 +323,8 @@ fn collect_all_enums() -> BTreeMap<&'static str, BTreeMap<String, String>> {
 
 fn build_field_rules() -> Vec<FieldRule> {
     vec![
-        FieldRule {
-            field: "subtype",
-            kind: "enum",
-            table: "boma_subtypes",
-            hex_width: 4,
-            when_has: Some("payload"),
-            pair_with: None,
-            enum_table: None,
-            promote: true,
-        },
-        FieldRule {
-            field: "subtype",
-            kind: "enum",
-            table: "section_kinds",
-            hex_width: 2,
-            when_has: Some("total_size_64"),
-            pair_with: None,
-            enum_table: None,
-            promote: true,
-        },
+        FieldRule::enum_field("section_kind", "section_kind", 2),
+        FieldRule::enum_field("subtype", "boma_subtype", 4),
         FieldRule::enum_field("cloud_library_state", "cloud_library_state", 2),
         FieldRule::enum_field("downloaded_status", "downloaded_status", 2),
         FieldRule::enum_field("cloud_status", "cloud_status", 2),
@@ -350,12 +333,10 @@ fn build_field_rules() -> Vec<FieldRule> {
         FieldRule {
             field: "media_kind",
             kind: "bitflags",
-            table: "media_kind_flags",
+            table: Some("media_kind_flags"),
             hex_width: 8,
-            when_has: None,
             pair_with: None,
             enum_table: Some("media_kind"),
-            promote: false,
         },
         FieldRule::bitflags_field("audio_traits", "audio_traits", 2),
         FieldRule::bitflags_field("downloaded_audio_traits", "audio_traits", 2),
@@ -369,24 +350,13 @@ fn build_field_rules() -> Vec<FieldRule> {
         FieldRule {
             field: "limit_selection_method",
             kind: "pair_enum",
-            table: "smart_selection_method",
+            table: Some("smart_selection_method"),
             hex_width: 2,
-            when_has: None,
             pair_with: Some("negate_limit_selection_method"),
             enum_table: None,
-            promote: false,
         },
         FieldRule::enum_field("conjunction", "smart_conjunction", 2),
-        FieldRule {
-            field: "field_id",
-            kind: "enum",
-            table: "smart_field",
-            hex_width: 4,
-            when_has: None,
-            pair_with: None,
-            enum_table: None,
-            promote: true,
-        },
+        FieldRule::enum_field("field_id", "smart_field", 4),
         FieldRule::bitflags_field("comparison_method", "smart_operator_flags", 8),
     ]
 }
@@ -398,7 +368,6 @@ pub(crate) fn build_wire_symbols() -> WireSymbols {
         ("suggestion_flags", collect_bitflags::<SuggestionFlags>()),
         ("audio_traits", collect_bitflags::<AudioTraits>()),
         ("media_kind_flags", collect_bitflags::<MediaKindFlags>()),
-        ("sort_mode_flags", collect_bitflags::<SortModeFlags>()),
         (
             "smart_operator_flags",
             collect_bitflags::<SmartOperatorFlags>(),
@@ -425,11 +394,11 @@ mod tests {
         let symbols = build_wire_symbols();
         assert_eq!(symbols.schema_version, WIRE_SYMBOLS_SCHEMA_VERSION);
         assert_eq!(
-            symbols.enums["boma_subtypes"]["54"],
+            symbols.enums["boma_subtype"]["54"],
             "0x0036 PlistArtwork (plist_artwork) [54]"
         );
-        assert_eq!(symbols.enums["section_kinds"]["1"], "0x01 TrackList [1]");
-        assert_eq!(symbols.enums["section_kinds"]["10"], "0x0A Trailer [10]");
+        assert_eq!(symbols.enums["section_kind"]["1"], "0x01 TrackList [1]");
+        assert_eq!(symbols.enums["section_kind"]["10"], "0x0A Trailer [10]");
         assert_eq!(
             symbols.enums["embedded_artwork_kind"]["-1"],
             "0xFFFF Embedded [-1]"
@@ -443,26 +412,54 @@ mod tests {
             "0x15 MostRecentlyAdded [21, negate=0]"
         );
 
-        // Every field rule must point to existing symbol table(s).
+        // Every field rule must have a unique field name, omit redundant `table`,
+        // and point to existing symbol table(s); every emitted table must be used.
+        let mut seen_fields = HashSet::new();
+        let mut used_enums = HashSet::new();
+        let mut used_bitflags = HashSet::new();
         for rule in &symbols.field_rules {
+            assert!(
+                seen_fields.insert(rule.field),
+                "duplicate field_rule for `{}`",
+                rule.field
+            );
+            assert_ne!(
+                rule.table,
+                Some(rule.field),
+                "redundant table on field `{}`",
+                rule.field
+            );
+            let table = rule.resolved_table();
             match rule.kind {
-                "enum" | "pair_enum" => assert!(
-                    symbols.enums.contains_key(rule.table),
-                    "missing enum table {}",
-                    rule.table
-                ),
+                "enum" | "pair_enum" => {
+                    assert!(
+                        symbols.enums.contains_key(table),
+                        "missing enum table {table}"
+                    );
+                    used_enums.insert(table);
+                }
                 "bitflags" => {
                     assert!(
-                        symbols.bitflags.contains_key(rule.table),
-                        "missing bitflags table {}",
-                        rule.table
+                        symbols.bitflags.contains_key(table),
+                        "missing bitflags table {table}"
                     );
+                    used_bitflags.insert(table);
                     if let Some(et) = rule.enum_table {
                         assert!(symbols.enums.contains_key(et), "missing enum_table {et}");
+                        used_enums.insert(et);
                     }
                 }
                 other => panic!("unexpected rule kind {other}"),
             }
+        }
+        for name in symbols.enums.keys() {
+            assert!(used_enums.contains(name), "unused enum table `{name}`");
+        }
+        for name in symbols.bitflags.keys() {
+            assert!(
+                used_bitflags.contains(name),
+                "unused bitflags table `{name}`"
+            );
         }
 
         // Single-bit flags within each bitflags table must have distinct powers of 2.

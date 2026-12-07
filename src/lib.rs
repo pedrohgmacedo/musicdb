@@ -55,13 +55,13 @@ mod tests {
         }
     }
 
-    fn wrap_hsma(subtype: u32, child: HsmaChild) -> HsmaSection {
+    fn wrap_hsma(section_kind: u32, child: HsmaChild) -> HsmaSection {
         let mut cur = std::io::Cursor::new(Vec::new());
         let dummy = HsmaSection {
             header: HsmaHeader {
                 header_size: 56,
                 total_size: 0,
-                subtype,
+                section_kind,
                 total_size_64: 0,
                 unk_24_end: Unknown(vec![0; 32]),
             },
@@ -73,7 +73,7 @@ mod tests {
             header: HsmaHeader {
                 header_size: 56,
                 total_size: 0,
-                subtype,
+                section_kind,
                 total_size_64: total_bytes,
                 unk_24_end: Unknown(vec![0; 32]),
             },

@@ -1071,8 +1071,8 @@ pub(crate) fn analyze_sanity(raw: &RawLibraryFile, opts: &SanityCheckOptions) ->
             c.check_enum_fallthrough(
                 "hsma",
                 "12..16",
-                "subtype",
-                sec.header.subtype.to_string(),
+                "section_kind",
+                sec.header.section_kind.to_string(),
                 &hsma_ctx,
                 None,
             );

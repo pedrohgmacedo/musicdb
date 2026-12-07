@@ -817,7 +817,7 @@ mod tests {
             header: HsmaHeader {
                 header_size: 56,
                 total_size,
-                subtype: u32::from(kind),
+                section_kind: u32::from(kind),
                 total_size_64,
                 unk_24_end: Unknown::new(vec![0; 32]),
             },

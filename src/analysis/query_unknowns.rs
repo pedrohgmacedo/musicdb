@@ -1829,7 +1829,7 @@ fn walk_raw_library(raw: &RawLibraryFile, collector: &mut Collector<'_>) {
             } if lib_allowed => {
                 walk_unknown_hsma_child(
                     hsma_idx,
-                    hsma.header.subtype,
+                    hsma.header.section_kind,
                     *kind,
                     *signature,
                     raw_bytes,

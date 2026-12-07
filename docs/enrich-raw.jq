@@ -6,14 +6,12 @@
 #
 # Usage:
 #   musicdb dump-raw Library.musicdb \
-#     | jq --argjson sym "$(musicdb dump-raw --symbols)" -f docs/enrich-raw.jq \
-#     | fx
+#     | jq --argjson sym "$(musicdb dump-raw --symbols)" -f docs/enrich-raw.jq
 #
 #   # Or without a repo checkout (script embedded in the binary):
 #   musicdb dump-raw Library.musicdb \
 #     | jq --argjson sym "$(musicdb dump-raw --symbols)" \
-#          "$(musicdb dump-raw --jq-enrichment-script)" \
-#     | fx
+#          "$(musicdb dump-raw --jq-enrichment-script)"
 #
 #   # Also accepts --slurpfile sym symbols.json (or <(musicdb dump-raw --symbols)).
 
@@ -46,29 +44,25 @@ def format_bitflags($table; $width):
   | "\($v | to_hex($width)) [\($names | join(", "))] [\($v)]";
 
 def apply_rule($s; $r):
-  if (has($r.field) and (.[$r.field] | type == "number")
-      and ($r.when_has == null or has($r.when_has))) then
+  if (has($r.field) and (.[$r.field] | type == "number")) then
     .[$r.field] as $v
+    | ($r.table // $r.field) as $tbl
     | (
         if $r.kind == "enum" then
-          $s.enums[$r.table][$v | tostring]
+          $s.enums[$tbl][$v | tostring]
           // "\($v | to_hex($r.hex_width)) Unknown [\($v)]"
         elif $r.kind == "pair_enum" then
           (.[$r.pair_with] // 0) as $p
-          | $s.enums[$r.table]["\($v):\($p)"]
+          | $s.enums[$tbl]["\($v):\($p)"]
             // "\($v | to_hex($r.hex_width)) Unknown [\($v), \($r.pair_with)=\($p)]"
         elif $r.kind == "bitflags" then
           (if $r.enum_table != null then $s.enums[$r.enum_table][$v | tostring] else null end)
-          // ($v | format_bitflags($s.bitflags[$r.table]; $r.hex_width))
+          // ($v | format_bitflags($s.bitflags[$tbl]; $r.hex_width))
         else
           $v
         end
       ) as $formatted
-    | if $r.promote then
-        { ($r.field): $formatted } + del(.[$r.field])
-      else
-        .[$r.field] = $formatted
-      end
+    | .[$r.field] = $formatted
   else
     .
   end;

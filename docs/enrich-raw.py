@@ -11,8 +11,7 @@ separate `-o/--output` path (refuses to overwrite the input file).
 
 Usage:
   musicdb dump-raw Library.musicdb \
-    | uv run docs/enrich-raw.py --symbols <(musicdb dump-raw --symbols) \
-    | fx
+    | uv run docs/enrich-raw.py --symbols <(musicdb dump-raw --symbols)
 
   # File to stdout or a new output file (never overwrites input):
   uv run docs/enrich-raw.py --symbols symbols.json raw.json -o raw_enriched.json
@@ -20,8 +19,7 @@ Usage:
   # Without a repo checkout (script embedded in the binary):
   musicdb dump-raw --python-enrichment-script -o enrich-raw.py
   musicdb dump-raw Library.musicdb \
-    | uv run enrich-raw.py --symbols <(musicdb dump-raw --symbols) \
-    | fx
+    | uv run enrich-raw.py --symbols <(musicdb dump-raw --symbols)
 """
 
 from __future__ import annotations
@@ -64,12 +62,8 @@ def apply_rule(
     value = obj[field]
     if isinstance(value, bool) or not isinstance(value, int):
         return obj
-    when_has = rule.get("when_has")
-    if when_has is not None and when_has not in obj:
-        return obj
-
     kind = rule["kind"]
-    table_name = rule["table"]
+    table_name = rule.get("table", field)
     width = int(rule["hex_width"])
 
     if kind == "enum":
@@ -98,8 +92,6 @@ def apply_rule(
     else:
         return obj
 
-    if rule.get("promote"):
-        return {field: formatted, **{k: v for k, v in obj.items() if k != field}}
     out = dict(obj)
     out[field] = formatted
     return out

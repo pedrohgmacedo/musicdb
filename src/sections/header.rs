@@ -107,7 +107,7 @@ pub struct HsmaHeader {
     pub header_size: u32,
     /// Offset 8: Total size of this `hsma` + its child section tree in format <= 22 (0 in format >= 23, where `total_size_64` at offset 16 is used).
     pub total_size: u32,
-    /// Offset 12: Section subtype:
+    /// Offset 12: Section kind:
     /// - 1: `ltma` (Tracks)
     /// - 2: `lPma` (Playlists)
     /// - 3: `hfma` (Inner File Header)
@@ -118,7 +118,7 @@ pub struct HsmaHeader {
     /// - 10: 65-byte opaque library-scoped trailer token (byte-identical between paired `Library.musicdb` and `Library Preferences.musicdb`, freshly generated non-zero even on brand-new offline signed-out 0-track libraries, staying stable across some multi-day edits yet rotating on other sessions; exact rotation trigger under investigation)
     /// - 15: `Lsma` (Social Profiles)
     /// - 17: `LPma` (Padding / Footer)
-    pub subtype: u32,
+    pub section_kind: u32,
     /// Offset 16..24: 64-bit total size used in format >= 23 (Apple Music 1.7+) when `total_size == 0` (0 in older formats).
     pub total_size_64: u64,
     /// Offset 24..56: Reserved / unknown bytes (typically all 0).
@@ -143,14 +143,14 @@ impl HsmaHeader {
         }
     }
 
-    /// Returns the typed [`SectionKind`] for this header's `subtype`.
+    /// Returns the typed [`SectionKind`] for this header's `section_kind`.
     #[must_use]
     pub fn kind(&self) -> SectionKind {
-        SectionKind::from(self.subtype)
+        SectionKind::from(self.section_kind)
     }
 }
 
-/// Typed identifier for an `hsma` container section's `subtype` field.
+/// Typed identifier for an `hsma` container section's `section_kind` field.
 ///
 /// # Examples
 /// ```
@@ -287,11 +287,11 @@ mod tests {
     }
 
     #[test]
-    fn hsma_header_kind_matches_subtype() {
+    fn hsma_header_kind_matches_section_kind() {
         let header = HsmaHeader {
             header_size: 56,
             total_size: 56,
-            subtype: 4,
+            section_kind: 4,
             total_size_64: 0,
             unk_24_end: Unknown::new(vec![0; 32]),
         };

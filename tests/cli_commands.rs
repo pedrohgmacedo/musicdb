@@ -565,18 +565,13 @@ fn run_enrichment_smoke_checks(
                 raw_s,
             ],
         );
+        // Original wire field order is preserved (no key reordering)
         let trimmed_lines: Vec<&str> = text.lines().map(str::trim).collect();
         assert!(
             trimmed_lines
                 .windows(2)
-                .any(|w| w[0] == "{" && w[1] == "\"subtype\": \"0x0002 Title (title) [2]\","),
-            "expected promoted boma subtype key at top of boma object"
-        );
-        assert!(
-            trimmed_lines
-                .windows(2)
-                .any(|w| w[0].ends_with('{') && w[1] == "\"subtype\": \"0x01 TrackList [1]\","),
-            "expected promoted hsma subtype key at top of hsma header"
+                .any(|w| w[0] == "{" && w[1] == "\"header_size\": 20,"),
+            "expected boma objects to preserve original key order"
         );
         let val: Value = serde_json::from_str(&text).unwrap();
         assert_non_destructive_enrichment(&raw_val, &val, rule_fields, "$");
@@ -632,10 +627,10 @@ fn cli_dump_raw_symbols_and_enrichment_scripts_end_to_end() {
     let sym_val: Value = serde_json::from_str(&sym_text).unwrap();
     assert_eq!(sym_val["schema_version"], 1);
     assert_eq!(
-        sym_val["enums"]["boma_subtypes"]["54"],
+        sym_val["enums"]["boma_subtype"]["54"],
         "0x0036 PlistArtwork (plist_artwork) [54]"
     );
-    assert_eq!(sym_val["enums"]["section_kinds"]["1"], "0x01 TrackList [1]");
+    assert_eq!(sym_val["enums"]["section_kind"]["1"], "0x01 TrackList [1]");
 
     let rule_fields: std::collections::HashSet<&str> = sym_val["field_rules"]
         .as_array()
@@ -686,7 +681,7 @@ fn assert_enriched_rush_assertions(val: &Value) {
     let sections = val["sections"].as_array().expect("sections array");
     let track_sec = sections
         .iter()
-        .find(|s| s["header"]["subtype"] == "0x01 TrackList [1]")
+        .find(|s| s["header"]["section_kind"] == "0x01 TrackList [1]")
         .expect("TrackList section");
 
     let first_track = &track_sec["child"]["TrackList"]["tracks"][0];

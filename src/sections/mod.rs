@@ -404,7 +404,7 @@ impl HsmaSection {
     {
         let start_pos = cur.position();
         let header = HsmaHeader::read_le(cur)?;
-        let subtype = header.subtype;
+        let section_kind = header.section_kind;
         let kind = header.kind();
         let child_pos = cur.position();
         let child_len_u64 = Self::validated_child_len(&header, start_pos)?;
@@ -412,7 +412,7 @@ impl HsmaSection {
         let raw_bytes = *cur.get_ref();
         let total_len_u64 = u64::try_from(raw_bytes.len()).unwrap_or(u64::MAX);
         let remaining = total_len_u64.saturating_sub(child_pos);
-        let make_trunc = || Self::truncated_err(subtype, child_pos, child_len_u64, remaining);
+        let make_trunc = || Self::truncated_err(section_kind, child_pos, child_len_u64, remaining);
         if child_len_u64 > remaining {
             return Err(make_trunc());
         }
@@ -448,13 +448,13 @@ impl HsmaSection {
     {
         let start_pos = reader.stream_position()?;
         let header = HsmaHeader::read_le(reader)?;
-        let subtype = header.subtype;
+        let section_kind = header.section_kind;
         let kind = header.kind();
         let child_pos = reader.stream_position()?;
         let child_len_u64 = Self::validated_child_len(&header, start_pos)?;
 
         let remaining = remaining_stream_bytes(reader)?;
-        let make_trunc = || Self::truncated_err(subtype, child_pos, child_len_u64, remaining);
+        let make_trunc = || Self::truncated_err(section_kind, child_pos, child_len_u64, remaining);
         if child_len_u64 > remaining {
             return Err(make_trunc());
         }
@@ -481,7 +481,7 @@ impl HsmaSection {
         start_pos: u64,
         child_slice: &[u8],
     ) -> BinResult<Self> {
-        let subtype = header.subtype;
+        let subtype = header.section_kind;
         let kind = header.kind();
         let total_size = header.effective_total_size();
         let header_size_u64 = u64::from(header.header_size);
@@ -1033,7 +1033,7 @@ mod tests {
                 header: HsmaHeader {
                     header_size,
                     total_size,
-                    subtype,
+                    section_kind: subtype,
                     total_size_64: 0,
                     unk_24_end: Unknown::new(Vec::new()),
                 },

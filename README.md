@@ -147,13 +147,11 @@ musicdb dump-raw "path/to/Apple Music Library.musiclibrary" -o raw_ast.json
 # Annotate raw AST JSON with known boma subtypes, section kinds, enums, and bitflags (non-destructive)
 # Using jq (script lives in docs/enrich-raw.jq and is also embedded in the binary):
 musicdb dump-raw "path/to/Apple Music Library.musiclibrary" \
-  | jq --argjson sym "$(musicdb dump-raw --symbols)" "$(musicdb dump-raw --jq-enrichment-script)" \
-  | fx
+  | jq --argjson sym "$(musicdb dump-raw --symbols)" "$(musicdb dump-raw --jq-enrichment-script)"
 
 # Same non-destructive enrichment using Python via uv (docs/enrich-raw.py, also embedded):
 musicdb dump-raw "path/to/Apple Music Library.musiclibrary" \
-  | uv run docs/enrich-raw.py --symbols <(musicdb dump-raw --symbols) \
-  | fx
+  | uv run docs/enrich-raw.py --symbols <(musicdb dump-raw --symbols)
 # Or extract the embedded script without a repo checkout:
 musicdb dump-raw --python-enrichment-script -o enrich-raw.py
 
