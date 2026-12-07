@@ -511,7 +511,7 @@ mod tests {
                 unk_40_42: Unknown::new([0; 2]),
                 checkbox_disabled: 0,
                 unk_43: Unknown::new(0),
-                has_local_custom_lyrics: 0,
+                has_pending_cloud_lyrics_upload: 0,
                 unk_45: Unknown::new(0),
                 has_unsynced_local_changes: 0,
                 unk_47_49: Unknown::new([0; 2]),

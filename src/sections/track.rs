@@ -92,7 +92,7 @@ pub struct TrackItemHeader {
     /// Offset 43: Unknown byte (typically 0).
     pub unk_43: Unknown<u8>,
     /// Offset 44: Pending cloud custom-lyrics upload flag (`1` when custom lyrics are edited locally in Get Info -> Lyrics on an already-cloud-synced track and pending iCloud push; `0` once synced or on offline `LocalOnly` tracks whose local lyrics write `TrackNumerics::custom_lyrics_hash` with `itma[44] == 0`).
-    pub has_local_custom_lyrics: u8,
+    pub has_pending_cloud_lyrics_upload: u8,
     /// Offset 45: Unknown byte.
     pub unk_45: Unknown<u8>,
     /// Offset 46: Unsynced local metadata changes flag (`1` = metadata/options edited locally on an already-synced iCloud track and pending push, `0` = clean/synced or newly added offline `LocalOnly` track whose unsynced status is carried by `cloud_status == 0` / `cloud_sync_state == 0`).

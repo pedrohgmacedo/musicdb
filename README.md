@@ -161,7 +161,7 @@ musicdb donate-library
 
 ## Export schema (SQLite & JSON)
 
-`Library::export_sqlite` (`musicdb export-sqlite`) and `Library::export_json` (`musicdb export-json`) share the same relational schema (`EXPORT_SCHEMA_VERSION = 3`, written to SQLite `PRAGMA user_version` and JSON `schema_version`), built from one set of row structs in `musicdb::export`. In JSON, `library_metadata` is a single object and every other table is an array of row objects; SQLite also adds indexes and convenience views (see `docs/sqlite-schema.sql` for the canonical DDL):
+`Library::export_sqlite` (`musicdb export-sqlite`) and `Library::export_json` (`musicdb export-json`) share the same relational schema (`EXPORT_SCHEMA_VERSION = 4`, written to SQLite `PRAGMA user_version` and JSON `schema_version`), built from one set of row structs in `musicdb::export`. In JSON, `library_metadata` is a single object and every other table is an array of row objects; SQLite also adds indexes and convenience views (see `docs/sqlite-schema.sql` for the canonical DDL):
 
 | Table / View | Contents |
 | :--- | :--- |

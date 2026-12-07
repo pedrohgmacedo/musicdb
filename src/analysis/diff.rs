@@ -736,9 +736,9 @@ fn collect_track_flag_changes(ta: &Track, tb: &Track, changes: &mut Vec<String>)
     );
     cmp_hl_field(
         changes,
-        "has_local_custom_lyrics",
-        &ta.has_local_custom_lyrics,
-        &tb.has_local_custom_lyrics,
+        "has_pending_cloud_lyrics_upload",
+        &ta.has_pending_cloud_lyrics_upload,
+        &tb.has_pending_cloud_lyrics_upload,
     );
     cmp_hl_field(
         changes,

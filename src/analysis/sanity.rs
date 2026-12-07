@@ -1887,7 +1887,11 @@ fn check_track_booleans(c: &mut SanityCollector, track: &TrackItem, ctx: &str) {
         ),
         ("39", "playlist_only", h.playlist_only),
         ("42", "checkbox_disabled", h.checkbox_disabled),
-        ("44", "has_local_custom_lyrics", h.has_local_custom_lyrics),
+        (
+            "44",
+            "has_pending_cloud_lyrics_upload",
+            h.has_pending_cloud_lyrics_upload,
+        ),
         (
             "46",
             "has_unsynced_local_changes",

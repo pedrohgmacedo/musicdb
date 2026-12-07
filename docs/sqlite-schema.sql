@@ -3,7 +3,7 @@
 -- Verified against every `*Row` struct by `tests/sqlite_schema.rs`.
 -- Bump `EXPORT_SCHEMA_VERSION` (and `PRAGMA user_version` below) on any breaking DDL change.
 
-PRAGMA user_version = 3;
+PRAGMA user_version = 4;
 
 -- Tables
 
@@ -181,7 +181,7 @@ CREATE TABLE tracks (
     playlist_only INTEGER NOT NULL,
     purchased INTEGER NOT NULL,
     has_custom_lyrics INTEGER NOT NULL,
-    has_local_custom_lyrics INTEGER NOT NULL,
+    has_pending_cloud_lyrics_upload INTEGER NOT NULL,
     has_pending_cloud_lyrics INTEGER NOT NULL,
     has_unsynced_local_changes INTEGER NOT NULL,
     custom_lyrics_hash INTEGER,

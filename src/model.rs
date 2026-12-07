@@ -2907,10 +2907,10 @@ pub struct Track {
     pub playlist_only: bool,
     /// Whether the track was purchased from the iTunes Store.
     pub purchased: bool,
-    /// Whether custom lyrics exist for this track (set locally via `itma` offset 44, cached in `boma 0x0036` `cloud-lyrics`, or pending download via `itma` offset 255).
+    /// Whether custom lyrics exist for this track (pending upload via `itma` offset 44, cached in `boma 0x0036` `cloud-lyrics`, or pending download via `itma` offset 255).
     pub has_custom_lyrics: bool,
-    /// Whether custom lyrics were set locally (`itma` offset 44).
-    pub has_local_custom_lyrics: bool,
+    /// Whether locally edited custom lyrics are pending upload to iCloud (`itma` offset 44: `1` when edited on a cloud-synced track before iCloud push; `0` once synced or on offline `LocalOnly` tracks).
+    pub has_pending_cloud_lyrics_upload: bool,
     /// Whether iCloud custom lyrics are pending download (`itma` offset 255: `1` when `cloud-lyrics-token` is synced before `cloud-lyrics` text has been cached locally).
     pub has_pending_cloud_lyrics: bool,
     /// Whether local metadata edits are pending iCloud sync (`itma` offset 46).
@@ -4249,8 +4249,9 @@ impl Track {
             part_of_gapless_album: h.checkbox_part_of_gapless_album != 0,
             playlist_only: h.playlist_only != 0,
             purchased: h.cloud_sync_state == 3 || h.purchased_album_group != 0,
-            has_custom_lyrics: h.has_pending_cloud_lyrics != 0 || h.has_local_custom_lyrics != 0,
-            has_local_custom_lyrics: h.has_local_custom_lyrics != 0,
+            has_custom_lyrics: h.has_pending_cloud_lyrics != 0
+                || h.has_pending_cloud_lyrics_upload != 0,
+            has_pending_cloud_lyrics_upload: h.has_pending_cloud_lyrics_upload != 0,
             has_pending_cloud_lyrics: h.has_pending_cloud_lyrics != 0,
             has_unsynced_local_changes: h.has_unsynced_local_changes != 0,
             cloud_saga_id,

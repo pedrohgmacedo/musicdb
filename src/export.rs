@@ -30,7 +30,7 @@ use crate::model::{
 
 /// Current exported relational schema revision written to SQLite `PRAGMA user_version`
 /// and JSON `schema_version`.
-pub const EXPORT_SCHEMA_VERSION: i32 = 3;
+pub const EXPORT_SCHEMA_VERSION: i32 = 4;
 
 /// Reinterprets a 64-bit unsigned integer into SQLite's two's-complement 64-bit `INTEGER` (`i64`),
 /// preserving bit patterns without failing on values above `i64::MAX`.
@@ -463,9 +463,9 @@ pub struct TrackRow<'a> {
     pub purchased: bool,
     /// Whether the track has custom lyrics.
     pub has_custom_lyrics: bool,
-    /// Whether the track has local custom lyrics.
-    pub has_local_custom_lyrics: bool,
-    /// Whether custom lyrics are pending cloud upload.
+    /// Whether locally edited custom lyrics are pending upload to iCloud.
+    pub has_pending_cloud_lyrics_upload: bool,
+    /// Whether iCloud custom lyrics are pending download.
     pub has_pending_cloud_lyrics: bool,
     /// Whether local metadata changes have not synced to cloud.
     pub has_unsynced_local_changes: bool,
@@ -1182,7 +1182,7 @@ impl<'a> TrackRow<'a> {
             playlist_only,
             purchased,
             has_custom_lyrics,
-            has_local_custom_lyrics,
+            has_pending_cloud_lyrics_upload,
             has_pending_cloud_lyrics,
             has_unsynced_local_changes,
             custom_lyrics_hash,
@@ -1423,7 +1423,7 @@ impl<'a> TrackRow<'a> {
             playlist_only: *playlist_only,
             purchased: *purchased,
             has_custom_lyrics: *has_custom_lyrics,
-            has_local_custom_lyrics: *has_local_custom_lyrics,
+            has_pending_cloud_lyrics_upload: *has_pending_cloud_lyrics_upload,
             has_pending_cloud_lyrics: *has_pending_cloud_lyrics,
             has_unsynced_local_changes: *has_unsynced_local_changes,
             custom_lyrics_hash: *custom_lyrics_hash,
