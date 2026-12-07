@@ -10,6 +10,7 @@ use anyhow::Result;
 use clap::Subcommand;
 
 pub(crate) mod corpus_audit;
+pub(crate) mod export_2026;
 
 #[derive(Subcommand)]
 pub(crate) enum AdhocCommand {
@@ -24,6 +25,16 @@ pub(crate) enum AdhocCommand {
         /// Optional pair of snapshots across a timezone change (`A` then `B`)
         #[arg(long, num_args = 2)]
         tz_pair: Option<Vec<PathBuf>>,
+    },
+    /// Correlate Library.musicdb against Apple Data Export 2026 JSON files
+    Export2026 {
+        /// Primary Library.musicdb path
+        db_path: PathBuf,
+        /// Directory containing Apple Music Library *.json files
+        export_dir: PathBuf,
+        /// Optional extra Library.musicdb paths for timeline inspection
+        #[arg(long)]
+        extra: Vec<PathBuf>,
     },
 }
 
@@ -41,5 +52,10 @@ pub(crate) fn run(command: AdhocCommand) -> Result<()> {
             print!("{report}");
             Ok(())
         }
+        AdhocCommand::Export2026 {
+            db_path,
+            export_dir,
+            extra,
+        } => export_2026::run_export_2026(&db_path, &export_dir, &extra),
     }
 }
