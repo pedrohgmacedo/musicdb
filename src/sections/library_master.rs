@@ -6,6 +6,11 @@ use super::timestamp::AppleTimestamp;
 use super::unknown::{Unknown, UnknownVisitor, VisitUnknowns, read_unknown_tail, visit_unknowns};
 
 /// Library master header (`plma`, typically 194 bytes in modern Apple Music, 160 in Catalina).
+///
+/// Note: On Windows Apple Music v1.7, `Settings -> Playback` controls (`Sound Check`, `Crossfade`,
+/// and `Sound Enhancer` + slider position) live in app-global UWP preferences outside
+/// `.musiclibrary` (verified by zero `plma` / `Library Preferences.musicdb` / `Preferences.plist`
+/// diff and persistence across library swaps).
 #[binrw]
 #[brw(little, magic = b"plma")]
 #[non_exhaustive]

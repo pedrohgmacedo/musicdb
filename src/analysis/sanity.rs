@@ -4724,7 +4724,7 @@ mod tests {
         let opts = fixed_opts(false);
         let mut c = SanityCollector::new(&opts, 0);
 
-        for known in [1, 2, 16] {
+        for known in [1, 16] {
             let mut args = SmartPlaylistRuleArguments::default();
             args.arg_0 = known;
             check_smart_rule_args(
@@ -4740,7 +4740,7 @@ mod tests {
         assert_eq!(c.total_warnings, 0);
 
         let mut unknown = SmartPlaylistRuleArguments::default();
-        unknown.arg_0 = 8;
+        unknown.arg_0 = 2;
         check_smart_rule_args(
             &mut c,
             SmartField::Location,

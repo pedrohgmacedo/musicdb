@@ -1387,6 +1387,10 @@ impl From<[u8; 6]> for TrackSortModes {
 }
 
 /// Decoded Equalizer preset (`boma 0x0007`, e.g. `"#!#116#!#"` -> `preset_id: Some(116), name: "Rock"`).
+///
+/// Built-in presets use `"#!#<id>#!#"` (`100..=121`). Apple Music for Windows v1.7 relabels five
+/// UI entries (`Increase Bass`, `Reduce Bass`, `Increase Treble`, `Reduce Treble`, `Increase Vocals`)
+/// while emitting the exact same legacy wire IDs (`101`, `102`, `119`, `120`, `121`).
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -1921,7 +1925,7 @@ pub enum SmartRuleNode {
     Condition(SmartCondition),
 }
 
-/// Target metadata field of a [`SmartCondition`].
+/// Target metadata field of a [`SmartCondition`] (all 47 Windows Apple Music v1.7 UI fields verified).
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]

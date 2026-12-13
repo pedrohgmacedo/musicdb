@@ -115,7 +115,7 @@ pub struct HsmaHeader {
     /// - 5: `lAma` (Artists)
     /// - 6: `plma` (Library Master)
     /// - 8: `DCma` (Pending Offline Cloud Deletions)
-    /// - 10: 65-byte opaque library-scoped trailer token (byte-identical between paired `Library.musicdb` and `Library Preferences.musicdb`, freshly generated non-zero even on brand-new offline signed-out 0-track libraries, staying stable across some multi-day edits yet rotating on other sessions; exact rotation trigger under investigation)
+    /// - 10: 65-byte opaque library-scoped trailer token (byte-identical between paired `Library.musicdb` and `Library Preferences.musicdb`, freshly generated non-zero even on brand-new offline signed-out 0-track libraries; observed staying identical across 11 saves / 10 days on `2026-11-01..07` and 3 days on `2026-11-11..14`, yet rotating on every clean exit from `2026-11-21` through `2026-12-13` including pure offline no-op open/close; exact boundary mechanism still open)
     /// - 15: `Lsma` (Social Profiles)
     /// - 17: `LPma` (Padding / Footer)
     pub section_kind: u32,
@@ -184,7 +184,7 @@ pub enum SectionKind {
     LibraryMaster,
     /// Subtype 8: Pending offline cloud deletions (`DCma` / `dCma`).
     PendingCloudDeletions,
-    /// Subtype 10: 65-byte opaque library-scoped trailer token (shared identically between paired `Library.musicdb` and `Library Preferences.musicdb`, non-zero even on offline signed-out libraries; stays stable across some multi-day edits and rotates on other sessions).
+    /// Subtype 10: 65-byte opaque library-scoped trailer token (shared identically between paired `Library.musicdb` and `Library Preferences.musicdb`, non-zero even on offline signed-out libraries; stayed stable across multi-day saves on `2026-11-01..14`, yet rotated on every clean exit including pure offline no-op reopen from `2026-11-21` onward).
     Trailer,
     /// Subtype 15: Social profile list (`Lsma`).
     SocialProfileList,
