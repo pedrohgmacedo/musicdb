@@ -3111,9 +3111,9 @@ fn check_smart_rule_args(
             }
         }
     } else if field == SmartField::Location {
-        // Known SmartField::Location (`0x85`) codes from `src/model.rs::smart_location_name`:
-        // 1 = Computer, 2 = iCloud, 16 = On This Computer.
-        if !matches!(args.arg_0, 1 | 2 | 16) {
+        // Known SmartField::Location (`0x85`) bitmask codes from `src/model.rs::smart_location_name`:
+        // 1 = On This Computer, 16 = iCloud.
+        if !matches!(args.arg_0, 1 | 16) {
             c.check_enum_fallthrough(
                 "SmartPlaylistRuleArguments",
                 "0..8",

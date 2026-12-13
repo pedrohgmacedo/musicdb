@@ -365,7 +365,7 @@ pub struct SmartPlaylistOptions {
     pub is_genius: u8,
     /// Offset 15: Unknown byte.
     pub unk_15: Unknown<u8>,
-    /// Offset 16: Unknown byte (`7` / `0x07` on every non-`"Favourite Songs"` smart playlist and folder — including `limit_selection_method == 0x15` recently added, `0x19` most played, and `0x1A` recently played; `123` / `0x7B` exclusively on `"Favourite Songs"`, matching its `limit_selection_method == 0x7B`; candidate secondary/default sort-column ID vs. bitflag pending sweep).
+    /// Offset 16: Unknown byte (`7` / `0x07` on every non-`"Favourite Songs"` smart playlist and folder — including `limit_selection_method == 0x15` recently added, `0x19` most/least often played, `0x1A` recently played, and `0x1C` highest rating, ruling out a mirror of `limit_selection_method`; `123` / `0x7B` exclusively on `"Favourite Songs"`).
     pub unk_16: Unknown<u8>,
     /// Offset 17..112: Remaining 95 bytes.
     pub unk_17_112: Unknown<[u8; 95]>,

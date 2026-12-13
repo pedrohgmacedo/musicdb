@@ -765,9 +765,9 @@ pub enum MediaKind {
     Music,
     /// Feature film / movie (`0x02`).
     Movie,
-    /// Podcast episode (`0x04`).
+    /// Podcast episode (`0x04`; note Apple Music 1.7 Smart Playlist `"Media Kind is Podcasts"` emits `0x05` = [`MediaKind::MusicOrPodcast`]).
     Podcast,
-    /// Music or Podcast composite (`0x05`).
+    /// Music or Podcast composite (`0x05`; emitted by Apple Music 1.7 Smart Playlist `"Media Kind is Podcasts"`).
     MusicOrPodcast,
     /// Audiobook (`0x08`).
     Audiobook,
@@ -1964,7 +1964,7 @@ pub enum SmartField {
     DiscNumber,
     /// `0x19`: User star rating.
     Rating,
-    /// `0x1D`: Track checkbox state (`Checked`).
+    /// `0x1D`: Track checkbox state (`Checked`; wire-encoded against `itma[42] checkbox_disabled`, so Apple Music emits `IS | NEGATE, arg_0 = 1` for `"Checked is true"` and `IS, arg_0 = 1` for `"Checked is false"`).
     Checked,
     /// `0x1F`: Compilation flag.
     Compilation,
@@ -2452,7 +2452,7 @@ pub enum SmartRuleValue {
         /// Target media kind.
         kind: MediaKind,
     },
-    /// Track storage location comparison operand (`Computer`, `iCloud`, `On This Computer`).
+    /// Track storage location comparison operand (`1` = `"On This Computer"`, `16` = `"iCloud"`).
     LocationKind {
         /// Raw location code.
         code: i64,
@@ -5298,13 +5298,32 @@ fn decode_smart_rule(rule: &SmartPlaylistRule, tz_offset_seconds: i32) -> SmartR
     }
 
     let field = SmartField::from(rule.field_id);
-    let operator = SmartOperator::from(rule.comparison_method);
+    let mut operator = SmartOperator::from(rule.comparison_method);
+    let mut cmp_override = None;
     let value = match &rule.child {
         SmartRuleChild::StringUtf16Be { .. } => SmartRuleValue::Text {
             text: rule.child.decode_text().unwrap_or_default(),
         },
         SmartRuleChild::Arguments(args) => {
-            decode_smart_rule_arguments(field, operator, args, tz_offset_seconds)
+            // Apple Music compiles `Checked` (`0x1D`) against `itma[42] checkbox_disabled`
+            // (`0 = checked`, `1 = disabled`), so `"Checked is true"` is emitted on the wire
+            // as `IS | NEGATE` (`0x0200_0001`) with `arg_0 = 1`. Normalize to user-facing
+            // truthiness while keeping `comparison_raw` untouched.
+            if field == SmartField::Checked
+                && matches!(operator, SmartOperator::Is | SmartOperator::IsNot)
+            {
+                let disabled_match = args.arg_0 != 0;
+                let checked = if operator == SmartOperator::IsNot {
+                    disabled_match
+                } else {
+                    !disabled_match
+                };
+                operator = SmartOperator::Is;
+                cmp_override = Some("is");
+                SmartRuleValue::Boolean { value: checked }
+            } else {
+                decode_smart_rule_arguments(field, operator, args, tz_offset_seconds)
+            }
         }
         SmartRuleChild::Raw(bytes) => SmartRuleValue::Raw {
             hex: bytes_to_lower_hex(bytes),
@@ -5312,7 +5331,7 @@ fn decode_smart_rule(rule: &SmartPlaylistRule, tz_offset_seconds: i32) -> SmartR
         SmartRuleChild::Nested(_) => SmartRuleValue::Raw { hex: String::new() },
     };
 
-    let description = format_smart_condition_description(rule, &value);
+    let description = format_smart_condition_description(rule, cmp_override, &value);
 
     SmartRuleNode::Condition(SmartCondition {
         field,
@@ -5387,12 +5406,11 @@ fn decode_smart_rule_arguments(
     }
 }
 
-/// Maps a Smart Playlist `Location` (`0x85`) `arg_0` code to its display name.
+/// Maps a Smart Playlist `Location` (`0x85`) `arg_0` bitmask to its UI display name.
 const fn smart_location_name(code: i64) -> Option<&'static str> {
     match code {
-        1 => Some("Computer"),
-        2 => Some("iCloud"),
-        16 => Some("On This Computer"),
+        1 => Some("On This Computer"),
+        16 => Some("iCloud"),
         _ => None,
     }
 }
@@ -5445,9 +5463,13 @@ fn decode_smart_date_arg(
     }
 }
 
-fn format_smart_condition_description(rule: &SmartPlaylistRule, value: &SmartRuleValue) -> String {
+fn format_smart_condition_description(
+    rule: &SmartPlaylistRule,
+    cmp_override: Option<&str>,
+    value: &SmartRuleValue,
+) -> String {
     let fname = rule.field_name();
-    let cmp = rule.comparison_description();
+    let cmp = cmp_override.unwrap_or_else(|| rule.comparison_description());
     let val_str = match value {
         SmartRuleValue::Text { text } => format!("{text:?}"),
         SmartRuleValue::Boolean { value: v } => v.to_string(),
@@ -6206,21 +6228,56 @@ mod tests {
     }
 
     #[test]
-    fn smart_rule_boolean_is_not_does_not_double_negate() {
-        let is_not_true = make_arg_rule(
-            0x1D,        // Checked
+    fn smart_rule_boolean_is_not_and_checked_wire_inversion() {
+        // Non-inverted boolean field (`Purchased` 0x29): `IsNot` + `arg_0 = 1` must not double-negate.
+        let not_purchased = make_arg_rule(
+            0x29,        // Purchased
             0x0200_0001, // IsNot
             crate::sections::SmartPlaylistRuleArguments {
                 arg_0: 1,
                 ..Default::default()
             },
         );
-        let SmartRuleNode::Condition(cond) = decode_smart_rule(&is_not_true, 0) else {
+        let SmartRuleNode::Condition(np_cond) = decode_smart_rule(&not_purchased, 0) else {
             panic!("expected SmartRuleNode::Condition");
         };
-        assert_eq!(cond.operator, SmartOperator::IsNot);
+        assert_eq!(np_cond.operator, SmartOperator::IsNot);
+        assert_eq!(np_cond.value, SmartRuleValue::Boolean { value: true });
+        assert_eq!(np_cond.description, "Purchased is not true");
+
+        // `Checked` (0x1D) is wire-inverted against `checkbox_disabled`:
+        // Apple Music emits `IS | NEGATE, arg_0 = 1` for `"Checked is true"`
+        // and `IS, arg_0 = 1` for `"Checked is false"`.
+        let checked_true = make_arg_rule(
+            0x1D,        // Checked
+            0x0200_0001, // IS | NEGATE
+            crate::sections::SmartPlaylistRuleArguments {
+                arg_0: 1,
+                ..Default::default()
+            },
+        );
+        let SmartRuleNode::Condition(cond) = decode_smart_rule(&checked_true, 0) else {
+            panic!("expected SmartRuleNode::Condition");
+        };
+        assert_eq!(cond.operator, SmartOperator::Is);
+        assert_eq!(cond.comparison_raw, 0x0200_0001);
         assert_eq!(cond.value, SmartRuleValue::Boolean { value: true });
-        assert_eq!(cond.description, "Checked is not true");
+        assert_eq!(cond.description, "Checked is true");
+
+        let checked_false = make_arg_rule(
+            0x1D,
+            0x0000_0001, // IS
+            crate::sections::SmartPlaylistRuleArguments {
+                arg_0: 1,
+                ..Default::default()
+            },
+        );
+        let SmartRuleNode::Condition(false_cond) = decode_smart_rule(&checked_false, 0) else {
+            panic!("expected SmartRuleNode::Condition");
+        };
+        assert_eq!(false_cond.operator, SmartOperator::Is);
+        assert_eq!(false_cond.value, SmartRuleValue::Boolean { value: false });
+        assert_eq!(false_cond.description, "Checked is false");
 
         let bitwise_true = make_arg_rule(
             0x1F,        // Compilation
@@ -6236,18 +6293,32 @@ mod tests {
         assert_eq!(bw_cond.operator, SmartOperator::Is);
         assert_eq!(bw_cond.value, SmartRuleValue::Boolean { value: true });
 
-        let is_false = make_arg_rule(
-            0x1D,
-            0x0000_0001,
+        // `Location` (0x85): `1` = "On This Computer", `16` = "iCloud".
+        let loc_local = make_arg_rule(
+            0x85,
+            0x0000_0400,
             crate::sections::SmartPlaylistRuleArguments {
-                arg_0: 0,
+                arg_0: 1,
                 ..Default::default()
             },
         );
-        let SmartRuleNode::Condition(false_cond) = decode_smart_rule(&is_false, 0) else {
+        let SmartRuleNode::Condition(loc_local_cond) = decode_smart_rule(&loc_local, 0) else {
             panic!("expected SmartRuleNode::Condition");
         };
-        assert_eq!(false_cond.value, SmartRuleValue::Boolean { value: false });
+        assert_eq!(loc_local_cond.description, "Location is On This Computer");
+
+        let loc_icloud = make_arg_rule(
+            0x85,
+            0x0000_0400,
+            crate::sections::SmartPlaylistRuleArguments {
+                arg_0: 16,
+                ..Default::default()
+            },
+        );
+        let SmartRuleNode::Condition(loc_icloud_cond) = decode_smart_rule(&loc_icloud, 0) else {
+            panic!("expected SmartRuleNode::Condition");
+        };
+        assert_eq!(loc_icloud_cond.description, "Location is iCloud");
     }
 
     #[test]
