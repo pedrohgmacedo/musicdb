@@ -61,7 +61,7 @@ pub struct LibraryMasterHeader {
     pub unk_128: Unknown<u32>,
     /// Offset 132..136: Unknown 4 bytes.
     pub unk_132: Unknown<u32>,
-    /// Offset 136..140: Unknown 4 bytes (`256` / `0x0100` on fresh libraries vs `524` / `0x020C` on mature libraries; observed flipping `524 -> 268` (`0x020C -> 0x010C`) alongside `Trailer` rotation right after a `2026-11-19T18:42Z` `iTunes Music Store` sign-on + Computer & iTunes-in-the-Cloud re-authorization, then returning to `524` by `2026-11-30`).
+    /// Offset 136..140: Unknown 4 bytes (`256` / `0x0100` on fresh libraries vs `524` / `0x020C` on mature libraries; observed flipping `524 -> 268` (`0x020C -> 0x010C`) exclusively in the two captures where both `date_account_lease_expires` and `date_cloud_library_lease_expires` had just expired 2.4h earlier, then immediately reverting `268 -> 524` 7 minutes later in the exact save that renewed both leases to +7.1d — decoupled from `Trailer` rotation and auth events).
     pub unk_136: Unknown<u32>,
     /// Offset 140..144: Unknown 4 bytes.
     pub unk_140: Unknown<u32>,
