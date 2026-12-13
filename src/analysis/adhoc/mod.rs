@@ -11,6 +11,7 @@ use clap::Subcommand;
 
 pub(crate) mod corpus_audit;
 pub(crate) mod export_2026;
+pub(crate) mod offline_sweep;
 
 #[derive(Subcommand)]
 pub(crate) enum AdhocCommand {
@@ -36,6 +37,11 @@ pub(crate) enum AdhocCommand {
         #[arg(long)]
         extra: Vec<PathBuf>,
     },
+    /// Analyze the 2026-12-13 offline trailer & enum sweep campaign snapshots
+    OfflineSweep {
+        /// Campaign snapshot root directory (containing `00_baseline`..`10b_*`)
+        campaign_dir: PathBuf,
+    },
 }
 
 pub(crate) fn run(command: AdhocCommand) -> Result<()> {
@@ -57,5 +63,8 @@ pub(crate) fn run(command: AdhocCommand) -> Result<()> {
             export_dir,
             extra,
         } => export_2026::run_export_2026(&db_path, &export_dir, &extra),
+        AdhocCommand::OfflineSweep { campaign_dir } => {
+            offline_sweep::run_offline_sweep(&campaign_dir)
+        }
     }
 }
