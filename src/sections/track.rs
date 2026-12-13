@@ -117,13 +117,13 @@ pub struct TrackItemHeader {
     pub unk_56: Unknown<u8>,
     /// Offset 57: Downloaded status (`0` = unspecified/legacy local track in Monterey, `1` = downloaded locally on disk, `3` = in cloud / not downloaded, `5` = no longer available in catalog).
     pub downloaded_status: u8,
-    /// Offset 58: iCloud Status (`cloud_status`, Smart Playlist field `0x86`: 2 = Matched, 3 = Uploaded, 5 = Error/Ineligible, 8 = Apple Music, 9 = No Longer Available).
+    /// Offset 58: iCloud Status (`cloud_status`, Smart Playlist field `0x86`: `0` = `LocalOnly`, `1` = Purchased, `2` = Matched, `3` = Uploaded, `4` = Ineligible, `5` = Removed, `6` = Error, `7` = Duplicate, `8` = Apple Music, `9` = No Longer Available, `10` = Not Uploaded).
     pub cloud_status: u8,
     /// Offset 59: Content rating (0 = default, 1 = explicit, 2 = clean, 4 = parental guidance).
     pub content_rating: u8,
     /// Offset 60..62: Unknown 2 bytes.
     pub unk_60_62: Unknown<[u8; 2]>,
-    /// Offset 62..64: Suggestion/like flag (`0` = neutral/undefined, `1` = none, `2` = favorite/loved, `3` = suggest less/disliked; `0x0100` bit = locally modified).
+    /// Offset 62..64: Suggestion/like flag (`0` = neutral/undefined, `1` = none/cleared, `2` = favorite/loved, `3` = suggest less/disliked; `0x0100` bit = pending cloud sync dirty bit, set in cloud-synced libraries and clear in local-only libraries).
     pub suggestion_flag: u16,
     /// Offset 64: Store/catalog media kind flag (`0` = uploaded/local track with no store/matched ID, `1` = Store/Catalog audio track, `5` = legacy music video, `6` = Store/Catalog music video; 33,980/33,980 bijection).
     pub store_media_kind: u8,

@@ -180,10 +180,19 @@ mod tests {
         assert_eq!(SuggestionFlag::from(0x0001), SuggestionFlag::None);
         assert_eq!(SuggestionFlag::from(0x0002), SuggestionFlag::Favorite);
         assert_eq!(SuggestionFlag::from(0x0003), SuggestionFlag::SuggestLess);
-        assert_eq!(SuggestionFlag::from(0x0101), SuggestionFlag::SuggestLess);
+        assert_eq!(SuggestionFlag::from(0x0101), SuggestionFlag::None);
         assert_eq!(SuggestionFlag::from(0x0102), SuggestionFlag::Favorite);
+        assert_eq!(SuggestionFlag::from(0x0103), SuggestionFlag::SuggestLess);
+        assert!(SuggestionFlag::is_locally_modified(0x0101));
         assert!(SuggestionFlag::is_locally_modified(0x0102));
         assert!(!SuggestionFlag::is_locally_modified(0x0002));
+
+        assert_eq!(CloudStatus::from(5), CloudStatus::Removed);
+        assert_eq!(CloudStatus::Removed.raw(), 5);
+        assert_eq!(CloudStatus::Removed.to_string(), "Removed");
+        assert_eq!(CloudStatus::from(6), CloudStatus::Error);
+        assert_eq!(CloudStatus::Error.raw(), 6);
+        assert_eq!(CloudStatus::Error.to_string(), "Error");
 
         assert_eq!(SmartField::from(0x9F), SmartField::Work);
         assert_eq!(SmartField::from(0x5A), SmartField::AlbumRating);

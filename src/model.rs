@@ -228,13 +228,13 @@ bitflags! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
     #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct SuggestionFlags: u16 {
-        /// Bit 0 (`0x0001`): Set on `None` (`0x0001`), `SuggestLess` (`0x0003`), and `0x0101` (pending offline track/album/artist verification).
+        /// Bit 0 (`0x0001`): Set on `None` (`0x0001`, `0x0101`) and `SuggestLess` (`0x0003`, `0x0103`).
         const BIT_0            = 0x0001;
-        /// Bit 1 (`0x0002`): Set on `Favorite` (`0x0002`, `0x0102`) and synced `SuggestLess` (`0x0003`, `0x0103`).
+        /// Bit 1 (`0x0002`): Set on `Favorite` (`0x0002`, `0x0102`) and `SuggestLess` (`0x0003`, `0x0103`).
         const FAVORITE         = 0x0002;
-        /// Bits 0..=1 (`0x0003`): Synced `SuggestLess` (`BIT_0 | FAVORITE`).
+        /// Bits 0..=1 (`0x0003`): `SuggestLess` (`BIT_0 | FAVORITE`).
         const SUGGEST_LESS     = Self::BIT_0.bits() | Self::FAVORITE.bits();
-        /// Bit 8 (`0x0100`): Local user-modification flag set when modified before/without cloud sync.
+        /// Bit 8 (`0x0100`): Pending-cloud-sync local modification bit (set when modified in a cloud-synced `cloud_library_state == 1` library before sync; clear in local-only `cloud_library_state == 0` libraries).
         const LOCALLY_MODIFIED = 0x0100;
     }
 }
@@ -247,11 +247,11 @@ pub enum SuggestionFlag {
     /// `0`: Default / unset state (`"undefined"` in Apple Music privacy exports).
     #[default]
     Neutral,
-    /// `1`: Explicitly neutral / cleared state (`"none"` in Apple Music privacy exports, e.g. unfavorited or cloud favorite cleared on sign-out).
+    /// `1` (`0x0001` or `0x0101`): Explicitly cleared / neutral state (`"none"` in Apple Music privacy exports, written on un-favoriting, undoing Suggest Less, or cloud sign-out).
     None,
     /// `2` (`0x0002` or `0x0102`): Favorited / loved by the user (`"liked"` in Apple Music privacy exports).
     Favorite,
-    /// `3` (`0x0003` or `0x0101` / `0x0103`): Marked "Suggest Less" / disliked by the user (`"banned"` in Apple Music privacy exports; `0x0101` mapping pending offline sandbox verification across tracks/albums/artists).
+    /// `3` (`0x0003` or `0x0103`): Marked "Suggest Less" / disliked by the user (`"banned"` in Apple Music privacy exports).
     SuggestLess,
     /// Unrecognized raw `u16` value.
     Unknown(u16),
@@ -265,13 +265,12 @@ impl From<u16> for SuggestionFlag {
 
         if base.is_empty() && !local {
             Self::Neutral
-        } else if base == SuggestionFlags::FAVORITE {
-            Self::Favorite
-        } else if base == SuggestionFlags::SUGGEST_LESS || (base == SuggestionFlags::BIT_0 && local)
-        {
-            Self::SuggestLess
         } else if base == SuggestionFlags::BIT_0 {
             Self::None
+        } else if base == SuggestionFlags::FAVORITE {
+            Self::Favorite
+        } else if base == SuggestionFlags::SUGGEST_LESS {
+            Self::SuggestLess
         } else {
             Self::Unknown(v)
         }
@@ -318,10 +317,10 @@ impl fmt::Display for SuggestionFlag {
 
 /// iCloud Music Library status (`itma` offset 58, Smart Playlist field `0x86` = 134).
 ///
-/// Corpus-verified values: `0` (`LocalOnly`, offline sandboxes), `2` (`Matched`),
-/// `3` (`Uploaded`), `5` (`Error`), `8` (`AppleMusic`), `9` (`NoLongerAvailable`).
-/// Values `1`, `4`, `6`, `7`, `10` are inherited from Smart Playlist `0x86` / Apple Music
-/// documentation and are pending controlled UI/store verification.
+/// All 10 Apple Music UI cloud statuses (`1..=10`) are verified via Smart Playlist `0x86` rules;
+/// `0` (`LocalOnly`), `2` (`Matched`), `3` (`Uploaded`), `5` (`Removed`, cross-verified against the
+/// Apple Music UI `Cloud Status` column), `8` (`AppleMusic`), and `9` (`NoLongerAvailable`) are
+/// also directly observed in `itma[58]`.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -337,10 +336,10 @@ pub enum CloudStatus {
     Uploaded,
     /// `4`: Track is ineligible for iCloud Music Library (`Ineligible`).
     Ineligible,
-    /// `5`: Track failed to upload/match or was removed (`Error` / `Removed`).
+    /// `5`: Track was removed from iCloud Music Library (`Removed`).
+    Removed,
+    /// `6`: Track encountered an iCloud Music Library error (`Error`).
     Error,
-    /// `6`: Cloud sync error (`SyncError`).
-    SyncError,
     /// `7`: Duplicate track skipped by iCloud Music Library (`Duplicate`).
     Duplicate,
     /// `8`: Apple Music subscription catalog track (`Apple Music`).
@@ -363,8 +362,8 @@ impl CloudStatus {
             Self::Matched => 2,
             Self::Uploaded => 3,
             Self::Ineligible => 4,
-            Self::Error => 5,
-            Self::SyncError => 6,
+            Self::Removed => 5,
+            Self::Error => 6,
             Self::Duplicate => 7,
             Self::AppleMusic => 8,
             Self::NoLongerAvailable => 9,
@@ -382,8 +381,8 @@ impl From<u8> for CloudStatus {
             2 => Self::Matched,
             3 => Self::Uploaded,
             4 => Self::Ineligible,
-            5 => Self::Error,
-            6 => Self::SyncError,
+            5 => Self::Removed,
+            6 => Self::Error,
             7 => Self::Duplicate,
             8 => Self::AppleMusic,
             9 => Self::NoLongerAvailable,
@@ -401,8 +400,8 @@ impl fmt::Display for CloudStatus {
             Self::Matched => f.write_str("Matched"),
             Self::Uploaded => f.write_str("Uploaded"),
             Self::Ineligible => f.write_str("Ineligible"),
+            Self::Removed => f.write_str("Removed"),
             Self::Error => f.write_str("Error"),
-            Self::SyncError => f.write_str("SyncError"),
             Self::Duplicate => f.write_str("Duplicate"),
             Self::AppleMusic => f.write_str("AppleMusic"),
             Self::NoLongerAvailable => f.write_str("NoLongerAvailable"),

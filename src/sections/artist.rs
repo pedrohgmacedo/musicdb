@@ -93,7 +93,7 @@ pub struct ArtistItemHeader {
     pub artwork_source_kind: u32,
     /// Offset 100: Artwork cache state bitfield matching `itma[328]`, `lpma[300..304]`, and `isma[52]` (`0` = none, `5` = cached artist artwork in `artwork.sqlite`, `12` = pending/unformatted artist artwork).
     pub artwork_cache_state: u8,
-    /// Offset 101..103: Suggestion/like flag (`0` = neutral/undefined, `1` = none, `2` = favorite, `3` = suggest less; `0x0100` bit = locally modified; exact bijection on `2,047/2,047` artists joined to `Apple Music Library Artists.json` via `boma 0x0193`).
+    /// Offset 101..103: Suggestion/like flag (`0` = neutral/undefined, `1` = none/cleared, `2` = favorite, `3` = suggest less; `0x0100` bit = pending cloud sync dirty bit, set in cloud-synced libraries and clear in local-only libraries; exact bijection on `2,047/2,047` artists joined to `Apple Music Library Artists.json` via `boma 0x0193`).
     pub suggestion_flag: u16,
     /// Offset 103: Unknown byte (typically 1).
     pub unk_103: Unknown<u8>,

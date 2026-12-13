@@ -137,7 +137,7 @@ pub struct PlaylistItemHeader {
     pub cloud_playlist_saga_id_3: u32,
     /// Offset 222: Cloud shared flag (`1` iff `cloud_share_mode != 0`, i.e., subscribed catalog or publicly shared playlist).
     pub is_cloud_shared: u8,
-    /// Offset 223..225: Suggestion/like flag (`0` = neutral/undefined, `1` = none, `2` = favorite, `3` = suggest less; `0x0100` bit = locally modified).
+    /// Offset 223..225: Suggestion/like flag (`0` = neutral/undefined, `1` = none/cleared, `2` = favorite, `3` = suggest less; `0x0100` bit = pending cloud sync dirty bit, set in cloud-synced libraries and clear in local-only libraries).
     pub suggestion_flag: u16,
     /// Offset 225..256: Unknown 31 bytes (bytes `225..232` are always-zero 7-byte alignment padding; offsets `232..256` hold three `u64` server-synced catalog engagement counters on 100% of `SubscribedCatalog` `cloud_share_mode == 2` playlists).
     pub unk_225_256: Unknown<[u8; 31]>,
@@ -174,6 +174,7 @@ pub struct PlaylistItemHeader {
     pub artwork_image_format: u32,
     /// Offset 324..328: Local suggestion-flag modification timestamp (UTC Apple timestamp, present when `header_size >= 328`).
     ///
+    /// Stamped locally on every UI suggestion transition (`0 -> 2`, `0 -> 3`, `2 -> 1`, `3 -> 1`).
     /// Unlike `itma`, `iama`, and `iAma` (whose fields match server `Favorite Date` to the exact second), iCloud playlist sync
     /// does not download `Favorite Date - Playlist` into `Library.musicdb`. Whenever a cloud-synced playlist is created locally
     /// with `suggestion_flag != 0` (including `1 = None`, even on playlist folders), Apple Music stamps this field with the
