@@ -134,7 +134,7 @@ fn test_historical_bundles_and_sidecar_plists() {
         .as_ref()
         .expect("Playlist_120cfe21fe026f37.plist loaded");
     assert_eq!(r_vp.view_as.as_deref(), Some("Albums"));
-    assert_eq!(r_vp.sort_field.as_deref(), Some("Album"));
+    assert_eq!(r_vp.sort_field.as_deref(), Some("Year"));
 }
 
 #[test]

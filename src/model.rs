@@ -5604,35 +5604,39 @@ fn parse_playlist_view_plist(path: &Path) -> std::result::Result<PlaylistViewPre
     })
 }
 
-// Integer `LibraryPage_ViewAs` codes below are inherited from historical observations and await
-// exhaustive UI sweep verification (string values are passed through verbatim).
+// Integer `LibraryPage_ViewAs` codes verified via Apple Music 1.7 UI sweep
+// (when omitted, `LibraryPage_Views` defaults to `"Detail"` = Playlist view).
 fn decode_view_as_value(v: &plist::Value) -> Option<String> {
     if let Some(s) = v.as_string() {
         Some(s.to_owned())
     } else {
         v.as_signed_integer().map(|code| match code {
-            1 => "Songs".to_owned(),
             7 => "Albums".to_owned(),
             8 => "Artists".to_owned(),
-            11 => "Playlist".to_owned(),
+            9 => "Composers".to_owned(),
+            10 => "Genres".to_owned(),
+            11 => "Songs".to_owned(),
             other => format!("ViewAs({other})"),
         })
     }
 }
 
-// `102` ("Title") and `106` ("Artist") are UI-verified in Apple Music 1.7 sidecar plists; the
-// remaining integer codes (`0`, `117`, `1027`, `25_001`) await an exhaustive Sort By UI sweep.
+// Integer `LibraryPage_View_SortingPrimary` codes verified via Apple Music 1.7 UI sweep
+// (`102`, `104`, `106`, `108`, `117`, `133`, `25_001`), plus `0` and `1027` observed in
+// `Songs.plist` / legacy playlists.
 fn decode_sort_field_value(v: &plist::Value) -> Option<String> {
     if let Some(s) = v.as_string() {
         Some(s.to_owned())
     } else {
         v.as_signed_integer().map(|code| match code {
-            0 => "PlaylistOrder".to_owned(),
+            0 | 25_001 => "PlaylistOrder".to_owned(),
             102 => "Title".to_owned(),
+            104 => "Album".to_owned(),
             106 => "Artist".to_owned(),
-            117 => "Album".to_owned(),
+            108 => "Genre".to_owned(),
+            117 => "Year".to_owned(),
+            133 => "Time".to_owned(),
             1027 => "CloudOrArtist".to_owned(),
-            25_001 => "Custom".to_owned(),
             other => format!("SortField({other})"),
         })
     }
@@ -6755,18 +6759,63 @@ mod tests {
     }
 
     #[test]
-    fn decode_sort_field_value_matches_verified_plist_codes() {
+    fn decode_view_as_and_sort_field_match_verified_plist_codes() {
+        assert_eq!(
+            decode_view_as_value(&plist::Value::Integer(7.into())).as_deref(),
+            Some("Albums")
+        );
+        assert_eq!(
+            decode_view_as_value(&plist::Value::Integer(8.into())).as_deref(),
+            Some("Artists")
+        );
+        assert_eq!(
+            decode_view_as_value(&plist::Value::Integer(9.into())).as_deref(),
+            Some("Composers")
+        );
+        assert_eq!(
+            decode_view_as_value(&plist::Value::Integer(10.into())).as_deref(),
+            Some("Genres")
+        );
+        assert_eq!(
+            decode_view_as_value(&plist::Value::Integer(11.into())).as_deref(),
+            Some("Songs")
+        );
+        assert_eq!(
+            decode_view_as_value(&plist::Value::Integer(99.into())).as_deref(),
+            Some("ViewAs(99)")
+        );
+
         assert_eq!(
             decode_sort_field_value(&plist::Value::Integer(102.into())).as_deref(),
             Some("Title")
+        );
+        assert_eq!(
+            decode_sort_field_value(&plist::Value::Integer(104.into())).as_deref(),
+            Some("Album")
         );
         assert_eq!(
             decode_sort_field_value(&plist::Value::Integer(106.into())).as_deref(),
             Some("Artist")
         );
         assert_eq!(
-            decode_sort_field_value(&plist::Value::Integer(104.into())).as_deref(),
-            Some("SortField(104)")
+            decode_sort_field_value(&plist::Value::Integer(108.into())).as_deref(),
+            Some("Genre")
+        );
+        assert_eq!(
+            decode_sort_field_value(&plist::Value::Integer(117.into())).as_deref(),
+            Some("Year")
+        );
+        assert_eq!(
+            decode_sort_field_value(&plist::Value::Integer(133.into())).as_deref(),
+            Some("Time")
+        );
+        assert_eq!(
+            decode_sort_field_value(&plist::Value::Integer(25_001.into())).as_deref(),
+            Some("PlaylistOrder")
+        );
+        assert_eq!(
+            decode_sort_field_value(&plist::Value::Integer(999.into())).as_deref(),
+            Some("SortField(999)")
         );
     }
 

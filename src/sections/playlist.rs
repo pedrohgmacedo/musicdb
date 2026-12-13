@@ -158,7 +158,7 @@ pub struct PlaylistItemHeader {
     pub playlist_persistent_id_2: u64,
     /// Offset 288..296: Unknown 8 bytes (64-bit artwork content hash on macOS; 0 on Windows).
     pub unk_288_296: Unknown<[u8; 8]>,
-    /// Offset 296..300: Artwork source kind in `artwork.sqlite` (`item_to_artwork.source_kind`; `60` = local user-selected custom playlist cover, `63` = cloud/catalog/iCloud-synced playlist artwork or cover recipe, `102` = auto-generated track-mosaic playlist artwork).
+    /// Offset 296..300: Artwork source kind in `artwork.sqlite` (`item_to_artwork.source_kind`; `60` = local user-selected custom playlist cover, `63` = cloud/catalog/iCloud-synced playlist artwork or cover recipe, `102` = auto-generated track-mosaic (`"version":"0.1"`) or built-in gradient template cover (`"version":"1.0"`, 0-indexed `expressionId`)).
     pub artwork_source_kind: u32,
     /// Offset 300..304: Artwork cache state bitfield matching `itma[328]`, `iAma[100]`, and `isma[52]` (`0` = none, `2` = observed transiently on a smart playlist in a previously-synced library opened while signed out before reverting to `0`, `5` = cached cover-artwork-recipe `loc_type=4`, `8` = cached local custom `source_kind=60`, auto-generated mosaic `source_kind=102`, or catalog URL `loc_type=2` artwork, `10` = pending/unrendered recipe in `artwork.sqlite`).
     pub artwork_cache_state: u32,
