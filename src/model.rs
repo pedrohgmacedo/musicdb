@@ -4250,7 +4250,9 @@ impl Track {
             album_is_compilation: h.checkbox_album_is_compilation != 0,
             part_of_gapless_album: h.checkbox_part_of_gapless_album != 0,
             playlist_only: h.playlist_only != 0,
-            purchased: h.cloud_sync_state == 3 || h.purchased_album_group != 0,
+            purchased: h.cloud_status == CloudStatus::Purchased.raw()
+                || h.cloud_sync_state == 3
+                || h.purchased_album_group != 0,
             has_custom_lyrics: h.has_pending_cloud_lyrics != 0
                 || h.has_pending_cloud_lyrics_upload != 0,
             has_pending_cloud_lyrics_upload: h.has_pending_cloud_lyrics_upload != 0,
@@ -4517,12 +4519,7 @@ fn apply_primary_track_numerics(track: &mut Track, num: &TrackNumerics, tz_offse
         num.store_track_adam_id_3,
         num.store_track_adam_id_4,
     ]);
-    if !num.date_purchased.is_zero()
-        || (num.subrecord_kind == 1
-            && (store_track_adam_id.is_some() || num.storefront_id != 0)
-            && num.is_itunes_matched == [0, 0]
-            && num.is_apple_music_catalog == 0)
-    {
+    if !num.date_purchased.is_zero() || num.purchaser_account_id != 0 {
         track.purchased = true;
     }
     track.date_released = num.date_released.to_utc_release_for_year(track.year);
@@ -4636,6 +4633,9 @@ fn apply_secondary_track_numerics(track: &mut Track, num: &TrackNumerics) {
     }
     if track.date_purchased.is_none() && !num.date_purchased.is_zero() {
         track.date_purchased = num.date_purchased.to_utc();
+        track.purchased = true;
+    }
+    if num.purchaser_account_id != 0 {
         track.purchased = true;
     }
     if track.artwork_count.unwrap_or(0) == 0 && num.artwork_count != 0 {
@@ -7192,7 +7192,15 @@ mod tests {
         );
         assert_eq!(t_num_fallback.cloud_saga_id, None);
         assert_eq!(t_num_fallback.store_track_adam_id, Some(1_440_821_123));
-        assert!(t_num_fallback.purchased);
+        // Synthetic MP4 `cnID`/`sfID` atoms alone do not mark a track as Purchased
+        // (verified against Apple Music's own `Purchased is true` Smart Playlist evaluator).
+        assert!(!t_num_fallback.purchased);
+
+        let t_cs_purchased = Track::from_header(&crate::sections::TrackItemHeader {
+            cloud_status: CloudStatus::Purchased.raw(),
+            ..Default::default()
+        });
+        assert!(t_cs_purchased.purchased);
 
         apply_secondary_track_numerics(
             &mut t_num_fallback,

@@ -366,7 +366,7 @@ pub struct TrackNumerics {
     pub container_format_kind: u16,
     /// Offset 80..82: Signed 16-bit artwork source/status indicator (`-1` / `0xFFFF` = embedded artwork scanned in local file, `1` = cloud/catalog artwork on `subrecord_kind == 3`, `128` / `0x0080` = auto-extracted video poster frame on local `.mp4` without cover art, `0` = none/unscanned).
     pub has_embedded_artwork: i16,
-    /// Offset 82..84: Audio channel count on local downloaded file subrecords (`2` = stereo across MP3/AAC/M4V/MP4/WAV/AIFF, `6` = 5.1 surround AAC; `0` on cloud `subrecord_kind == 3`, local ALAC `container_format_kind == 60`, and HLS `.movpkg` `container_format_kind == 4`).
+    /// Offset 82..84: Audio channel count on local downloaded file subrecords (`1` = mono, `2` = stereo across MP3/AAC/M4V/MP4/WAV/AIFF, `6` = 5.1 surround AAC; `0` on cloud `subrecord_kind == 3`, local ALAC `container_format_kind == 60`, and HLS `.movpkg` `container_format_kind == 4`).
     pub audio_channel_count: u16,
     /// Offset 84..88: Total size in bytes of all attached artworks.
     pub artwork_total_size_bytes: u32,

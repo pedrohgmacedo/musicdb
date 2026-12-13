@@ -946,7 +946,7 @@ mod tests {
                 version_restrictions: 0x0701_0100,
             })
         );
-        assert!(t.purchased);
+        assert!(!t.purchased);
         assert_eq!(
             t.equalizer_preset.as_ref().map(|e| e.name.as_str()),
             Some("Rock")
