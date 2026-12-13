@@ -25,7 +25,7 @@ pub struct LibraryMasterHeader {
     pub cloud_library_state: u32,
     /// Offset 16..20: Last iCloud Music Library sync timestamp (UTC Apple timestamp; `0` when Sync Library is off).
     pub date_cloud_synced: AppleTimestamp,
-    /// Offset 20..24: Unknown 4 bytes — previously misidentified as `date_last_modified`. Always `0` when Sync Library is off (`cloud_library_state != 1`). When Sync Library is on, holds a future local-clock Apple-epoch timestamp: `hfma.date_modified` (UTC) shifted by `hfma.timezone_offset_seconds`, plus `+9m30s..+9m58s` on normal saves or `+6.6..+7.7 days` immediately after a full cloud library rebuild (likely a scheduled next cloud refresh deadline, not last-modified).
+    /// Offset 20..24: Unknown 4 bytes — previously misidentified as `date_last_modified`. Always `0` when Sync Library is off (`cloud_library_state != 1`). When Sync Library is on, holds a future Apple-epoch deadline: `+6.4..+7.7 days` on settled libraries or immediately after a full cloud rebuild (`2026-11-14/baseline`, `02_signed_back_in_synced`, `Prev[2026-10-28]`), pulling in to `hfma.date_modified` (UTC) shifted by `hfma.timezone_offset_seconds` plus `+6m48s..+9m58s` on normal/dirty saves (e.g. dropping from `+6.4d` to `+6m48s` offline in `2026-11-14/offline-delete`) — likely a scheduled next cloud-sync deadline, not last-modified.
     pub unk_20: Unknown<u32>,
     /// Offset 24: Legacy checkbox "Settings -> General -> Show -> Songs list checkboxes" (`0` or `1`; remains `0` on Windows Apple Music v1.7 where this UI toggle lives outside `.musicdb`).
     pub checkbox_show_song_list_checkboxes: u8,
@@ -61,7 +61,7 @@ pub struct LibraryMasterHeader {
     pub unk_128: Unknown<u32>,
     /// Offset 132..136: Unknown 4 bytes.
     pub unk_132: Unknown<u32>,
-    /// Offset 136..140: Unknown 4 bytes (`256` / `0x0100` on fresh libraries vs `524` / `0x020C` on mature libraries; observed flipping `524 -> 268` (`0x020C -> 0x010C`) exclusively in the two captures where both `date_account_lease_expires` and `date_cloud_library_lease_expires` had just expired 2.4h earlier, then immediately reverting `268 -> 524` 7 minutes later in the exact save that renewed both leases to +7.1d — decoupled from `Trailer` rotation and auth events).
+    /// Offset 136..140: Unknown 4 bytes (`256` / `0x0100` on fresh libraries vs `524` / `0x020C` on mature libraries; byte `137` flipped `2 -> 1` (`524 -> 268`) exclusively in the two captures where `date_account_lease_expires` was non-zero and expired (+2h24m), while remaining `524` in `2026-11-01` where only `date_cloud_library_lease_expires` was expired (-2s) and reverting `268 -> 524` 7 minutes later in the exact save that renewed `date_account_lease_expires` to +7.1d — decoupled from `Trailer` rotation and auth events).
     pub unk_136: Unknown<u32>,
     /// Offset 140..144: Unknown 4 bytes.
     pub unk_140: Unknown<u32>,
