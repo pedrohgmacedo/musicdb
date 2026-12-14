@@ -133,10 +133,7 @@ where
     for raw in 0..=max_raw {
         let value = from_raw(raw);
         if is_known(&value) {
-            map.insert(
-                raw.to_string(),
-                format!("0x{raw:0hex_width$X} {value} [{raw}]"),
-            );
+            map.insert(raw.to_string(), format!("0x{raw:0hex_width$X} {value} [{raw}]"));
         }
     }
     map
@@ -177,10 +174,7 @@ fn collect_boma_subtypes() -> BTreeMap<String, String> {
             Ok(serde_json::Value::String(s)) => s,
             _ => subtype.name().to_string(),
         };
-        map.insert(
-            raw.to_string(),
-            format!("0x{raw:04X} {variant} ({}) [{raw}]", subtype.name()),
-        );
+        map.insert(raw.to_string(), format!("0x{raw:04X} {variant} ({}) [{raw}]", subtype.name()));
     }
     map
 }
@@ -229,10 +223,6 @@ where
         .collect()
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "flat 1-to-1 wire enum registry table"
-)]
 fn collect_all_enums() -> BTreeMap<&'static str, BTreeMap<String, String>> {
     let max_u16 = u32::from(u16::MAX);
     BTreeMap::from([
@@ -249,15 +239,11 @@ fn collect_all_enums() -> BTreeMap<&'static str, BTreeMap<String, String>> {
         ),
         (
             "downloaded_status",
-            collect_u8_enum(DownloadedStatus::from, |v| {
-                !matches!(v, DownloadedStatus::Unknown(_))
-            }),
+            collect_u8_enum(DownloadedStatus::from, |v| !matches!(v, DownloadedStatus::Unknown(_))),
         ),
         (
             "content_rating",
-            collect_u8_enum(ContentRating::from, |v| {
-                !matches!(v, ContentRating::Unknown(_))
-            }),
+            collect_u8_enum(ContentRating::from, |v| !matches!(v, ContentRating::Unknown(_))),
         ),
         (
             "catalog_album_type",
@@ -299,21 +285,13 @@ fn collect_all_enums() -> BTreeMap<&'static str, BTreeMap<String, String>> {
         ),
         (
             "smart_limit_unit",
-            collect_u8_enum(SmartLimitUnit::from, |v| {
-                !matches!(v, SmartLimitUnit::Unknown(_))
-            }),
+            collect_u8_enum(SmartLimitUnit::from, |v| !matches!(v, SmartLimitUnit::Unknown(_))),
         ),
         (
             "smart_conjunction",
             BTreeMap::from([
-                (
-                    "0".to_string(),
-                    format!("0x00 {} [0]", SmartConjunction::All),
-                ),
-                (
-                    "1".to_string(),
-                    format!("0x01 {} [1]", SmartConjunction::Any),
-                ),
+                ("0".to_string(), format!("0x00 {} [0]", SmartConjunction::All)),
+                ("1".to_string(), format!("0x01 {} [1]", SmartConjunction::Any)),
             ]),
         ),
         ("smart_field", collect_smart_fields()),
@@ -368,10 +346,7 @@ pub(crate) fn build_wire_symbols() -> WireSymbols {
         ("suggestion_flags", collect_bitflags::<SuggestionFlags>()),
         ("audio_traits", collect_bitflags::<AudioTraits>()),
         ("media_kind_flags", collect_bitflags::<MediaKindFlags>()),
-        (
-            "smart_operator_flags",
-            collect_bitflags::<SmartOperatorFlags>(),
-        ),
+        ("smart_operator_flags", collect_bitflags::<SmartOperatorFlags>()),
     ]);
 
     WireSymbols {
@@ -393,16 +368,10 @@ mod tests {
     fn wire_symbols_contains_core_tables_valid_rules_and_unique_single_bit_flags() {
         let symbols = build_wire_symbols();
         assert_eq!(symbols.schema_version, WIRE_SYMBOLS_SCHEMA_VERSION);
-        assert_eq!(
-            symbols.enums["boma_subtype"]["54"],
-            "0x0036 PlistArtwork (plist_artwork) [54]"
-        );
+        assert_eq!(symbols.enums["boma_subtype"]["54"], "0x0036 PlistArtwork (plist_artwork) [54]");
         assert_eq!(symbols.enums["section_kind"]["1"], "0x01 TrackList [1]");
         assert_eq!(symbols.enums["section_kind"]["10"], "0x0A Trailer [10]");
-        assert_eq!(
-            symbols.enums["embedded_artwork_kind"]["-1"],
-            "0xFFFF Embedded [-1]"
-        );
+        assert_eq!(symbols.enums["embedded_artwork_kind"]["-1"], "0xFFFF Embedded [-1]");
         assert_eq!(
             symbols.enums["media_kind"][&0x0010_21B1_u32.to_string()],
             "0x001021B1 AllMusicAndAudio [1057201]"
@@ -418,31 +387,16 @@ mod tests {
         let mut used_enums = HashSet::new();
         let mut used_bitflags = HashSet::new();
         for rule in &symbols.field_rules {
-            assert!(
-                seen_fields.insert(rule.field),
-                "duplicate field_rule for `{}`",
-                rule.field
-            );
-            assert_ne!(
-                rule.table,
-                Some(rule.field),
-                "redundant table on field `{}`",
-                rule.field
-            );
+            assert!(seen_fields.insert(rule.field), "duplicate field_rule for `{}`", rule.field);
+            assert_ne!(rule.table, Some(rule.field), "redundant table on field `{}`", rule.field);
             let table = rule.resolved_table();
             match rule.kind {
                 "enum" | "pair_enum" => {
-                    assert!(
-                        symbols.enums.contains_key(table),
-                        "missing enum table {table}"
-                    );
+                    assert!(symbols.enums.contains_key(table), "missing enum table {table}");
                     used_enums.insert(table);
                 }
                 "bitflags" => {
-                    assert!(
-                        symbols.bitflags.contains_key(table),
-                        "missing bitflags table {table}"
-                    );
+                    assert!(symbols.bitflags.contains_key(table), "missing bitflags table {table}");
                     used_bitflags.insert(table);
                     if let Some(et) = rule.enum_table {
                         assert!(symbols.enums.contains_key(et), "missing enum_table {et}");
@@ -456,10 +410,7 @@ mod tests {
             assert!(used_enums.contains(name), "unused enum table `{name}`");
         }
         for name in symbols.bitflags.keys() {
-            assert!(
-                used_bitflags.contains(name),
-                "unused bitflags table `{name}`"
-            );
+            assert!(used_bitflags.contains(name), "unused bitflags table `{name}`");
         }
 
         // Single-bit flags within each bitflags table must have distinct powers of 2.

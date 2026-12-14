@@ -68,13 +68,7 @@ fn opt_bytes<T>(opt: Option<&T>, size: u64) -> u64 {
 
 fn validate_hfma(header: &HfmaHeader, path: &str, issues: &mut Vec<FramingIssue>) -> u64 {
     let actual = 160u64.saturating_add(usize_to_u64(header.extra_bytes.len()));
-    check_eq(
-        issues,
-        || path.to_owned(),
-        "header_size",
-        u64::from(header.header_size),
-        actual,
-    );
+    check_eq(issues, || path.to_owned(), "header_size", u64::from(header.header_size), actual);
     actual
 }
 
@@ -87,18 +81,9 @@ fn validate_plma_header(
         .saturating_add(opt_bytes(header.unk_160_174.as_ref(), 14))
         .saturating_add(opt_bytes(header.cloud_sync_schema_version.as_ref(), 4))
         .saturating_add(opt_bytes(header.local_schema_version.as_ref(), 4))
-        .saturating_add(opt_bytes(
-            header.date_cloud_library_lease_expires.as_ref(),
-            4,
-        ))
+        .saturating_add(opt_bytes(header.date_cloud_library_lease_expires.as_ref(), 4))
         .saturating_add(usize_to_u64(header.unk_tail.len()));
-    check_eq(
-        issues,
-        || path.to_owned(),
-        "header_size",
-        u64::from(header.header_size),
-        actual,
-    );
+    check_eq(issues, || path.to_owned(), "header_size", u64::from(header.header_size), actual);
     actual
 }
 
@@ -115,13 +100,7 @@ fn validate_album_header(
         .saturating_add(opt_bytes(header.unk_128_136.as_ref(), 8))
         .saturating_add(opt_bytes(header.catalog_album_type.as_ref(), 4))
         .saturating_add(usize_to_u64(header.unk_tail.len()));
-    check_eq(
-        issues,
-        || path.to_owned(),
-        "header_size",
-        u64::from(header.header_size),
-        actual,
-    );
+    check_eq(issues, || path.to_owned(), "header_size", u64::from(header.header_size), actual);
     actual
 }
 
@@ -133,13 +112,7 @@ fn validate_artist_header(
     let actual = 120u64
         .saturating_add(opt_bytes(header.date_cloud_synced.as_ref(), 4))
         .saturating_add(usize_to_u64(header.unk_tail.len()));
-    check_eq(
-        issues,
-        || path.to_owned(),
-        "header_size",
-        u64::from(header.header_size),
-        actual,
-    );
+    check_eq(issues, || path.to_owned(), "header_size", u64::from(header.header_size), actual);
     actual
 }
 
@@ -151,21 +124,12 @@ fn validate_playlist_header(
     let actual = 324u64
         .saturating_add(opt_bytes(header.date_suggestion_flag_modified.as_ref(), 4))
         .saturating_add(opt_bytes(header.unk_328_340.as_ref(), 12))
-        .saturating_add(opt_bytes(
-            header.author_social_profile_persistent_id.as_ref(),
-            8,
-        ))
+        .saturating_add(opt_bytes(header.author_social_profile_persistent_id.as_ref(), 8))
         .saturating_add(opt_bytes(header.unk_348_356.as_ref(), 8))
         .saturating_add(opt_bytes(header.date_added.as_ref(), 4))
         .saturating_add(opt_bytes(header.unk_360_368.as_ref(), 8))
         .saturating_add(usize_to_u64(header.unk_tail.len()));
-    check_eq(
-        issues,
-        || path.to_owned(),
-        "header_size",
-        u64::from(header.header_size),
-        actual,
-    );
+    check_eq(issues, || path.to_owned(), "header_size", u64::from(header.header_size), actual);
     actual
 }
 
@@ -466,10 +430,7 @@ fn validate_playlist_item(
         .bomas
         .iter()
         .filter(|b| {
-            matches!(
-                b.payload,
-                BomaPayload::PlaylistItem(_) | BomaPayload::PlaylistItemCompact(_)
-            )
+            matches!(b.payload, BomaPayload::PlaylistItem(_) | BomaPayload::PlaylistItemCompact(_))
         })
         .count();
     check_eq(
@@ -982,10 +943,7 @@ mod tests {
             ("outer_header", "hsma_count"),
             ("sections[0].ltma", "track_count"),
             ("sections[0].ltma.tracks[0]", "boma_count"),
-            (
-                "sections[0].ltma.tracks[0].bomas[0].string",
-                "string_byte_len",
-            ),
+            ("sections[0].ltma.tracks[0].bomas[0].string", "string_byte_len"),
             ("sections[0].ltma.tracks[0].bomas[0]", "total_size"),
             ("sections[0].ltma.tracks[0]", "total_size"),
             ("sections[0]", "total_size_64"),
@@ -995,32 +953,17 @@ mod tests {
                 "sections[1].lPma.playlists[0].bomas[0].slst.rules[0].nested.rules[0]",
                 "child_size",
             ),
-            (
-                "sections[1].lPma.playlists[0].bomas[0].slst.rules[0]",
-                "child_size",
-            ),
-            (
-                "sections[1].lPma.playlists[0].bomas[1].ipfa",
-                "section_size",
-            ),
-            (
-                "sections[1].lPma.playlists[0].bomas[2].IPfa",
-                "section_size",
-            ),
+            ("sections[1].lPma.playlists[0].bomas[0].slst.rules[0]", "child_size"),
+            ("sections[1].lPma.playlists[0].bomas[1].ipfa", "section_size"),
+            ("sections[1].lPma.playlists[0].bomas[2].IPfa", "section_size"),
             ("sections[1]", "total_size_64"),
             ("sections[2].DCma.items[0]", "section_size"),
             ("sections[3].LPma", "section_size"),
         ] {
-            assert!(
-                pairs.contains(&expected),
-                "missing expected issue {expected:?} in {issues:?}"
-            );
+            assert!(pairs.contains(&expected), "missing expected issue {expected:?} in {issues:?}");
         }
 
-        assert_eq!(
-            issues[0].to_string(),
-            "outer_header.header_size: declared 164, actual 160"
-        );
+        assert_eq!(issues[0].to_string(), "outer_header.header_size: declared 164, actual 160");
     }
 
     #[cfg(feature = "serde")]

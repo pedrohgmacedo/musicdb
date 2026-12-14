@@ -464,9 +464,7 @@ impl FieldSelector {
                 boma_sections,
                 subtype,
             } => {
-                let parent_ok = boma_sections
-                    .as_ref()
-                    .is_none_or(|bs| bs.contains(&boma_section));
+                let parent_ok = boma_sections.as_ref().is_none_or(|bs| bs.contains(&boma_section));
                 let subtype_ok = match subtype {
                     BomaSubtypeFilter::All => true,
                     BomaSubtypeFilter::Exact(s) => *s == subtype_val,
@@ -483,10 +481,7 @@ fn parse_boma_subtype(raw: &str) -> Result<BomaSubtypeFilter> {
     if trimmed == "*" {
         return Ok(BomaSubtypeFilter::All);
     }
-    if let Some(hex_str) = trimmed
-        .strip_prefix("0x")
-        .or_else(|| trimmed.strip_prefix("0X"))
-    {
+    if let Some(hex_str) = trimmed.strip_prefix("0x").or_else(|| trimmed.strip_prefix("0X")) {
         let val = u32::from_str_radix(hex_str, 16)
             .map_err(|_| anyhow::anyhow!("invalid hex boma subtype `{trimmed}`"))?;
         return Ok(BomaSubtypeFilter::Exact(val));
@@ -568,9 +563,7 @@ fn parse_field_selector(raw: &str) -> Result<FieldSelector> {
     if let Some(sel) = parse_parent_boma_selector(trimmed)? {
         return Ok(sel);
     }
-    if let Some(hex_str) = trimmed
-        .strip_prefix("0x")
-        .or_else(|| trimmed.strip_prefix("0X"))
+    if let Some(hex_str) = trimmed.strip_prefix("0x").or_else(|| trimmed.strip_prefix("0X"))
         && let Ok(sub) = u32::from_str_radix(hex_str, 16)
     {
         return Ok(FieldSelector::BomaPayload {
@@ -834,15 +827,10 @@ impl EntityFilter {
 fn parse_formatted_int(formatted: &str) -> (Option<i128>, Option<u128>) {
     if let Some((dec_part, rest)) = formatted.split_once(" (0x") {
         let dec = dec_part.trim().parse::<i128>().ok();
-        let hex = rest
-            .strip_suffix(')')
-            .and_then(|h| u128::from_str_radix(h, 16).ok());
+        let hex = rest.strip_suffix(')').and_then(|h| u128::from_str_radix(h, 16).ok());
         return (dec, hex);
     }
-    if let Some(hex_part) = formatted
-        .strip_prefix("0x")
-        .or_else(|| formatted.strip_prefix("0X"))
-    {
+    if let Some(hex_part) = formatted.strip_prefix("0x").or_else(|| formatted.strip_prefix("0X")) {
         let val = u128::from_str_radix(hex_part, 16).ok();
         let dec = val.and_then(|v| i128::try_from(v).ok());
         return (dec, val);
@@ -858,10 +846,7 @@ fn matches_value_filter(formatted: &str, filter: &str) -> bool {
 
     let (fmt_dec, fmt_hex) = parse_formatted_int(formatted);
     if fmt_dec.is_some() || fmt_hex.is_some() {
-        if let Some(hex_str) = trimmed
-            .strip_prefix("0x")
-            .or_else(|| trimmed.strip_prefix("0X"))
-        {
+        if let Some(hex_str) = trimmed.strip_prefix("0x").or_else(|| trimmed.strip_prefix("0X")) {
             if let Ok(target) = u128::from_str_radix(hex_str, 16) {
                 if fmt_hex == Some(target) {
                     return true;
@@ -938,10 +923,7 @@ impl<'a> LibraryContextBuilder<'a> {
         for tracks in album_tracks.values_mut() {
             tracks.sort_by_key(|t| (t.disc_number, t.track_number));
         }
-        let artist_album_counts = artist_albums
-            .into_iter()
-            .map(|(k, v)| (k, v.len()))
-            .collect();
+        let artist_album_counts = artist_albums.into_iter().map(|(k, v)| (k, v.len())).collect();
 
         let mut album_playlist_only = HashMap::new();
         for hsma in &raw.sections {
@@ -981,11 +963,7 @@ impl<'a> LibraryContextBuilder<'a> {
     fn cap_tracks(&self, tracks: &[&Track]) -> (Vec<TrackRefSummary>, usize) {
         let total = tracks.len();
         let limit = self.tracks_limit.unwrap_or(total);
-        let sample = tracks
-            .iter()
-            .take(limit)
-            .map(|t| Self::track_summary(t))
-            .collect();
+        let sample = tracks.iter().take(limit).map(|t| Self::track_summary(t)).collect();
         let truncated = total.saturating_sub(limit);
         (sample, truncated)
     }
@@ -1294,8 +1272,7 @@ impl<'a> Collector<'a> {
     }
 
     fn entity_allowed(&self, entity: UnknownEntity) -> bool {
-        self.entity_filter
-            .is_none_or(|ef| ef.matches_entity(entity))
+        self.entity_filter.is_none_or(|ef| ef.matches_entity(entity))
     }
 
     fn get_or_insert_stat<'s>(
@@ -1507,9 +1484,7 @@ fn stats_matching_keys<'a>(
         FieldSelector::BareField { field } | FieldSelector::AnySectionField { field } => stats
             .iter()
             .filter_map(|(&s, fields)| {
-                fields
-                    .contains_key(field.as_str())
-                    .then_some((s, field.as_str()))
+                fields.contains_key(field.as_str()).then_some((s, field.as_str()))
             })
             .collect(),
         FieldSelector::SectionField { sections, field } => sections
@@ -1621,10 +1596,7 @@ fn validate_selector_matches(
         ZeroMode::IncludeAll,
         CollectMode::ProbeSelector,
     );
-    raw.visit_unknowns(
-        UnknownContext::for_section(UnknownSection::File),
-        &mut probe,
-    );
+    raw.visit_unknowns(UnknownContext::for_section(UnknownSection::File), &mut probe);
     check_selector_keys(selector, &probe.stats)
 }
 
@@ -1827,33 +1799,21 @@ fn resolve_query_zero_mode<'a>(
     selector: Option<&FieldSelector>,
 ) -> (ZeroMode, Option<&'a str>, String) {
     match value_filter {
-        Some(ValuePredicate::Exact(val)) => (
-            ZeroMode::IncludeAll,
-            Some(val.as_str()),
-            "include zeros (--value)".to_string(),
-        ),
-        Some(ValuePredicate::NonZero) => (
-            ZeroMode::ExcludeZero,
-            None,
-            "exclude zeros (--nonzero)".to_string(),
-        ),
-        Some(ValuePredicate::IncludeZero) => (
-            ZeroMode::IncludeAll,
-            None,
-            "include zeros (--include-zero)".to_string(),
-        ),
-        Some(ValuePredicate::OnlyZeros) => (
-            ZeroMode::OnlyZeros,
-            None,
-            "only zero occurrences (--only-zeros)".to_string(),
-        ),
+        Some(ValuePredicate::Exact(val)) => {
+            (ZeroMode::IncludeAll, Some(val.as_str()), "include zeros (--value)".to_string())
+        }
+        Some(ValuePredicate::NonZero) => {
+            (ZeroMode::ExcludeZero, None, "exclude zeros (--nonzero)".to_string())
+        }
+        Some(ValuePredicate::IncludeZero) => {
+            (ZeroMode::IncludeAll, None, "include zeros (--include-zero)".to_string())
+        }
+        Some(ValuePredicate::OnlyZeros) => {
+            (ZeroMode::OnlyZeros, None, "only zero occurrences (--only-zeros)".to_string())
+        }
         None => {
             if selector.is_some_and(FieldSelector::is_single_concrete_field) {
-                (
-                    ZeroMode::IncludeAll,
-                    None,
-                    "include zeros (single-field default)".to_string(),
-                )
+                (ZeroMode::IncludeAll, None, "include zeros (single-field default)".to_string())
             } else {
                 (
                     ZeroMode::ExcludeZero,
@@ -1886,10 +1846,7 @@ fn run_list_fields(
         ZeroMode::IncludeAll,
         CollectMode::ListFields,
     );
-    raw.visit_unknowns(
-        UnknownContext::for_section(UnknownSection::File),
-        &mut collector,
-    );
+    raw.visit_unknowns(UnknownContext::for_section(UnknownSection::File), &mut collector);
 
     if let Some(sel) = &selector {
         validate_selector_matches(raw, sel, &collector.stats, entity_filter.is_some())?;
@@ -1928,9 +1885,7 @@ fn run_occurrence_query(
         resolve_query_zero_mode(value_filter, selector.as_ref());
 
     let lib = Library::from(raw);
-    let entity_filter = entity
-        .map(|q| EntityFilter::from_query(q, &lib))
-        .transpose()?;
+    let entity_filter = entity.map(|q| EntityFilter::from_query(q, &lib)).transpose()?;
 
     let mut collector = Collector::new(
         selector.as_ref(),
@@ -1939,10 +1894,7 @@ fn run_occurrence_query(
         zero_mode,
         CollectMode::Query,
     );
-    raw.visit_unknowns(
-        UnknownContext::for_section(UnknownSection::File),
-        &mut collector,
-    );
+    raw.visit_unknowns(UnknownContext::for_section(UnknownSection::File), &mut collector);
 
     if let Some(sel) = &selector {
         validate_selector_matches(raw, sel, &collector.stats, entity_filter.is_some())?;
@@ -2307,10 +2259,7 @@ fn fmt_grouped_by_value(
                 bucket.value, zero_tag, bucket.count, bucket.shown
             )?;
             for ex in &bucket.examples {
-                let sub = ex
-                    .subcontext
-                    .as_deref()
-                    .map_or(String::new(), |s| format!(" [{s}]"));
+                let sub = ex.subcontext.as_deref().map_or(String::new(), |s| format!(" [{s}]"));
                 writeln!(f, "    - {}{sub}", ex.entity)?;
                 fmt_sample_tracks(f, &ex.entity)?;
             }
@@ -2330,10 +2279,7 @@ fn fmt_grouped_by_entity(
         writeln!(f, "{}", res.entity)?;
         fmt_sample_tracks(f, &res.entity)?;
         for hit in &res.fields {
-            let sub = hit
-                .subcontext
-                .as_deref()
-                .map_or(String::new(), |s| format!(" [{s}]"));
+            let sub = hit.subcontext.as_deref().map_or(String::new(), |s| format!(" [{s}]"));
             writeln!(
                 f,
                 "  {}.{} ({}){} = {}",
@@ -2353,10 +2299,7 @@ fn fmt_flat(
 ) -> fmt::Result {
     writeln!(f, "Matches: {shown} of {total_matches}:")?;
     for m in matches {
-        let sub = m
-            .subcontext
-            .as_deref()
-            .map_or(String::new(), |s| format!(" [{s}]"));
+        let sub = m.subcontext.as_deref().map_or(String::new(), |s| format!(" [{s}]"));
         writeln!(
             f,
             "  {}.{} ({}){} = {} | {}",
@@ -2770,10 +2713,7 @@ mod tests {
         assert!(err_ambig.contains("iAma.unk_24"));
 
         let unique_res = query_unknowns(&raw, &query_cmd(Some("unk_300"), None, None)).unwrap();
-        assert!(matches!(
-            unique_res.results,
-            QueryResults::GroupedByValue { .. }
-        ));
+        assert!(matches!(unique_res.results, QueryResults::GroupedByValue { .. }));
 
         assert!(
             query_unknowns(&raw, &query_cmd(Some("iama.nonexistent_field"), None, None)).is_err()
@@ -2847,10 +2787,8 @@ mod tests {
             panic!("expected Flat");
         };
         assert_eq!(matches.len(), 2);
-        let subcontexts: Vec<&str> = matches
-            .iter()
-            .filter_map(|m| m.subcontext.as_deref())
-            .collect();
+        let subcontexts: Vec<&str> =
+            matches.iter().filter_map(|m| m.subcontext.as_deref()).collect();
         assert!(
             subcontexts
                 .iter()
@@ -2870,11 +2808,9 @@ mod tests {
     #[test]
     fn playlist_ipfa_and_compact_ipfa_attribution() {
         let raw = build_synthetic_raw_library();
-        let ipfa_report = query_unknowns(
-            &raw,
-            &query_cmd(Some("PlaylistTrackItem.unk_28_40"), None, None),
-        )
-        .unwrap();
+        let ipfa_report =
+            query_unknowns(&raw, &query_cmd(Some("PlaylistTrackItem.unk_28_40"), None, None))
+                .unwrap();
         let QueryResults::GroupedByValue { fields, .. } = ipfa_report.results else {
             panic!("expected GroupedByValue");
         };
@@ -2916,11 +2852,7 @@ mod tests {
 
         let with_zero = query_unknowns(
             &raw,
-            &query_cmd(
-                None,
-                Some("album:Moving Pictures"),
-                Some(ValuePredicate::IncludeZero),
-            ),
+            &query_cmd(None, Some("album:Moving Pictures"), Some(ValuePredicate::IncludeZero)),
         )
         .unwrap();
         let QueryResults::GroupedByEntity { entities } = with_zero.results else {
@@ -2934,12 +2866,7 @@ mod tests {
         };
         assert_eq!(entities.len(), 1);
         assert!(matches!(entities[0].entity, EntityContext::Library { .. }));
-        assert!(
-            entities[0]
-                .fields
-                .iter()
-                .any(|f| f.section == "hfma(outer)")
-        );
+        assert!(entities[0].fields.iter().any(|f| f.section == "hfma(outer)"));
     }
 
     #[test]
@@ -2952,10 +2879,7 @@ mod tests {
             &query_cmd(Some("iama.unk_28"), None, Some(ValuePredicate::OnlyZeros)),
         )
         .unwrap();
-        assert_eq!(
-            single.zero_filter_mode,
-            "only zero occurrences (--only-zeros)"
-        );
+        assert_eq!(single.zero_filter_mode, "only zero occurrences (--only-zeros)");
         let QueryResults::GroupedByValue { fields, .. } = single.results else {
             panic!("expected GroupedByValue");
         };
@@ -2967,11 +2891,9 @@ mod tests {
 
         // Multi-field: includes both mixed (iama.unk_28: 1/3) and all-zero (iama.unk_44_64: 3/3),
         // excludes always-nonzero (iama.unk_24: 0/3).
-        let multi = query_unknowns(
-            &raw,
-            &query_cmd(Some("iama.*"), None, Some(ValuePredicate::OnlyZeros)),
-        )
-        .unwrap();
+        let multi =
+            query_unknowns(&raw, &query_cmd(Some("iama.*"), None, Some(ValuePredicate::OnlyZeros)))
+                .unwrap();
         let QueryResults::GroupedByValue { fields, .. } = multi.results else {
             panic!("expected GroupedByValue");
         };
@@ -2983,11 +2905,7 @@ mod tests {
         // Entity-only: only zero-valued fields on Moving Pictures (no absent 0-byte tails!).
         let ent = query_unknowns(
             &raw,
-            &query_cmd(
-                None,
-                Some("album:Moving Pictures"),
-                Some(ValuePredicate::OnlyZeros),
-            ),
+            &query_cmd(None, Some("album:Moving Pictures"), Some(ValuePredicate::OnlyZeros)),
         )
         .unwrap();
         let QueryResults::GroupedByEntity { entities } = ent.results else {
@@ -3004,11 +2922,9 @@ mod tests {
         let raw = build_synthetic_raw_library();
 
         // --list-fields --only-zeros with -f 'iama.*': ONLY 100% zero fields (excludes mixed unk_28!).
-        let list_zeros = query_unknowns(
-            &raw,
-            &list_cmd(Some("iama.*"), None, FieldListFilter::OnlyZeros),
-        )
-        .unwrap();
+        let list_zeros =
+            query_unknowns(&raw, &list_cmd(Some("iama.*"), None, FieldListFilter::OnlyZeros))
+                .unwrap();
         assert!(
             list_zeros
                 .to_string()
@@ -3024,11 +2940,9 @@ mod tests {
         assert!(!fields.iter().any(|f| f.field_name == "unk_tail"));
 
         // --list-fields --nonzero with -f 'iama.*': only fields with >= 1 non-zero value.
-        let list_nz = query_unknowns(
-            &raw,
-            &list_cmd(Some("iama.*"), None, FieldListFilter::NonZero),
-        )
-        .unwrap();
+        let list_nz =
+            query_unknowns(&raw, &list_cmd(Some("iama.*"), None, FieldListFilter::NonZero))
+                .unwrap();
         assert!(
             list_nz
                 .to_string()
@@ -3044,11 +2958,8 @@ mod tests {
 
         // --list-fields validates field typos!
         assert!(
-            query_unknowns(
-                &raw,
-                &list_cmd(Some("iama.typo_field"), None, FieldListFilter::All),
-            )
-            .is_err()
+            query_unknowns(&raw, &list_cmd(Some("iama.typo_field"), None, FieldListFilter::All),)
+                .is_err()
         );
     }
 
@@ -3058,11 +2969,9 @@ mod tests {
 
         // Absent 0-byte tails (TrackNumerics.unk_tail) do NOT appear in --list-fields,
         // yet direct query succeeds cleanly noting the empty 0-byte tail count.
-        let list_tn = query_unknowns(
-            &raw,
-            &list_cmd(Some("TrackNumerics.*"), None, FieldListFilter::All),
-        )
-        .unwrap();
+        let list_tn =
+            query_unknowns(&raw, &list_cmd(Some("TrackNumerics.*"), None, FieldListFilter::All))
+                .unwrap();
         let QueryResults::FieldList { fields } = list_tn.results else {
             panic!("expected FieldList");
         };
@@ -3079,20 +2988,12 @@ mod tests {
         };
         assert!(fields.is_empty());
         assert_eq!(empty_tail_instances, 2);
-        assert!(
-            empty_tail
-                .to_string()
-                .contains("2 empty 0-byte tail instance(s)")
-        );
+        assert!(empty_tail.to_string().contains("2 empty 0-byte tail instance(s)"));
 
         // Multi-field / entity `-v 0` is NOT silently vetoed by the multi-field zero default!
         let multi_v0 = query_unknowns(
             &raw,
-            &query_cmd(
-                Some("iama.*"),
-                None,
-                Some(ValuePredicate::Exact("0".into())),
-            ),
+            &query_cmd(Some("iama.*"), None, Some(ValuePredicate::Exact("0".into()))),
         )
         .unwrap();
         let QueryResults::GroupedByValue { fields, .. } = multi_v0.results else {
@@ -3101,11 +3002,9 @@ mod tests {
         assert!(fields.iter().any(|f| f.field_name == "unk_28"));
 
         // `-f boma` alias expands to all `*::boma` sections (not bare empty "boma").
-        let boma_alias = query_unknowns(
-            &raw,
-            &query_cmd(Some("boma"), None, Some(ValuePredicate::IncludeZero)),
-        )
-        .unwrap();
+        let boma_alias =
+            query_unknowns(&raw, &query_cmd(Some("boma"), None, Some(ValuePredicate::IncludeZero)))
+                .unwrap();
         let QueryResults::GroupedByValue { fields, .. } = boma_alias.results else {
             panic!("expected GroupedByValue");
         };
@@ -3125,11 +3024,7 @@ mod tests {
         let raw = build_synthetic_raw_library();
         let boma_res = query_unknowns(
             &raw,
-            &query_cmd(
-                Some("boma:0x004A"),
-                None,
-                Some(ValuePredicate::Exact("aa bb cc".into())),
-            ),
+            &query_cmd(Some("boma:0x004A"), None, Some(ValuePredicate::Exact("aa bb cc".into()))),
         )
         .unwrap();
         let QueryResults::GroupedByValue { fields, .. } = boma_res.results else {
@@ -3178,26 +3073,18 @@ mod tests {
     fn field_and_disjoint_or_missing_entity_returns_empty_not_error() {
         let raw = build_synthetic_raw_library();
 
-        let no_such_album = query_unknowns(
-            &raw,
-            &query_cmd(Some("iama.unk_28"), Some("ZZZ_NO_SUCH_ALBUM"), None),
-        )
-        .unwrap();
+        let no_such_album =
+            query_unknowns(&raw, &query_cmd(Some("iama.unk_28"), Some("ZZZ_NO_SUCH_ALBUM"), None))
+                .unwrap();
         let QueryResults::GroupedByValue { fields, .. } = &no_such_album.results else {
             panic!("expected GroupedByValue");
         };
         assert!(fields.is_empty());
-        assert!(
-            no_such_album
-                .to_string()
-                .contains("No matching occurrences")
-        );
+        assert!(no_such_album.to_string().contains("No matching occurrences"));
 
-        let disjoint_track = query_unknowns(
-            &raw,
-            &query_cmd(Some("iama.unk_28"), Some("track:Tom Sawyer"), None),
-        )
-        .unwrap();
+        let disjoint_track =
+            query_unknowns(&raw, &query_cmd(Some("iama.unk_28"), Some("track:Tom Sawyer"), None))
+                .unwrap();
         assert!(matches!(
             disjoint_track.results,
             QueryResults::GroupedByValue { ref fields, .. } if fields.is_empty()
@@ -3218,11 +3105,7 @@ mod tests {
 
         let iama_boma_all = query_unknowns(
             &raw,
-            &query_cmd(
-                Some("iama::boma.*"),
-                None,
-                Some(ValuePredicate::IncludeZero),
-            ),
+            &query_cmd(Some("iama::boma.*"), None, Some(ValuePredicate::IncludeZero)),
         )
         .unwrap();
         let QueryResults::GroupedByValue { fields, .. } = &iama_boma_all.results else {
@@ -3274,11 +3157,8 @@ mod tests {
                 .any(|f| f.section == "iama::boma" && f.field_name == "0x004A")
         );
 
-        let artist_res = query_unknowns(
-            &raw,
-            &query_cmd(Some("ArtistItemHeader.unk_24"), None, None),
-        )
-        .unwrap();
+        let artist_res =
+            query_unknowns(&raw, &query_cmd(Some("ArtistItemHeader.unk_24"), None, None)).unwrap();
         let artist_text = artist_res.to_string();
         assert!(artist_text.contains("[ArtistItemHeader, ArtistItem]"));
         assert!(artist_text.contains("Rush"));

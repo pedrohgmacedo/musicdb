@@ -44,13 +44,8 @@ fn test_snapshot_library_and_smart_playlists() {
         .playlist_by_name("TEST_SMART_FIELDS_2")
         .expect("TEST_SMART_FIELDS_2");
     assert!(f2.is_smart);
-    let fav_songs = lib
-        .playlist_by_name("Favourite Songs")
-        .expect("Favourite Songs");
-    assert_eq!(
-        fav_songs.system_kind,
-        DistinguishedPlaylistKind::FavoriteSongs
-    );
+    let fav_songs = lib.playlist_by_name("Favourite Songs").expect("Favourite Songs");
+    assert_eq!(fav_songs.system_kind, DistinguishedPlaylistKind::FavoriteSongs);
     assert_eq!(fav_songs.system_kind.raw(), 61);
     let hidden_cloud = lib
         .playlist_by_name("Hidden Cloud PlaylistOnly Tracks")
@@ -103,10 +98,7 @@ fn test_historical_bundles_and_sidecar_plists() {
         let h = &pl.header;
         if h.cloud_playlist_saga_id_1 != 0 {
             assert_eq!(h.is_cloud_synced, 1);
-            assert_eq!(
-                u64::from(h.cloud_playlist_saga_id_3),
-                h.cloud_playlist_saga_id_1
-            );
+            assert_eq!(u64::from(h.cloud_playlist_saga_id_3), h.cloud_playlist_saga_id_1);
             synced_playlists += 1;
         } else {
             assert_eq!(h.is_cloud_synced, 0);
@@ -126,9 +118,7 @@ fn test_historical_bundles_and_sidecar_plists() {
     assert!(songs_vp.visible_columns.contains(&"Title".to_string()));
     assert!(songs_vp.visible_columns.contains(&"Artist".to_string()));
 
-    let rush_studio = lib
-        .playlist_by_id("120CFE21FE026F37")
-        .expect("Rush: Studio playlist");
+    let rush_studio = lib.playlist_by_id("120CFE21FE026F37").expect("Rush: Studio playlist");
     let r_vp = rush_studio
         .view_preferences
         .as_ref()
@@ -240,10 +230,7 @@ fn assert_domain_local_video_fields(raw: &musicdb::RawLibraryFile) {
     let dom_vid = lib
         .track_by_id(0xAC4A_A560_6D9B_880Cu64)
         .expect("domain local 720p video track");
-    assert_eq!(
-        dom_vid.embedded_artwork,
-        Some(EmbeddedArtworkKind::VideoPosterFrame)
-    );
+    assert_eq!(dom_vid.embedded_artwork, Some(EmbeddedArtworkKind::VideoPosterFrame));
     assert!(!dom_vid.has_embedded_artwork());
     let dom_vi = dom_vid.video_info.as_ref().expect("domain video_info");
     assert_eq!((dom_vi.width, dom_vi.height), (1280, 720));
@@ -278,21 +265,9 @@ fn assert_raw_album_and_playlist_flag_invariants(raw: &musicdb::RawLibraryFile) 
 }
 
 fn assert_baseline_cloud_invariants(lib: &Library) {
-    let base_lyrics = lib
-        .tracks
-        .iter()
-        .filter(|t| t.cloud_lyrics.is_some())
-        .count();
-    let base_tokens = lib
-        .tracks
-        .iter()
-        .filter(|t| t.cloud_lyrics_token.is_some())
-        .count();
-    let base_pending = lib
-        .tracks
-        .iter()
-        .filter(|t| t.has_pending_cloud_lyrics)
-        .count();
+    let base_lyrics = lib.tracks.iter().filter(|t| t.cloud_lyrics.is_some()).count();
+    let base_tokens = lib.tracks.iter().filter(|t| t.cloud_lyrics_token.is_some()).count();
+    let base_pending = lib.tracks.iter().filter(|t| t.has_pending_cloud_lyrics).count();
     assert_eq!((base_lyrics, base_tokens, base_pending), (3369, 3378, 9));
     assert!(
         lib.tracks
@@ -339,14 +314,7 @@ fn test_2026_11_30_sign_out_and_in_invariants() {
     let raw_out = musicdb::RawLibraryFile::open(&out_p).expect("open 01_signed_out_state");
     assert_raw_album_and_playlist_flag_invariants(&raw_out);
     let lib_out = Library::from(&raw_out);
-    assert_eq!(
-        lib_out
-            .tracks
-            .iter()
-            .filter(|t| t.has_pending_cloud_lyrics)
-            .count(),
-        0
-    );
+    assert_eq!(lib_out.tracks.iter().filter(|t| t.has_pending_cloud_lyrics).count(), 0);
     assert!(
         lib_out
             .artists
@@ -363,14 +331,7 @@ fn test_2026_11_30_sign_out_and_in_invariants() {
     let raw_in = musicdb::RawLibraryFile::open(&in_p).expect("open 02_signed_back_in_synced");
     assert_raw_album_and_playlist_flag_invariants(&raw_in);
     let lib_in = Library::from(&raw_in);
-    assert_eq!(
-        lib_in
-            .tracks
-            .iter()
-            .filter(|t| t.has_pending_cloud_lyrics)
-            .count(),
-        3378
-    );
+    assert_eq!(lib_in.tracks.iter().filter(|t| t.has_pending_cloud_lyrics).count(), 3378);
     assert!(
         lib_in
             .artists
@@ -424,12 +385,7 @@ fn test_all_verified_corpus_musicdb_files_parse_and_roundtrip_losslessly() {
         let reserialized = parsed
             .to_raw_bytes()
             .unwrap_or_else(|e| panic!("serialize {}: {e}", path.display()));
-        assert_eq!(
-            reserialized,
-            raw_bytes,
-            "round-trip mismatch on {}",
-            path.display()
-        );
+        assert_eq!(reserialized, raw_bytes, "round-trip mismatch on {}", path.display());
     }
 }
 
@@ -476,11 +432,7 @@ fn assert_corpus_raw_preserved(
 ) {
     match (raw, enriched) {
         (serde_json::Value::Object(raw_map), serde_json::Value::Object(enr_map)) => {
-            assert_eq!(
-                raw_map.len(),
-                enr_map.len(),
-                "object key count changed at {path}"
-            );
+            assert_eq!(raw_map.len(), enr_map.len(), "object key count changed at {path}");
             for (k, raw_v) in raw_map {
                 let enr_v = enr_map.get(k).unwrap_or_else(|| {
                     panic!("enrichment dropped key `{k}` at {path}");
@@ -500,11 +452,7 @@ fn assert_corpus_raw_preserved(
             }
         }
         (serde_json::Value::Array(raw_arr), serde_json::Value::Array(enr_arr)) => {
-            assert_eq!(
-                raw_arr.len(),
-                enr_arr.len(),
-                "array length changed at {path}"
-            );
+            assert_eq!(raw_arr.len(), enr_arr.len(), "array length changed at {path}");
             for (idx, (rv, ev)) in raw_arr.iter().zip(enr_arr.iter()).enumerate() {
                 assert_corpus_raw_preserved(rv, ev, rule_fields, &format!("{path}[{idx}]"));
             }
@@ -551,10 +499,7 @@ fn test_representative_corpus_dump_raw_enrichment_scripts() {
     run_corpus_cmd_stdout(bin, &["dump-raw", "--symbols", "-o", sym_s]);
     run_corpus_cmd_stdout(bin, &["dump-raw", "--jq-enrichment-script", "-o", jq_s]);
     run_corpus_cmd_stdout(bin, &["dump-raw", "--python-enrichment-script", "-o", py_s]);
-    run_corpus_cmd_stdout(
-        bin,
-        &["dump-raw", path.to_str().unwrap(), "--compact", "-o", raw_s],
-    );
+    run_corpus_cmd_stdout(bin, &["dump-raw", path.to_str().unwrap(), "--compact", "-o", raw_s]);
 
     let sym_val: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&sym_file).unwrap()).unwrap();
@@ -575,8 +520,5 @@ fn test_representative_corpus_dump_raw_enrichment_scripts() {
     let py_val: serde_json::Value = serde_json::from_slice(&py_stdout).unwrap();
     assert_corpus_raw_preserved(&raw_val, &py_val, &rule_fields, "$");
     assert_eq!(py_val, jq_val, "jq and python corpus outputs diverged");
-    assert_eq!(
-        py_stdout, jq_stdout,
-        "jq and python corpus key order/formatting diverged"
-    );
+    assert_eq!(py_stdout, jq_stdout, "jq and python corpus key order/formatting diverged");
 }

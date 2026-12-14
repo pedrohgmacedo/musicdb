@@ -117,10 +117,7 @@ fn cli_query_unknowns_end_to_end() {
     assert_eq!(json_field["results"]["mode"], "GroupedByValue");
     assert_eq!(json_field["results"]["fields"][0]["section"], "iama");
     assert_eq!(json_field["results"]["fields"][0]["field_name"], "unk_28");
-    assert_eq!(
-        json_field["results"]["fields"][0]["buckets"][0]["value"],
-        "7 (0x00000007)"
-    );
+    assert_eq!(json_field["results"]["fields"][0]["buckets"][0]["value"], "7 (0x00000007)");
     assert_eq!(
         json_field["results"]["fields"][0]["buckets"][0]["examples"][0]["entity"]["title"],
         "Moving Pictures"
@@ -139,10 +136,7 @@ fn cli_query_unknowns_end_to_end() {
     );
     let json_entity: Value = serde_json::from_slice(&out_entity.stdout).unwrap();
     assert_eq!(json_entity["results"]["mode"], "GroupedByEntity");
-    assert_eq!(
-        json_entity["results"]["entities"][0]["entity"]["title"],
-        "Moving Pictures"
-    );
+    assert_eq!(json_entity["results"]["entities"][0]["entity"]["title"], "Moving Pictures");
 
     let out_list = Command::new(bin)
         .args(["query-unknowns"])
@@ -180,20 +174,15 @@ fn cli_query_unknowns_only_zeros_and_list_fields() {
         String::from_utf8_lossy(&out_only_zeros.stderr)
     );
     let json_zeros: Value = serde_json::from_slice(&out_only_zeros.stdout).unwrap();
-    assert_eq!(
-        json_zeros["zero_filter_mode"],
-        "only zero occurrences (--only-zeros)"
-    );
+    assert_eq!(json_zeros["zero_filter_mode"], "only zero occurrences (--only-zeros)");
     let zero_fields = json_zeros["results"]["fields"].as_array().unwrap();
     assert_ne!(zero_fields.len(), 0);
     assert!(zero_fields.iter().all(|f| f["section"] == "iama"));
-    assert!(zero_fields.iter().all(|f| {
-        f["buckets"]
-            .as_array()
-            .unwrap()
+    assert!(
+        zero_fields
             .iter()
-            .all(|b| b["is_zero"] == true)
-    }));
+            .all(|f| { f["buckets"].as_array().unwrap().iter().all(|b| b["is_zero"] == true) })
+    );
     assert!(!zero_fields.iter().any(|f| f["field_name"] == "unk_28"));
 
     let out_list_zeros = Command::new(bin)
@@ -208,10 +197,7 @@ fn cli_query_unknowns_only_zeros_and_list_fields() {
         String::from_utf8_lossy(&out_list_zeros.stderr)
     );
     let json_list_zeros: Value = serde_json::from_slice(&out_list_zeros.stdout).unwrap();
-    assert_eq!(
-        json_list_zeros["zero_filter_mode"],
-        "only all-zero fields (--only-zeros)"
-    );
+    assert_eq!(json_list_zeros["zero_filter_mode"], "only all-zero fields (--only-zeros)");
     let listed = json_list_zeros["results"]["fields"].as_array().unwrap();
     assert_ne!(listed.len(), 0);
     assert!(
@@ -226,8 +212,5 @@ fn cli_query_unknowns_only_zeros_and_list_fields() {
         .args(["--list-fields", "--flat"])
         .output()
         .unwrap();
-    assert!(
-        !out_conflict.status.success(),
-        "--list-fields --flat must fail"
-    );
+    assert!(!out_conflict.status.success(), "--list-fields --flat must fail");
 }

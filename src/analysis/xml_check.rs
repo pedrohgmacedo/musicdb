@@ -65,9 +65,7 @@ pub(crate) fn compare_with_itunes_xml(
         compare_xml_flags_and_misc(tdict, &mdb_track, &mut field_match_counts);
 
         for key in tdict.keys() {
-            unmapped_xml_keys_found_in_binary
-                .entry(key.clone())
-                .or_default();
+            unmapped_xml_keys_found_in_binary.entry(key.clone()).or_default();
         }
     }
 
@@ -102,39 +100,19 @@ fn compare_xml_strings(
         ("Name", "Name (title)", mdb_track.title.as_deref()),
         ("Artist", "Artist", mdb_track.artist.as_deref()),
         ("Album", "Album", mdb_track.album.as_deref()),
-        (
-            "Album Artist",
-            "Album Artist",
-            mdb_track.album_artist.as_deref(),
-        ),
+        ("Album Artist", "Album Artist", mdb_track.album_artist.as_deref()),
         ("Composer", "Composer", mdb_track.composer.as_deref()),
         ("Genre", "Genre", mdb_track.genre.as_deref()),
         ("Kind", "Kind", mdb_track.kind.as_deref()),
         ("Sort Name", "Sort Name", mdb_track.sort_title.as_deref()),
         ("Sort Album", "Sort Album", mdb_track.sort_album.as_deref()),
-        (
-            "Sort Artist",
-            "Sort Artist",
-            mdb_track.sort_artist.as_deref(),
-        ),
-        (
-            "Sort Album Artist",
-            "Sort Album Artist",
-            mdb_track.sort_album_artist.as_deref(),
-        ),
-        (
-            "Sort Composer",
-            "Sort Composer",
-            mdb_track.sort_composer.as_deref(),
-        ),
+        ("Sort Artist", "Sort Artist", mdb_track.sort_artist.as_deref()),
+        ("Sort Album Artist", "Sort Album Artist", mdb_track.sort_album_artist.as_deref()),
+        ("Sort Composer", "Sort Composer", mdb_track.sort_composer.as_deref()),
         ("Comments", "Comments", mdb_track.comments.as_deref()),
         ("Grouping", "Grouping", mdb_track.grouping.as_deref()),
         ("Work", "Work", mdb_track.work_name.as_deref()),
-        (
-            "Movement Name",
-            "Movement Name",
-            mdb_track.movement_name.as_deref(),
-        ),
+        ("Movement Name", "Movement Name", mdb_track.movement_name.as_deref()),
     ];
     for (xml_key, label, mdb_val) in fields {
         if let Some(val) = tdict.get(xml_key).and_then(PlistValue::as_string) {
@@ -150,11 +128,7 @@ fn compare_xml_numerics(
     counts: &mut BTreeMap<String, (usize, usize)>,
 ) {
     let opt_u32_fields: [(&str, &str, Option<u32>); 6] = [
-        (
-            "Total Time",
-            "Total Time (duration_ms)",
-            mdb_track.duration_ms,
-        ),
+        ("Total Time", "Total Time (duration_ms)", mdb_track.duration_ms),
         ("Size", "Size (file_size)", mdb_track.file_size),
         ("Bit Rate", "Bit Rate", mdb_track.bit_rate),
         ("Normalization", "Normalization", mdb_track.normalization),
@@ -166,10 +140,7 @@ fn compare_xml_numerics(
             record_match(counts, label, &u32::try_from(v).ok(), &mdb_val);
         }
     }
-    if let Some(v) = tdict
-        .get("Sample Rate")
-        .and_then(PlistValue::as_unsigned_integer)
-    {
+    if let Some(v) = tdict.get("Sample Rate").and_then(PlistValue::as_unsigned_integer) {
         record_match(
             counts,
             "Sample Rate",
@@ -184,11 +155,7 @@ fn compare_xml_numerics(
         ("Disc Number", "Disc Number", mdb_track.disc_number),
         ("Disc Count", "Disc Count", mdb_track.disc_total),
         ("BPM", "BPM", mdb_track.bpm),
-        (
-            "Movement Number",
-            "Movement Number",
-            mdb_track.movement_number,
-        ),
+        ("Movement Number", "Movement Number", mdb_track.movement_number),
         ("Movement Count", "Movement Count", mdb_track.movement_total),
     ];
     for (xml_key, label, mdb_val) in u16_fields {
@@ -207,23 +174,10 @@ fn compare_xml_special_numerics(
     counts: &mut BTreeMap<String, (usize, usize)>,
 ) {
     if let Some(v) = tdict.get("Year").and_then(PlistValue::as_unsigned_integer) {
-        record_match(
-            counts,
-            "Year",
-            &u32::try_from(v).ok(),
-            &Some(mdb_track.year),
-        );
+        record_match(counts, "Year", &u32::try_from(v).ok(), &Some(mdb_track.year));
     }
-    if let Some(v) = tdict
-        .get("Artwork Count")
-        .and_then(PlistValue::as_unsigned_integer)
-    {
-        record_match(
-            counts,
-            "Artwork Count",
-            &u16::try_from(v).ok(),
-            &mdb_track.artwork_count,
-        );
+    if let Some(v) = tdict.get("Artwork Count").and_then(PlistValue::as_unsigned_integer) {
+        record_match(counts, "Artwork Count", &u16::try_from(v).ok(), &mdb_track.artwork_count);
     }
     for (xml_key, mdb_val) in [
         ("File Folder Count", mdb_track.file_folder_count),
@@ -233,10 +187,7 @@ fn compare_xml_special_numerics(
             record_match(counts, xml_key, &u16::try_from(v).ok(), &mdb_val);
         }
     }
-    if let Some(v) = tdict
-        .get("Volume Adjustment")
-        .and_then(PlistValue::as_signed_integer)
-    {
+    if let Some(v) = tdict.get("Volume Adjustment").and_then(PlistValue::as_signed_integer) {
         record_match(
             counts,
             "Volume Adjustment",
@@ -244,36 +195,20 @@ fn compare_xml_special_numerics(
             &Some(mdb_track.volume_adjustment),
         );
     }
-    if let Some(v) = tdict
-        .get("File Type")
-        .and_then(PlistValue::as_unsigned_integer)
-    {
+    if let Some(v) = tdict.get("File Type").and_then(PlistValue::as_unsigned_integer) {
         let num_ft = itma.bomas.iter().find_map(|b| match &b.payload {
             BomaPayload::TrackNumerics(n) => Some(n.file_type_fourcc),
             _ => None,
         });
-        record_match(
-            counts,
-            "File Type (FourCC u32)",
-            &u32::try_from(v).ok(),
-            &num_ft,
-        );
+        record_match(counts, "File Type (FourCC u32)", &u32::try_from(v).ok(), &num_ft);
     }
-    if let Some(v) = tdict
-        .get("Play Date")
-        .and_then(PlistValue::as_unsigned_integer)
-    {
+    if let Some(v) = tdict.get("Play Date").and_then(PlistValue::as_unsigned_integer) {
         // In iTunes XML, "Play Date" is seconds since 1904-01-01 in local time.
         let ps_date = itma.bomas.iter().find_map(|b| match &b.payload {
             BomaPayload::TrackPlaysSkips(ps) => Some(ps.date_last_played.raw()),
             _ => None,
         });
-        record_match(
-            counts,
-            "Play Date (Apple local epoch)",
-            &u32::try_from(v).ok(),
-            &ps_date,
-        );
+        record_match(counts, "Play Date (Apple local epoch)", &u32::try_from(v).ok(), &ps_date);
     }
 }
 
@@ -292,11 +227,7 @@ fn compare_xml_flags_and_misc(
         ("Compilation", "Compilation", mdb_track.album_is_compilation),
         ("Purchased", "Purchased", mdb_track.purchased),
         ("Disabled", "Disabled", mdb_track.disabled),
-        (
-            "Skip When Shuffling",
-            "Skip When Shuffling",
-            mdb_track.skip_when_shuffling,
-        ),
+        ("Skip When Shuffling", "Skip When Shuffling", mdb_track.skip_when_shuffling),
     ];
     for (xml_key, label, mdb_val) in bool_fields {
         if let Some(v) = tdict.get(xml_key).and_then(PlistValue::as_boolean) {
@@ -304,19 +235,9 @@ fn compare_xml_flags_and_misc(
         }
     }
     if let Some(v) = tdict.get("Matched").and_then(PlistValue::as_boolean) {
-        record_match(
-            counts,
-            "Matched (iTunes Match)",
-            &Some(v),
-            &mdb_track.is_itunes_matched,
-        );
+        record_match(counts, "Matched (iTunes Match)", &Some(v), &mdb_track.is_itunes_matched);
     }
     if let Some(v) = tdict.get("Apple Music").and_then(PlistValue::as_boolean) {
-        record_match(
-            counts,
-            "Apple Music (catalog)",
-            &Some(v),
-            &mdb_track.is_apple_music_catalog,
-        );
+        record_match(counts, "Apple Music (catalog)", &Some(v), &mdb_track.is_apple_music_catalog);
     }
 }

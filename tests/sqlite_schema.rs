@@ -192,10 +192,7 @@ fn populated_rush_library() -> Library {
 }
 
 fn assert_row_matches_ddl<R: Serialize>(conn: &Connection, table: &str, row: &R) {
-    let ddl_cols: Vec<String> = query_table_info(conn, table)
-        .into_iter()
-        .map(|c| c.name)
-        .collect();
+    let ddl_cols: Vec<String> = query_table_info(conn, table).into_iter().map(|c| c.name).collect();
     assert!(!ddl_cols.is_empty(), "table `{table}` missing from DDL");
 
     let params = serde_rusqlite::to_params_named(row)
@@ -216,10 +213,7 @@ fn assert_row_matches_ddl<R: Serialize>(conn: &Connection, table: &str, row: &R)
         .unwrap_or_else(|| panic!("row for `{table}` must serialize as a JSON object"));
     let json_keys: HashSet<&str> = json_obj.keys().map(String::as_str).collect();
     let ddl_set: HashSet<&str> = ddl_cols.iter().map(String::as_str).collect();
-    assert_eq!(
-        ddl_set, json_keys,
-        "JSON key set mismatch against DDL for `{table}`"
-    );
+    assert_eq!(ddl_set, json_keys, "JSON key set mismatch against DDL for `{table}`");
 }
 
 fn assert_structural_invariants(
@@ -259,11 +253,7 @@ fn assert_structural_invariants(
 
     for view in views {
         let cols = query_table_info(conn, &view.name);
-        assert!(
-            !cols.is_empty(),
-            "view `{}` must expose at least one column",
-            view.name
-        );
+        assert!(!cols.is_empty(), "view `{}` must expose at least one column", view.name);
         let mut seen = HashSet::with_capacity(cols.len());
         for col in &cols {
             assert!(
@@ -322,38 +312,22 @@ fn sqlite_schema_ddl_matches_row_structs_and_invariants() {
 
     let export = rush.to_export().expect("build LibraryExport");
     assert_row_matches_ddl(&conn, "library_metadata", &export.library_metadata);
-    assert_row_matches_ddl(
-        &conn,
-        "songs_visible_columns",
-        &export.songs_visible_columns[0],
-    );
+    assert_row_matches_ddl(&conn, "songs_visible_columns", &export.songs_visible_columns[0]);
     assert_row_matches_ddl(&conn, "albums", &export.albums[0]);
     assert_row_matches_ddl(&conn, "artists", &export.artists[0]);
     assert_row_matches_ddl(&conn, "tracks", &export.tracks[0]);
     assert_row_matches_ddl(&conn, "track_extra_strings", &export.track_extra_strings[0]);
     assert_row_matches_ddl(&conn, "playlists", &export.playlists[0]);
     assert_row_matches_ddl(&conn, "playlist_items", &export.playlist_items[0]);
-    assert_row_matches_ddl(
-        &conn,
-        "playlist_visible_columns",
-        &export.playlist_visible_columns[0],
-    );
+    assert_row_matches_ddl(&conn, "playlist_visible_columns", &export.playlist_visible_columns[0]);
     assert_row_matches_ddl(
         &conn,
         "smart_playlist_rule_groups",
         &export.smart_playlist_rule_groups[0],
     );
-    assert_row_matches_ddl(
-        &conn,
-        "smart_playlist_rules",
-        &export.smart_playlist_rules[0],
-    );
+    assert_row_matches_ddl(&conn, "smart_playlist_rules", &export.smart_playlist_rules[0]);
     assert_row_matches_ddl(&conn, "social_profiles", &export.social_profiles[0]);
-    assert_row_matches_ddl(
-        &conn,
-        "pending_cloud_deletions",
-        &export.pending_cloud_deletions[0],
-    );
+    assert_row_matches_ddl(&conn, "pending_cloud_deletions", &export.pending_cloud_deletions[0]);
 }
 
 #[test]
@@ -367,9 +341,7 @@ fn sqlite_and_json_export_value_parity() {
     rush.export_json(&json_path).expect("export_json");
 
     let json_text = std::fs::read_to_string(&json_path).expect("read exported JSON");
-    let compact_text = rush
-        .to_export_json_compact()
-        .expect("to_export_json_compact");
+    let compact_text = rush.to_export_json_compact().expect("to_export_json_compact");
     assert!(!compact_text.contains('\n'));
 
     let root: Value = serde_json::from_str(&json_text).expect("parse exported JSON");
@@ -390,9 +362,7 @@ fn sqlite_and_json_export_value_parity() {
     let conn = Connection::open(&db_path).expect("open SQLite");
     for &table in EXPECTED_TABLES {
         let sqlite_count: i64 = conn
-            .query_row(&format!("SELECT COUNT(*) FROM \"{table}\""), [], |r| {
-                r.get(0)
-            })
+            .query_row(&format!("SELECT COUNT(*) FROM \"{table}\""), [], |r| r.get(0))
             .expect("count sqlite rows");
         let json_count = if table == "library_metadata" {
             1i64
@@ -409,10 +379,7 @@ fn sqlite_and_json_export_value_parity() {
             sqlite_count, json_count,
             "row count mismatch between SQLite and JSON for `{table}`"
         );
-        assert!(
-            sqlite_count > 0,
-            "synthetic Rush fixture must populate `{table}`"
-        );
+        assert!(sqlite_count > 0, "synthetic Rush fixture must populate `{table}`");
     }
 
     assert_eq!(obj["library_metadata"]["songs_view_as"], "songs");
@@ -420,13 +387,7 @@ fn sqlite_and_json_export_value_parity() {
     assert_eq!(obj["track_extra_strings"][0]["key"], "0x002B");
     assert_eq!(obj["track_extra_strings"][0]["value"], "2011 Remaster");
     assert_eq!(obj["playlist_visible_columns"][1]["column_name"], "Time");
-    assert_eq!(
-        obj["pending_cloud_deletions"][0]["kind"],
-        "FullLibraryDeletion"
-    );
+    assert_eq!(obj["pending_cloud_deletions"][0]["kind"], "FullLibraryDeletion");
     assert_eq!(obj["smart_playlist_rules"][0]["field"], "Artist");
-    assert_eq!(
-        obj["smart_playlist_rules"][0]["field_raw"],
-        SmartField::Artist.raw()
-    );
+    assert_eq!(obj["smart_playlist_rules"][0]["field_raw"], SmartField::Artist.raw());
 }

@@ -60,8 +60,7 @@ fn fmt_fourcc(v: u32) -> String {
 }
 
 fn step_db<'a>(map: &'a BTreeMap<&str, RawLibraryFile>, step: &str) -> Result<&'a RawLibraryFile> {
-    map.get(step)
-        .ok_or_else(|| anyhow!("missing step snapshot {step}"))
+    map.get(step).ok_or_else(|| anyhow!("missing step snapshot {step}"))
 }
 
 fn load_and_verify_roundtrip(path: &Path) -> Result<RawLibraryFile> {
@@ -334,9 +333,7 @@ fn load_and_print_trailers(campaign_dir: &Path) -> Result<(StepMap, StepMap)> {
 
     println!("=== 1. ROUND-TRIP VERIFICATION & TRAILER TIMELINE (ALL 12 STEPS) ===");
     for &step in STEPS {
-        let bundle = campaign_dir
-            .join(step)
-            .join("Apple Music Library.musiclibrary");
+        let bundle = campaign_dir.join(step).join("Apple Music Library.musiclibrary");
         let lib_raw = load_and_verify_roundtrip(&bundle.join("Library.musicdb"))?;
         let pref_raw = load_and_verify_roundtrip(&bundle.join("Library Preferences.musicdb"))?;
 
@@ -525,12 +522,7 @@ fn print_playlist_views_and_template(
             ) {
                 continue;
             }
-            println!(
-                "    boma 0x{:04X} ({}): {:?}",
-                b.subtype,
-                b.kind(),
-                b.decode_text()
-            );
+            println!("    boma 0x{:04X} ({}): {:?}", b.subtype, b.kind(), b.decode_text());
             if b.subtype == 0x00CD
                 && let BomaPayload::RawStringUtf8 { raw_bytes }
                 | BomaPayload::BinaryPlist { raw_bytes }
@@ -549,10 +541,7 @@ fn print_playlist_views_and_template(
         .collect();
     plist_paths.sort();
     for path in plist_paths {
-        let fname = path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or_default();
+        let fname = path.file_name().and_then(|s| s.to_str()).unwrap_or_default();
         let label = fname
             .strip_prefix("Playlist_")
             .and_then(|s| s.strip_suffix(".plist"))
@@ -582,10 +571,7 @@ fn print_mono_and_cnid_probe(
             continue;
         }
         let h = &t.header;
-        println!(
-            "\n--- Track: {title:?} (pid=0x{:016X}) ---",
-            h.track_persistent_id
-        );
+        println!("\n--- Track: {title:?} (pid=0x{:016X}) ---", h.track_persistent_id);
         println!(
             "  itma: cloud_status={} cloud_sync_state={} is_cloud_synced={} dl_status={} store_media_kind={} media_kind=0x{:X} purch_grp={} store_artist_id={} matched_id=0x{:016X} saga1=0x{:016X} saga=0x{:016X} acct={} art_src={} art_state={} audio_traits=0x{:02X}",
             h.cloud_status,
@@ -607,12 +593,7 @@ fn print_mono_and_cnid_probe(
         for b in &t.bomas {
             match &b.payload {
                 BomaPayload::TrackNumerics(n) => dump_numerics(n),
-                _ => println!(
-                    "    boma 0x{:04X} ({}): {:?}",
-                    b.subtype,
-                    b.kind(),
-                    b.decode_text()
-                ),
+                _ => println!("    boma 0x{:04X} ({}): {:?}", b.subtype, b.kind(), b.decode_text()),
             }
         }
         if let Some(dt) = domain_lib

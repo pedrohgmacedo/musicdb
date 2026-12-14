@@ -17,9 +17,7 @@ const SCHEMA_SQL: &str = include_str!("../docs/sqlite-schema.sql");
 const INDEXES_MARKER: &str = "\n-- Indexes";
 
 fn split_schema_sql() -> (&'static str, &'static str) {
-    SCHEMA_SQL
-        .split_once(INDEXES_MARKER)
-        .unwrap_or((SCHEMA_SQL, ""))
+    SCHEMA_SQL.split_once(INDEXES_MARKER).unwrap_or((SCHEMA_SQL, ""))
 }
 
 fn map_serde_rusqlite_err(err: serde_rusqlite::Error) -> MusicDbError {
@@ -51,14 +49,10 @@ fn insert_rows<R: Serialize>(tx: &Transaction<'_>, table: &str, rows: &[R]) -> R
     sql.push(')');
 
     let mut stmt = tx.prepare(&sql)?;
-    stmt.execute(rusqlite::params_from_iter(
-        first_named.iter().map(|(_, v)| v.as_ref()),
-    ))?;
+    stmt.execute(rusqlite::params_from_iter(first_named.iter().map(|(_, v)| v.as_ref())))?;
     for row in rest {
         let params = serde_rusqlite::to_params_named(row).map_err(map_serde_rusqlite_err)?;
-        stmt.execute(rusqlite::params_from_iter(
-            params.iter().map(|(_, v)| v.as_ref()),
-        ))?;
+        stmt.execute(rusqlite::params_from_iter(params.iter().map(|(_, v)| v.as_ref())))?;
     }
     Ok(())
 }
@@ -108,11 +102,7 @@ impl Library {
         conn.execute_batch(tables_sql)?;
 
         let tx = conn.transaction()?;
-        insert_rows(
-            &tx,
-            "library_metadata",
-            std::slice::from_ref(&export.library_metadata),
-        )?;
+        insert_rows(&tx, "library_metadata", std::slice::from_ref(&export.library_metadata))?;
         insert_rows(&tx, "songs_visible_columns", &export.songs_visible_columns)?;
         insert_rows(&tx, "albums", &export.albums)?;
         insert_rows(&tx, "artists", &export.artists)?;
@@ -120,23 +110,11 @@ impl Library {
         insert_rows(&tx, "track_extra_strings", &export.track_extra_strings)?;
         insert_rows(&tx, "playlists", &export.playlists)?;
         insert_rows(&tx, "playlist_items", &export.playlist_items)?;
-        insert_rows(
-            &tx,
-            "playlist_visible_columns",
-            &export.playlist_visible_columns,
-        )?;
-        insert_rows(
-            &tx,
-            "smart_playlist_rule_groups",
-            &export.smart_playlist_rule_groups,
-        )?;
+        insert_rows(&tx, "playlist_visible_columns", &export.playlist_visible_columns)?;
+        insert_rows(&tx, "smart_playlist_rule_groups", &export.smart_playlist_rule_groups)?;
         insert_rows(&tx, "smart_playlist_rules", &export.smart_playlist_rules)?;
         insert_rows(&tx, "social_profiles", &export.social_profiles)?;
-        insert_rows(
-            &tx,
-            "pending_cloud_deletions",
-            &export.pending_cloud_deletions,
-        )?;
+        insert_rows(&tx, "pending_cloud_deletions", &export.pending_cloud_deletions)?;
         tx.commit()?;
 
         if !indexes_and_views_sql.is_empty() {
@@ -491,10 +469,7 @@ mod tests {
             )
             .expect("query standardized track columns");
 
-        assert_eq!(
-            row.downloaded_raw,
-            i64::from(DownloadedStatus::DownloadedLocal.raw())
-        );
+        assert_eq!(row.downloaded_raw, i64::from(DownloadedStatus::DownloadedLocal.raw()));
         assert_eq!(row.downloaded_text, "DownloadedLocal");
         assert_eq!(row.cloud_raw, i64::from(CloudStatus::Matched.raw()));
         assert_eq!(row.cloud_text, "Matched");
@@ -502,10 +477,7 @@ mod tests {
         assert_eq!(row.advisory_text, "Clean");
         assert_eq!(row.media_raw, i64::from(MediaKind::Music.raw()));
         assert_eq!(row.media_text, "Music");
-        assert_eq!(
-            row.suggestion_raw,
-            i64::from(SuggestionFlag::Favorite.raw())
-        );
+        assert_eq!(row.suggestion_raw, i64::from(SuggestionFlag::Favorite.raw()));
         assert_eq!(row.suggestion_text, "Favorite");
         assert_eq!(row.suggestion_local, 1);
         assert!((row.sample_rate - 44_100.0).abs() < f64::EPSILON);
@@ -525,11 +497,9 @@ mod tests {
         assert_eq!((vid_w, eq_raw), (None, None));
 
         let extra: (String, String, String) = conn
-            .query_row(
-                "SELECT track_persistent_id, key, value FROM track_extra_strings",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
+            .query_row("SELECT track_persistent_id, key, value FROM track_extra_strings", [], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
             .expect("query track_extra_strings");
         assert_eq!(
             extra,
@@ -771,28 +741,21 @@ mod tests {
             .expect("query songs_visible_columns")
             .collect::<std::result::Result<Vec<_>, _>>()
             .expect("collect songs_visible_columns");
-        assert_eq!(
-            songs_cols,
-            vec![(0, "Title".to_owned()), (1, "Artist".to_owned())]
-        );
+        assert_eq!(songs_cols, vec![(0, "Title".to_owned()), (1, "Artist".to_owned())]);
     }
 
     fn assert_album_and_artist_columns(conn: &Connection) {
         let album_sf: (i64, String) = conn
-            .query_row(
-                "SELECT suggestion_flag_raw, suggestion_flag FROM albums",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
+            .query_row("SELECT suggestion_flag_raw, suggestion_flag FROM albums", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
             .expect("query album suggestion_flag");
         assert_eq!(album_sf, (2, "Favorite".to_owned()));
 
         let artist_sf: (i64, String) = conn
-            .query_row(
-                "SELECT suggestion_flag_raw, suggestion_flag FROM artists",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
+            .query_row("SELECT suggestion_flag_raw, suggestion_flag FROM artists", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
             .expect("query artist suggestion_flag");
         assert_eq!(artist_sf, (3, "SuggestLess".to_owned()));
 
@@ -1129,19 +1092,14 @@ mod tests {
         };
 
         let mut children: Vec<(i64, SmartRuleNode)> = Vec::new();
-        for child_g in groups
-            .iter()
-            .filter(|row| row.parent_group_id == Some(group_id))
-        {
+        for child_g in groups.iter().filter(|row| row.parent_group_id == Some(group_id)) {
             let sub =
                 reconstruct_smart_rule_group(groups, rules, child_g.group_id, expected_depth + 1);
             children.push((child_g.position, SmartRuleNode::Group(sub)));
         }
         for cond_row in rules.iter().filter(|row| row.group_id == group_id) {
-            children.push((
-                cond_row.position,
-                SmartRuleNode::Condition(cond_row.condition.clone()),
-            ));
+            children
+                .push((cond_row.position, SmartRuleNode::Condition(cond_row.condition.clone())));
         }
         children.sort_by_key(|(pos, _)| *pos);
         for (expected_pos, (actual_pos, _)) in children.iter().enumerate() {
@@ -1377,10 +1335,7 @@ mod tests {
 
         for (pid, name, expected) in &cases {
             let reconstructed = load_smart_rule_tree(&conn, &pid.to_string());
-            assert_eq!(
-                &reconstructed, expected,
-                "smart rule tree mismatch for playlist {name}"
-            );
+            assert_eq!(&reconstructed, expected, "smart rule tree mismatch for playlist {name}");
         }
     }
 }

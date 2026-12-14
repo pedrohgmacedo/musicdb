@@ -192,9 +192,7 @@ impl VisitUnknowns for AlbumItem {
     fn visit_unknowns<V: UnknownVisitor>(&self, ctx: UnknownContext, visitor: &mut V) {
         let item_ctx = ctx
             .with_section(UnknownSection::AlbumItem)
-            .with_entity(UnknownEntity::Album(PersistentId(
-                self.header.album_persistent_id,
-            )))
+            .with_entity(UnknownEntity::Album(PersistentId(self.header.album_persistent_id)))
             .with_subcontext(None);
         self.header.visit_unknowns(item_ctx, visitor);
         visit_bomas(&self.bomas, UnknownSection::IamaBoma, item_ctx, visitor);

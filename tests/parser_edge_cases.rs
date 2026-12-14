@@ -145,9 +145,7 @@ fn test_deeply_nested_slst_and_trailing_ipfa_roundtrip_without_overflow() {
             .expect("parse trailing-byte ipfa/IPfa boma");
         assert!(matches!(parsed_boma.payload, BomaPayload::Unknown { .. }));
         let mut out = Vec::new();
-        parsed_boma
-            .write_le(&mut Cursor::new(&mut out))
-            .expect("write boma");
+        parsed_boma.write_le(&mut Cursor::new(&mut out)).expect("write boma");
         assert_eq!(out, boma_bytes);
     }
 
@@ -275,10 +273,7 @@ fn test_truncated_known_hsma_child_and_malformed_slst_return_err() {
         ok_hsma[172..176].copy_from_slice(&subtype.to_le_bytes());
         ok_hsma[216..228].copy_from_slice(b"RUSH21121976");
         let parsed = RawLibraryFile::from_raw_bytes(&ok_hsma).expect("parse trailer/unknown hsma");
-        assert!(matches!(
-            parsed.sections[0].child,
-            musicdb::sections::HsmaChild::Unknown { .. }
-        ));
+        assert!(matches!(parsed.sections[0].child, musicdb::sections::HsmaChild::Unknown { .. }));
         assert_eq!(parsed.to_raw_bytes().unwrap(), ok_hsma);
     }
 

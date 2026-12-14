@@ -122,11 +122,8 @@ impl TrackerSet {
             existing
         } else {
             let i = self.trackers.len();
-            self.trackers.push(FieldTracker::new(
-                sec.to_string(),
-                name.to_string(),
-                make_off(),
-            ));
+            self.trackers
+                .push(FieldTracker::new(sec.to_string(), name.to_string(), make_off()));
             self.map
                 .entry(sec.to_string())
                 .or_default()
@@ -233,9 +230,8 @@ impl UnknownsCollector {
             if let BomaPayload::PlaylistItem(ipfa) = &boma.payload {
                 self.last_ipfa_gc = Some(ipfa.global_counter);
                 self.total_ipfa_items += 1;
-                if let Some(&itma_gc) = self
-                    .track_short_id_by_persistent_id
-                    .get(&ipfa.track_persistent_id)
+                if let Some(&itma_gc) =
+                    self.track_short_id_by_persistent_id.get(&ipfa.track_persistent_id)
                 {
                     self.matched_track_persistent_id += 1;
                     if ipfa.container_item_id == itma_gc {
@@ -287,10 +283,7 @@ impl UnknownsCollector {
 /// and verifies structural invariants (such as `ipfa` offset 40 == `itma` `global_counter`).
 pub(crate) fn analyze_unknowns(raw: &RawLibraryFile) -> UnknownsReport {
     let mut collector = UnknownsCollector::default();
-    raw.visit_unknowns(
-        UnknownContext::for_section(UnknownSection::File),
-        &mut collector.trackers,
-    );
+    raw.visit_unknowns(UnknownContext::for_section(UnknownSection::File), &mut collector.trackers);
     collector.index_tracks(raw);
 
     for hsma in &raw.sections {
@@ -568,12 +561,7 @@ mod tests {
             );
         }
 
-        assert_eq!(
-            report
-                .unknown_boma_subtypes
-                .get("plma::0x01F6 (unknown_hex_1f6)"),
-            Some(&1)
-        );
+        assert_eq!(report.unknown_boma_subtypes.get("plma::0x01F6 (unknown_hex_1f6)"), Some(&1));
         assert_eq!(
             report
                 .unknown_boma_subtypes

@@ -401,9 +401,7 @@ fn cli_export_json_and_sqlite_end_to_end() {
     let sqlite_path = dir.path().join("rush.sqlite");
     run_musicdb(&["export-sqlite", db_str, sqlite_path.to_str().unwrap()]);
     let conn = rusqlite::Connection::open(&sqlite_path).unwrap();
-    let user_version: i32 = conn
-        .query_row("PRAGMA user_version", [], |r| r.get(0))
-        .unwrap();
+    let user_version: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
     assert_eq!(user_version, musicdb::EXPORT_SCHEMA_VERSION);
     let track_count: i64 = conn
         .query_row("SELECT COUNT(*) FROM tracks", [], |r| r.get(0))
@@ -412,11 +410,9 @@ fn cli_export_json_and_sqlite_end_to_end() {
         .query_row("SELECT COUNT(*) FROM playlist_items", [], |r| r.get(0))
         .unwrap();
     let first_title: String = conn
-        .query_row(
-            "SELECT title FROM tracks WHERE persistent_id = '2112000000000010'",
-            [],
-            |r| r.get(0),
-        )
+        .query_row("SELECT title FROM tracks WHERE persistent_id = '2112000000000010'", [], |r| {
+            r.get(0)
+        })
         .unwrap();
     assert_eq!(track_count, 2);
     assert_eq!(playlist_item_count, 2);
@@ -432,18 +428,12 @@ fn cli_export_json_and_sqlite_end_to_end() {
             .is_some_and(|s| s.len() == 64)
     );
     let roundtripped = musicdb::RawLibraryFile::from_json_str(&dump_text).unwrap();
-    assert_eq!(
-        roundtripped.to_raw_bytes().unwrap(),
-        load_raw_musicdb(&db_path).unwrap()
-    );
+    assert_eq!(roundtripped.to_raw_bytes().unwrap(), load_raw_musicdb(&db_path).unwrap());
 
     let dump_compact = run_musicdb(&["dump-raw", db_str, "--compact"]);
     let dump_compact_text = String::from_utf8(dump_compact.stdout).unwrap();
     assert_eq!(dump_compact_text.lines().count(), 1);
-    assert_eq!(
-        serde_json::from_str::<Value>(&dump_compact_text).unwrap(),
-        dump_val
-    );
+    assert_eq!(serde_json::from_str::<Value>(&dump_compact_text).unwrap(), dump_val);
 
     let raw_json_file = dir.path().join("rush_raw.json");
     run_musicdb(&["dump-raw", db_str, "-o", raw_json_file.to_str().unwrap()]);
@@ -465,11 +455,7 @@ fn assert_non_destructive_enrichment(
 ) {
     match (raw, enriched) {
         (Value::Object(raw_map), Value::Object(enr_map)) => {
-            assert_eq!(
-                raw_map.len(),
-                enr_map.len(),
-                "object key count changed at {path}"
-            );
+            assert_eq!(raw_map.len(), enr_map.len(), "object key count changed at {path}");
             for (k, raw_v) in raw_map {
                 let enr_v = enr_map
                     .get(k)
@@ -494,11 +480,7 @@ fn assert_non_destructive_enrichment(
             }
         }
         (Value::Array(raw_arr), Value::Array(enr_arr)) => {
-            assert_eq!(
-                raw_arr.len(),
-                enr_arr.len(),
-                "array length changed at {path}"
-            );
+            assert_eq!(raw_arr.len(), enr_arr.len(), "array length changed at {path}");
             for (idx, (rv, ev)) in raw_arr.iter().zip(enr_arr.iter()).enumerate() {
                 assert_non_destructive_enrichment(rv, ev, rule_fields, &format!("{path}[{idx}]"));
             }
@@ -600,10 +582,7 @@ fn run_enrichment_smoke_checks(
         assert_enriched_rush_assertions(&py_val);
         if let Some((jq_text, jq_val)) = jq_enriched {
             assert_eq!(py_val, jq_val, "jq and python enrichment outputs diverged");
-            assert_eq!(
-                py_text, jq_text,
-                "jq and python key ordering/formatting diverged"
-            );
+            assert_eq!(py_text, jq_text, "jq and python key ordering/formatting diverged");
         }
 
         // Refuses to overwrite the input file in place
@@ -640,13 +619,7 @@ fn cli_dump_raw_symbols_and_enrichment_scripts_end_to_end() {
         .collect();
 
     let sym_compact = run_musicdb(&["dump-raw", "--symbols", "--compact"]);
-    assert_eq!(
-        String::from_utf8(sym_compact.stdout)
-            .unwrap()
-            .lines()
-            .count(),
-        1
-    );
+    assert_eq!(String::from_utf8(sym_compact.stdout).unwrap().lines().count(), 1);
 
     let sym_file = dir.path().join("symbols.json");
     run_musicdb(&["dump-raw", "--symbols", "-o", sym_file.to_str().unwrap()]);
@@ -657,15 +630,9 @@ fn cli_dump_raw_symbols_and_enrichment_scripts_end_to_end() {
 
     // Verify embedded scripts match checked-in docs/ files byte-for-byte
     let jq_out = run_musicdb(&["dump-raw", "--jq-enrichment-script"]);
-    assert_eq!(
-        String::from_utf8(jq_out.stdout).unwrap(),
-        include_str!("../docs/enrich-raw.jq")
-    );
+    assert_eq!(String::from_utf8(jq_out.stdout).unwrap(), include_str!("../docs/enrich-raw.jq"));
     let py_out = run_musicdb(&["dump-raw", "--python-enrichment-script"]);
-    assert_eq!(
-        String::from_utf8(py_out.stdout).unwrap(),
-        include_str!("../docs/enrich-raw.py")
-    );
+    assert_eq!(String::from_utf8(py_out.stdout).unwrap(), include_str!("../docs/enrich-raw.py"));
 
     let raw_file = dir.path().join("rush_raw.json");
     run_musicdb(&[
@@ -729,13 +696,7 @@ fn cli_query_track_and_query_playlist_end_to_end() {
     let by_sub = run_musicdb(&["query-playlist", db_str, "studio", "--json"]);
     let by_sub_json: Value = serde_json::from_slice(&by_sub.stdout).unwrap();
     assert_eq!(by_sub_json["name"], "Rush: Studio");
-    assert_eq!(
-        by_sub_json["track_persistent_ids"]
-            .as_array()
-            .unwrap()
-            .len(),
-        2
-    );
+    assert_eq!(by_sub_json["track_persistent_ids"].as_array().unwrap().len(), 2);
 }
 
 #[test]
@@ -771,12 +732,7 @@ fn cli_diff_and_unknowns_end_to_end() {
     assert_eq!(diff_json["tracks_in_b"], 3);
     assert_eq!(diff_json["common_tracks"], 2);
     assert_eq!(diff_json["added_tracks"].as_array().unwrap().len(), 1);
-    assert!(
-        diff_json["added_tracks"][0]
-            .as_str()
-            .unwrap()
-            .contains("YYZ")
-    );
+    assert!(diff_json["added_tracks"][0].as_str().unwrap().contains("YYZ"));
     assert_eq!(diff_json["sample_track_diffs"].as_array().unwrap().len(), 1);
 
     // `musicdb unknowns --json`
@@ -790,10 +746,7 @@ fn cli_diff_and_unknowns_end_to_end() {
 fn cli_version_matches_cargo_pkg_version() {
     let out = run_musicdb(&["--version"]);
     let stdout = String::from_utf8(out.stdout).unwrap();
-    assert_eq!(
-        stdout.trim(),
-        format!("musicdb {}", env!("CARGO_PKG_VERSION"))
-    );
+    assert_eq!(stdout.trim(), format!("musicdb {}", env!("CARGO_PKG_VERSION")));
 }
 
 fn run_musicdb_raw(args: &[&str]) -> std::process::Output {
@@ -810,14 +763,8 @@ fn cli_plist_reads_xml_and_binary_plists() {
     let bin_path = dir.path().join("Songs.plist");
 
     let mut dict = plist::Dictionary::new();
-    dict.insert(
-        "FavoriteBand".to_string(),
-        plist::Value::String("Rush".to_string()),
-    );
-    dict.insert(
-        "AlbumYear".to_string(),
-        plist::Value::Integer(1981u64.into()),
-    );
+    dict.insert("FavoriteBand".to_string(), plist::Value::String("Rush".to_string()));
+    dict.insert("AlbumYear".to_string(), plist::Value::Integer(1981u64.into()));
     let val = plist::Value::Dictionary(dict);
     val.to_file_xml(&xml_path).unwrap();
     val.to_file_binary(&bin_path).unwrap();
@@ -876,14 +823,8 @@ fn cli_xml_check_matches_synthetic_rush_library() {
         xml_path.to_str().unwrap(),
     ]);
     let text = String::from_utf8(text_out.stdout).unwrap();
-    assert!(
-        text.contains("Tracks in XML             : 2"),
-        "text={text}"
-    );
-    assert!(
-        text.contains("Matched by Persistent ID  : 2"),
-        "text={text}"
-    );
+    assert!(text.contains("Tracks in XML             : 2"), "text={text}");
+    assert!(text.contains("Matched by Persistent ID  : 2"), "text={text}");
 
     let json_out = run_musicdb(&[
         "xml-check",
@@ -895,18 +836,9 @@ fn cli_xml_check_matches_synthetic_rush_library() {
     assert_eq!(json["xml_track_count"], 2);
     assert_eq!(json["musicdb_track_count"], 2);
     assert_eq!(json["matched_by_persistent_id"], 2);
-    assert_eq!(
-        json["field_match_counts"]["Name (title)"],
-        serde_json::json!([2, 2])
-    );
-    assert_eq!(
-        json["field_match_counts"]["Artist"],
-        serde_json::json!([2, 2])
-    );
-    assert_eq!(
-        json["field_match_counts"]["Album"],
-        serde_json::json!([2, 2])
-    );
+    assert_eq!(json["field_match_counts"]["Name (title)"], serde_json::json!([2, 2]));
+    assert_eq!(json["field_match_counts"]["Artist"], serde_json::json!([2, 2]));
+    assert_eq!(json["field_match_counts"]["Album"], serde_json::json!([2, 2]));
 }
 
 #[test]
@@ -933,15 +865,9 @@ fn cli_malformed_and_missing_inputs_return_nonzero_without_panicking() {
         vec!["xml-check", bad_db_s, bad_plist_s],
     ] {
         let out = run_musicdb_raw(&args);
-        assert!(
-            !out.status.success(),
-            "expected failure for args {args:?}, got success"
-        );
+        assert!(!out.status.success(), "expected failure for args {args:?}, got success");
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(!stderr.trim().is_empty(), "empty stderr for args {args:?}");
-        assert!(
-            !stderr.contains("panicked at"),
-            "CLI panicked for args {args:?}: {stderr}"
-        );
+        assert!(!stderr.contains("panicked at"), "CLI panicked for args {args:?}: {stderr}");
     }
 }

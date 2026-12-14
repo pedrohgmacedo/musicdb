@@ -65,16 +65,11 @@ fn build_slst_rule_bytes(
 fn slst_tree_strategy() -> impl Strategy<Value = Vec<u8>> {
     let leaf_rule = prop_oneof![
         // 68-byte numeric/date/enum rule arguments
-        (
-            1u32..500,
-            any::<u32>(),
-            any::<u32>(),
-            any::<u32>(),
-            vec(any::<u8>(), 68..=68),
-        )
-            .prop_map(|(field_id, cmp, u44, u48, args)| {
+        (1u32..500, any::<u32>(), any::<u32>(), any::<u32>(), vec(any::<u8>(), 68..=68),).prop_map(
+            |(field_id, cmp, u44, u48, args)| {
                 build_slst_rule_bytes(field_id, cmp | 0x0200_0000, 0, u44, u48, &args)
-            }),
+            }
+        ),
         // UTF-16BE string rule (including arbitrary Unicode)
         (
             prop_oneof![Just(0x02u32), Just(0x03u32), Just(0x04u32), Just(0x08u32)],

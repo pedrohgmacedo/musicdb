@@ -126,11 +126,7 @@ impl BomaStringSection {
 
 impl VisitUnknowns for BomaStringSection {
     fn visit_unknowns<V: UnknownVisitor>(&self, ctx: UnknownContext, visitor: &mut V) {
-        visit_unknowns!(
-            visitor,
-            ctx.with_section(UnknownSection::BomaString),
-            [(self.unk_12, 12)]
-        );
+        visit_unknowns!(visitor, ctx.with_section(UnknownSection::BomaString), [(self.unk_12, 12)]);
     }
 }
 
@@ -706,9 +702,7 @@ fn parse_book_components(payload: &[u8]) -> (Option<String>, Vec<String>) {
     {
         visited_tocs.push(toc_rel);
         let (Some(toc_magic), Some(next_toc_rel), Some(entry_count)) = (
-            toc_rel
-                .checked_add(4)
-                .and_then(|o| read_u32_le(data_section, o)),
+            toc_rel.checked_add(4).and_then(|o| read_u32_le(data_section, o)),
             toc_rel
                 .checked_add(12)
                 .and_then(|o| read_u32_le(data_section, o))
@@ -736,12 +730,7 @@ fn parse_book_components(payload: &[u8]) -> (Option<String>, Vec<String>) {
             break;
         };
 
-        parse_book_toc_entries(
-            data_section,
-            entries_slice,
-            &mut path_parts,
-            &mut components,
-        );
+        parse_book_toc_entries(data_section, entries_slice, &mut path_parts, &mut components);
         toc_rel = next_toc_rel;
     }
 
@@ -959,9 +948,7 @@ fn parse_boma_string_header(bytes: &[u8], payload_len: usize) -> Option<(u32, u3
     let parent_subtype_counter = read_u32_le(bytes, 8)?;
     let unk_12 = read_u32_le(bytes, 12)?;
     if (encoding == 2 || (encoding == 1 && string_byte_len.is_multiple_of(2)))
-        && usize::try_from(string_byte_len)
-            .ok()
-            .and_then(|n| n.checked_add(16))
+        && usize::try_from(string_byte_len).ok().and_then(|n| n.checked_add(16))
             == Some(payload_len)
     {
         Some((encoding, string_byte_len, parent_subtype_counter, unk_12))
@@ -1129,10 +1116,7 @@ fn decode_utf16le(bytes: &[u8]) -> String {
     let chunks = bytes.as_chunks::<2>().0;
     let mut out = String::with_capacity(chunks.len());
     // Fast path for ASCII UTF-16LE prefixes (covers the vast majority of music metadata tags).
-    let ascii_prefix = chunks
-        .iter()
-        .take_while(|&&[lo, hi]| hi == 0 && lo < 0x80)
-        .count();
+    let ascii_prefix = chunks.iter().take_while(|&&[lo, hi]| hi == 0 && lo < 0x80).count();
     for &[lo, _] in chunks.get(..ascii_prefix).unwrap_or(&[]) {
         out.push(char::from(lo));
     }
@@ -1197,10 +1181,7 @@ mod tests {
             |s: &str| -> Vec<u8> { s.encode_utf16().flat_map(u16::to_le_bytes).collect() };
 
         assert_eq!(decode_utf16le(&[]), "");
-        assert_eq!(
-            decode_utf16le(&to_utf16le("Moving Pictures")),
-            "Moving Pictures"
-        );
+        assert_eq!(decode_utf16le(&to_utf16le("Moving Pictures")), "Moving Pictures");
         assert_eq!(
             decode_utf16le(&to_utf16le("La Villa Strangiato — Rush 🎸")),
             "La Villa Strangiato — Rush 🎸"
@@ -1258,10 +1239,7 @@ mod tests {
             b"<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict/></plist>";
         let raw_xml = wrap_boma(0x0036, xml);
         let parsed_xml = BomaSection::read_le(&mut Cursor::new(&raw_xml)).expect("parse xml boma");
-        assert!(matches!(
-            parsed_xml.payload,
-            BomaPayload::RawStringUtf8 { .. }
-        ));
+        assert!(matches!(parsed_xml.payload, BomaPayload::RawStringUtf8 { .. }));
     }
 
     #[test]
@@ -1484,10 +1462,7 @@ mod tests {
             string_byte_len: 10,
             parent_subtype_counter: 1,
             unk_12: Unknown::new(0),
-            raw_string_bytes: "Limelight"
-                .encode_utf16()
-                .flat_map(u16::to_le_bytes)
-                .collect(),
+            raw_string_bytes: "Limelight".encode_utf16().flat_map(u16::to_le_bytes).collect(),
         };
         assert_eq!(s.decode_text(), "Limelight");
         s.raw_string_bytes = "YYZ".encode_utf16().flat_map(u16::to_le_bytes).collect();
@@ -1502,10 +1477,7 @@ mod tests {
         assert_eq!(utf8.into_decoded_text().as_deref(), Some("Red Barchetta"));
 
         let utf16 = BomaPayload::RawStringUtf16Le {
-            raw_bytes: "Subdivisions"
-                .encode_utf16()
-                .flat_map(u16::to_le_bytes)
-                .collect(),
+            raw_bytes: "Subdivisions".encode_utf16().flat_map(u16::to_le_bytes).collect(),
         };
         assert_eq!(utf16.decode_text().as_deref(), Some("Subdivisions"));
         assert_eq!(utf16.into_decoded_text().as_deref(), Some("Subdivisions"));
@@ -1517,14 +1489,8 @@ mod tests {
         assert_eq!(boma_subtype_name(0x0013), "extended_text_13");
         assert_eq!(BomaSubtype::from(0x0010), BomaSubtype::ExtendedText10);
         assert_eq!(BomaSubtype::from(0x0013), BomaSubtype::ExtendedText13);
-        assert_eq!(
-            BomaSubtype::ExtendedText10.payload_kind(),
-            BomaPayloadKind::StringSection
-        );
-        assert_eq!(
-            BomaSubtype::ExtendedText13.payload_kind(),
-            BomaPayloadKind::StringSection
-        );
+        assert_eq!(BomaSubtype::ExtendedText10.payload_kind(), BomaPayloadKind::StringSection);
+        assert_eq!(BomaSubtype::ExtendedText13.payload_kind(), BomaPayloadKind::StringSection);
     }
 
     fn assert_boma_subtype_case(

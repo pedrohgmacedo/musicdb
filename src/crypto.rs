@@ -160,10 +160,8 @@ pub fn decrypt_and_decompress_bytes(file_bytes: &[u8], key: &[u8; 16]) -> Result
     // Estimate initial buffer capacity (~5x typical for .musicdb) capped to avoid multi-GiB
     // pre-allocation before ZlibDecoder validates the stream; actual output stays bounded by
     // MAX_DECOMPRESSED_SIZE via `.take(...)`.
-    let mut raw_bytes = Vec::with_capacity(initial_decompress_capacity(
-        header_slice.len(),
-        payload_size,
-    ));
+    let mut raw_bytes =
+        Vec::with_capacity(initial_decompress_capacity(header_slice.len(), payload_size));
     raw_bytes.extend_from_slice(header_slice);
     let decoder = ZlibDecoder::new(decrypted_prefix.as_slice().chain(plain_tail));
     let mut bounded_decoder = decoder.take(MAX_DECOMPRESSED_SIZE.saturating_add(1));
@@ -216,9 +214,7 @@ pub fn compress_and_encrypt_bytes(raw_bytes: &[u8], key: &[u8; 16]) -> Result<Ve
 
     // Apple Music experimentally uses zlib compression level 1 (fast)
     let mut encoder = ZlibEncoder::new(out, Compression::fast());
-    encoder
-        .write_all(inner)
-        .map_err(MusicDbError::Compression)?;
+    encoder.write_all(inner).map_err(MusicDbError::Compression)?;
     let mut out = encoder.finish().map_err(MusicDbError::Compression)?;
 
     let compressed_size = out.len().saturating_sub(header_size);
@@ -285,10 +281,7 @@ mod tests {
     fn initial_decompress_capacity_caps_large_unvalidated_payloads() {
         let header_len = 164;
         // Normal library (~200 KiB compressed): 5x estimate avoids reallocs.
-        assert_eq!(
-            initial_decompress_capacity(header_len, 200 * 1024),
-            header_len + 1000 * 1024
-        );
+        assert_eq!(initial_decompress_capacity(header_len, 200 * 1024), header_len + 1000 * 1024);
         // Crafted 500 MiB payload must NOT pre-allocate 2 GiB before zlib validation.
         assert_eq!(
             initial_decompress_capacity(header_len, 500 * 1024 * 1024),

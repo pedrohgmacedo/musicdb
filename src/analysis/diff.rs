@@ -60,24 +60,18 @@ impl<'a> DiffInputs<'a> {
             match &hsma.child {
                 HsmaChild::TrackList(ltma) => {
                     for track in &ltma.tracks {
-                        inputs
-                            .tracks
-                            .insert(track.header.track_persistent_id, track);
+                        inputs.tracks.insert(track.header.track_persistent_id, track);
                     }
                 }
                 HsmaChild::LibraryMaster(plma) => inputs.plma = Some(plma),
                 HsmaChild::AlbumList(list) => {
                     for album in &list.albums {
-                        inputs
-                            .albums
-                            .insert(album.header.album_persistent_id, album);
+                        inputs.albums.insert(album.header.album_persistent_id, album);
                     }
                 }
                 HsmaChild::ArtistList(list) => {
                     for artist in &list.artists {
-                        inputs
-                            .artists
-                            .insert(artist.header.artist_persistent_id, artist);
+                        inputs.artists.insert(artist.header.artist_persistent_id, artist);
                     }
                 }
                 HsmaChild::PlaylistList(list) => {
@@ -299,11 +293,7 @@ fn diff_changed_playlist(ppid: u64, pl_a: &PlaylistItem, pl_b: &PlaylistItem) ->
     let mod_b = Playlist::from(pl_b);
     let mut boma_diffs = Vec::new();
     if pl_a.bomas.len() != pl_b.bomas.len() {
-        boma_diffs.push(format!(
-            "boma_count: {}->{}",
-            pl_a.bomas.len(),
-            pl_b.bomas.len()
-        ));
+        boma_diffs.push(format!("boma_count: {}->{}", pl_a.bomas.len(), pl_b.bomas.len()));
     }
     for boma_b in &pl_b.bomas {
         if boma_b.subtype == 0x00DA || boma_b.subtype == 0x00CE {
@@ -362,16 +352,8 @@ fn diff_changed_playlist(ppid: u64, pl_a: &PlaylistItem, pl_b: &PlaylistItem) ->
 fn format_playlist_track_diff(left: &[PersistentId], right: &[PersistentId]) -> String {
     let set_a: HashSet<PersistentId> = left.iter().copied().collect();
     let set_b: HashSet<PersistentId> = right.iter().copied().collect();
-    let added: Vec<String> = set_b
-        .difference(&set_a)
-        .take(20)
-        .map(ToString::to_string)
-        .collect();
-    let removed: Vec<String> = set_a
-        .difference(&set_b)
-        .take(20)
-        .map(ToString::to_string)
-        .collect();
+    let added: Vec<String> = set_b.difference(&set_a).take(20).map(ToString::to_string).collect();
+    let removed: Vec<String> = set_a.difference(&set_b).take(20).map(ToString::to_string).collect();
     format!(
         "track_pids changed ({} -> {}, +{}={added:?}, -{}={removed:?})",
         left.len(),
@@ -391,11 +373,7 @@ fn format_added_playlist(ppid: u64, pl_b: &PlaylistItem) -> String {
         .filter(|&(idx, &b)| b != 0 && !(0..38).contains(&idx))
         .map(|(idx, &b)| format!("{idx}:0x{b:02X}"))
         .collect();
-    let _ = write!(
-        extra_info,
-        "\n      nonzero_hdr(>37)=[{}]",
-        nonzero_hdr.join(", ")
-    );
+    let _ = write!(extra_info, "\n      nonzero_hdr(>37)=[{}]", nonzero_hdr.join(", "));
     for boma in &pl_b.bomas {
         append_added_boma_info(&mut extra_info, boma);
     }
@@ -519,10 +497,8 @@ fn diff_tracks(
     for (&pid, &itma_b) in tracks_b {
         if !tracks_a.contains_key(&pid) {
             let tb = Track::from(itma_b);
-            acc.added_tracks.push(format!(
-                "{} ({:?} - {:?})",
-                tb.persistent_id, tb.artist, tb.title
-            ));
+            acc.added_tracks
+                .push(format!("{} ({:?} - {:?})", tb.persistent_id, tb.artist, tb.title));
         }
     }
 
@@ -534,10 +510,8 @@ fn diff_tracks(
         };
         let Some(&itma_b) = tracks_b.get(&pid) else {
             let ta = Track::from(itma_a);
-            acc.removed_tracks.push(format!(
-                "{} ({:?} - {:?})",
-                ta.persistent_id, ta.artist, ta.title
-            ));
+            acc.removed_tracks
+                .push(format!("{} ({:?} - {:?})", ta.persistent_id, ta.artist, ta.title));
             continue;
         };
         acc.common_tracks += 1;
@@ -660,50 +634,20 @@ fn collect_track_text_changes(ta: &Track, tb: &Track, changes: &mut Vec<String>)
     cmp_hl_field(changes, "grouping", &ta.grouping, &tb.grouping);
     cmp_hl_field(changes, "comments", &ta.comments, &tb.comments);
     cmp_hl_field(changes, "work_name", &ta.work_name, &tb.work_name);
-    cmp_hl_field(
-        changes,
-        "movement_name",
-        &ta.movement_name,
-        &tb.movement_name,
-    );
+    cmp_hl_field(changes, "movement_name", &ta.movement_name, &tb.movement_name);
     cmp_hl_field(changes, "sort_title", &ta.sort_title, &tb.sort_title);
     cmp_hl_field(changes, "sort_album", &ta.sort_album, &tb.sort_album);
     cmp_hl_field(changes, "sort_artist", &ta.sort_artist, &tb.sort_artist);
-    cmp_hl_field(
-        changes,
-        "sort_album_artist",
-        &ta.sort_album_artist,
-        &tb.sort_album_artist,
-    );
-    cmp_hl_field(
-        changes,
-        "sort_composer",
-        &ta.sort_composer,
-        &tb.sort_composer,
-    );
-    cmp_hl_field(
-        changes,
-        "equalizer_preset",
-        &ta.equalizer_preset,
-        &tb.equalizer_preset,
-    );
+    cmp_hl_field(changes, "sort_album_artist", &ta.sort_album_artist, &tb.sort_album_artist);
+    cmp_hl_field(changes, "sort_composer", &ta.sort_composer, &tb.sort_composer);
+    cmp_hl_field(changes, "equalizer_preset", &ta.equalizer_preset, &tb.equalizer_preset);
     cmp_hl_field(changes, "file_url", &ta.file_url, &tb.file_url);
-    cmp_hl_field(
-        changes,
-        "legacy_file_path",
-        &ta.legacy_file_path,
-        &tb.legacy_file_path,
-    );
+    cmp_hl_field(changes, "legacy_file_path", &ta.legacy_file_path, &tb.legacy_file_path);
 }
 
 fn collect_track_flag_changes(ta: &Track, tb: &Track, changes: &mut Vec<String>) {
     cmp_hl_field(changes, "disabled", &ta.disabled, &tb.disabled);
-    cmp_hl_field(
-        changes,
-        "skip_when_shuffling",
-        &ta.skip_when_shuffling,
-        &tb.skip_when_shuffling,
-    );
+    cmp_hl_field(changes, "skip_when_shuffling", &ta.skip_when_shuffling, &tb.skip_when_shuffling);
     cmp_hl_field(
         changes,
         "remember_playback_position",
@@ -728,12 +672,7 @@ fn collect_track_flag_changes(ta: &Track, tb: &Track, changes: &mut Vec<String>)
         &ta.album_is_compilation,
         &tb.album_is_compilation,
     );
-    cmp_hl_field(
-        changes,
-        "has_custom_lyrics",
-        &ta.has_custom_lyrics,
-        &tb.has_custom_lyrics,
-    );
+    cmp_hl_field(changes, "has_custom_lyrics", &ta.has_custom_lyrics, &tb.has_custom_lyrics);
     cmp_hl_field(
         changes,
         "has_pending_cloud_lyrics_upload",
@@ -756,69 +695,24 @@ fn collect_track_flag_changes(ta: &Track, tb: &Track, changes: &mut Vec<String>)
 }
 
 fn collect_track_stat_changes(ta: &Track, tb: &Track, changes: &mut Vec<String>) {
-    cmp_hl_field(
-        changes,
-        "movement_number",
-        &ta.movement_number,
-        &tb.movement_number,
-    );
-    cmp_hl_field(
-        changes,
-        "movement_total",
-        &ta.movement_total,
-        &tb.movement_total,
-    );
+    cmp_hl_field(changes, "movement_number", &ta.movement_number, &tb.movement_number);
+    cmp_hl_field(changes, "movement_total", &ta.movement_total, &tb.movement_total);
     cmp_hl_field(changes, "disc_number", &ta.disc_number, &tb.disc_number);
     cmp_hl_field(changes, "disc_total", &ta.disc_total, &tb.disc_total);
     cmp_hl_field(changes, "bpm", &ta.bpm, &tb.bpm);
-    cmp_hl_field(
-        changes,
-        "volume_adjustment",
-        &ta.volume_adjustment,
-        &tb.volume_adjustment,
-    );
+    cmp_hl_field(changes, "volume_adjustment", &ta.volume_adjustment, &tb.volume_adjustment);
     collect_track_playback_changes(ta, tb, changes);
-    cmp_hl_field(
-        changes,
-        "custom_lyrics_hash",
-        &ta.custom_lyrics_hash,
-        &tb.custom_lyrics_hash,
-    );
+    cmp_hl_field(changes, "custom_lyrics_hash", &ta.custom_lyrics_hash, &tb.custom_lyrics_hash);
     cmp_hl_field(changes, "cloud_lyrics", &ta.cloud_lyrics, &tb.cloud_lyrics);
-    cmp_hl_field(
-        changes,
-        "cloud_lyrics_token",
-        &ta.cloud_lyrics_token,
-        &tb.cloud_lyrics_token,
-    );
+    cmp_hl_field(changes, "cloud_lyrics_token", &ta.cloud_lyrics_token, &tb.cloud_lyrics_token);
     cmp_hl_field(changes, "star_rating", &ta.star_rating, &tb.star_rating);
-    cmp_hl_field(
-        changes,
-        "suggestion_flag",
-        &ta.suggestion_flag,
-        &tb.suggestion_flag,
-    );
-    cmp_hl_field(
-        changes,
-        "date_modified",
-        &ta.date_modified,
-        &tb.date_modified,
-    );
+    cmp_hl_field(changes, "suggestion_flag", &ta.suggestion_flag, &tb.suggestion_flag);
+    cmp_hl_field(changes, "date_modified", &ta.date_modified, &tb.date_modified);
 }
 
 fn collect_track_playback_changes(ta: &Track, tb: &Track, changes: &mut Vec<String>) {
-    cmp_hl_field(
-        changes,
-        "playback_start_ms",
-        &ta.playback_start_ms,
-        &tb.playback_start_ms,
-    );
-    cmp_hl_field(
-        changes,
-        "playback_stop_ms",
-        &ta.playback_stop_ms,
-        &tb.playback_stop_ms,
-    );
+    cmp_hl_field(changes, "playback_start_ms", &ta.playback_start_ms, &tb.playback_start_ms);
+    cmp_hl_field(changes, "playback_stop_ms", &ta.playback_stop_ms, &tb.playback_stop_ms);
     cmp_hl_field(
         changes,
         "playback_bookmark_ms",
@@ -832,19 +726,9 @@ fn collect_track_playback_changes(ta: &Track, tb: &Track, changes: &mut Vec<Stri
         &tb.universal_playback_position_key,
     );
     cmp_hl_field(changes, "play_count", &ta.play_count, &tb.play_count);
-    cmp_hl_field(
-        changes,
-        "true_play_count",
-        &ta.true_play_count,
-        &tb.true_play_count,
-    );
+    cmp_hl_field(changes, "true_play_count", &ta.true_play_count, &tb.true_play_count);
     cmp_hl_field(changes, "skip_count", &ta.skip_count, &tb.skip_count);
-    cmp_hl_field(
-        changes,
-        "true_skip_count",
-        &ta.true_skip_count,
-        &tb.true_skip_count,
-    );
+    cmp_hl_field(changes, "true_skip_count", &ta.true_skip_count, &tb.true_skip_count);
 }
 
 #[cfg(test)]

@@ -44,10 +44,7 @@ pub(crate) fn temp_sibling_path(target: &Path, default_name: &str) -> PathBuf {
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let file_name = target
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or(default_name);
+    let file_name = target.file_name().and_then(|s| s.to_str()).unwrap_or(default_name);
     let pid = std::process::id();
     let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
     parent.join(format!(".{file_name}.{pid}.{seq}.tmp"))
@@ -1330,11 +1327,7 @@ impl<'a> TrackRow<'a> {
                 account_id,
                 platform,
                 version_restrictions,
-            }) => (
-                account_id.map(u64_to_sqlite_i64),
-                Some(*platform),
-                Some(*version_restrictions),
-            ),
+            }) => (account_id.map(u64_to_sqlite_i64), Some(*platform), Some(*version_restrictions)),
             None => (None, None, None),
         };
 
@@ -1904,11 +1897,8 @@ impl Library {
     /// Returns [`MusicDbError::Json`] if serializing a smart playlist rule operand fails.
     pub fn to_export(&self) -> Result<LibraryExport<'_>> {
         let library_metadata = LibraryMetadataRow::from_metadata(&self.metadata);
-        let songs_visible_columns = self
-            .metadata
-            .songs_view_preferences
-            .as_ref()
-            .map_or_default(|vp| {
+        let songs_visible_columns =
+            self.metadata.songs_view_preferences.as_ref().map_or_default(|vp| {
                 vp.visible_columns
                     .iter()
                     .enumerate()
@@ -1934,11 +1924,7 @@ impl Library {
             }
         }
 
-        let playlists = self
-            .playlists
-            .iter()
-            .map(PlaylistRow::from_playlist)
-            .collect();
+        let playlists = self.playlists.iter().map(PlaylistRow::from_playlist).collect();
         let PlaylistChildren {
             items: playlist_items,
             visible_columns: playlist_visible_columns,

@@ -3170,9 +3170,7 @@ pub fn discover_default_library_path() -> Option<PathBuf> {
     let music_dir = default_user_music_dir()?;
 
     let candidates = [
-        music_dir
-            .join("Apple Music")
-            .join("Apple Music Library.musiclibrary"),
+        music_dir.join("Apple Music").join("Apple Music Library.musiclibrary"),
         music_dir.join("Music").join("Music Library.musiclibrary"),
         music_dir.join("Apple Music Library.musiclibrary"),
         music_dir.join("Music Library.musiclibrary"),
@@ -3342,14 +3340,12 @@ impl Library {
                         self.metadata.copy_files_to_media_folder = Some(copy_flag);
                     }
                 }
-                Ok(_) => self.sidecar_warnings.push(format!(
-                    "sidecar {} root is not a dictionary",
-                    prefs_plist.display()
-                )),
-                Err(err) => self.sidecar_warnings.push(format!(
-                    "failed to parse sidecar {}: {err}",
-                    prefs_plist.display()
-                )),
+                Ok(_) => self
+                    .sidecar_warnings
+                    .push(format!("sidecar {} root is not a dictionary", prefs_plist.display())),
+                Err(err) => self
+                    .sidecar_warnings
+                    .push(format!("failed to parse sidecar {}: {err}", prefs_plist.display())),
             }
         }
 
@@ -3442,9 +3438,7 @@ impl Library {
         if let Some(&idx) = self.social_profile_index.get(&pid) {
             self.social_profiles.get(idx)
         } else if self.social_profile_index.is_empty() {
-            self.social_profiles
-                .iter()
-                .find(|sp| sp.persistent_id == pid)
+            self.social_profiles.iter().find(|sp| sp.persistent_id == pid)
         } else {
             None
         }
@@ -3598,21 +3592,15 @@ impl From<RawLibraryFile> for Library {
                     populate_plma_metadata_owned(plma, &mut metadata);
                 }
                 HsmaChild::AlbumList(lama) => {
-                    albums.extend(
-                        lama.albums
-                            .into_iter()
-                            .map(|a| Album::from_owned_with_tz(a, tz)),
-                    );
+                    albums
+                        .extend(lama.albums.into_iter().map(|a| Album::from_owned_with_tz(a, tz)));
                 }
                 HsmaChild::ArtistList(l_ama) => {
                     artists.extend(l_ama.artists.into_iter().map(Artist::from_owned));
                 }
                 HsmaChild::TrackList(ltma) => {
-                    tracks.extend(
-                        ltma.tracks
-                            .into_iter()
-                            .map(|t| Track::from_owned_with_tz(t, tz)),
-                    );
+                    tracks
+                        .extend(ltma.tracks.into_iter().map(|t| Track::from_owned_with_tz(t, tz)));
                 }
                 HsmaChild::PlaylistList(l_pma) => {
                     playlists.extend(
@@ -3676,12 +3664,8 @@ impl From<&RawLibraryFile> for Library {
                     tracks.extend(ltma.tracks.iter().map(|t| Track::from_raw_with_tz(t, tz)));
                 }
                 HsmaChild::PlaylistList(l_pma) => {
-                    playlists.extend(
-                        l_pma
-                            .playlists
-                            .iter()
-                            .map(|p| Playlist::from_raw_with_tz(p, tz)),
-                    );
+                    playlists
+                        .extend(l_pma.playlists.iter().map(|p| Playlist::from_raw_with_tz(p, tz)));
                 }
                 HsmaChild::PendingCloudDeletions(dcma) => {
                     pending_cloud_deletions
@@ -4088,22 +4072,13 @@ fn apply_album_motion_artwork_plist(
         else {
             return;
         };
-        if let Some(v) = dict
-            .get("motion-artwork-url")
-            .and_then(plist::Value::as_string)
-        {
+        if let Some(v) = dict.get("motion-artwork-url").and_then(plist::Value::as_string) {
             motion_artwork_url.get_or_insert_with(|| v.to_owned());
         }
-        if let Some(v) = dict
-            .get("motion-preview-frame-url")
-            .and_then(plist::Value::as_string)
-        {
+        if let Some(v) = dict.get("motion-preview-frame-url").and_then(plist::Value::as_string) {
             motion_preview_frame_url.get_or_insert_with(|| v.to_owned());
         }
-        if let Some(v) = dict
-            .get("motion-artwork-token")
-            .and_then(plist::Value::as_string)
-        {
+        if let Some(v) = dict.get("motion-artwork-token").and_then(plist::Value::as_string) {
             motion_artwork_token.get_or_insert_with(|| v.to_owned());
         }
     }
@@ -4415,10 +4390,7 @@ fn apply_track_boma(track: &mut Track, boma: &BomaSection, tz_offset_seconds: i3
     let kind = boma.kind();
     let BomaOwner::Track(sub) = kind.classify() else {
         if let Some(s) = decode_string_boma_payload(&boma.payload) {
-            track
-                .extra_strings
-                .entry(extra_string_key(kind))
-                .or_insert(s);
+            track.extra_strings.entry(extra_string_key(kind)).or_insert(s);
         }
         return;
     };
@@ -4460,10 +4432,7 @@ fn apply_track_boma_owned(track: &mut Track, boma: BomaSection, tz_offset_second
     let kind = boma.kind();
     let BomaOwner::Track(sub) = kind.classify() else {
         if let Some(s) = into_decoded_string_boma_payload(boma.payload) {
-            track
-                .extra_strings
-                .entry(extra_string_key(kind))
-                .or_insert(s);
+            track.extra_strings.entry(extra_string_key(kind)).or_insert(s);
         }
         return;
     };
@@ -4584,10 +4553,8 @@ fn merge_secondary_embedded_artwork(track: &mut Track, raw: i16) {
         .embedded_artwork
         .is_some_and(EmbeddedArtworkKind::has_local_artwork);
     if (!current_is_local && secondary_art.has_local_artwork())
-        || (matches!(
-            track.embedded_artwork,
-            None | Some(EmbeddedArtworkKind::None)
-        ) && secondary_art != EmbeddedArtworkKind::None)
+        || (matches!(track.embedded_artwork, None | Some(EmbeddedArtworkKind::None))
+            && secondary_art != EmbeddedArtworkKind::None)
     {
         track.embedded_artwork = Some(secondary_art);
     }
@@ -4736,10 +4703,7 @@ fn apply_track_string_boma(track: &mut Track, kind: BomaSubtype, sub: TrackBoma,
         | TrackBoma::PlistAssetInfo
         | TrackBoma::SeriesSynopsis
         | TrackBoma::ItunesStoreFlavor => {
-            track
-                .extra_strings
-                .entry(extra_string_key(kind))
-                .or_insert(val);
+            track.extra_strings.entry(extra_string_key(kind)).or_insert(val);
             return;
         }
         // Structured, path, and plist payloads are handled in `apply_track_boma*`.
@@ -4755,9 +4719,7 @@ fn apply_track_string_boma(track: &mut Track, kind: BomaSubtype, sub: TrackBoma,
 
 #[cfg(not(feature = "serde"))]
 fn plist_dict_str(dict: &plist::Dictionary, key: &str) -> Option<String> {
-    dict.get(key)
-        .and_then(plist::Value::as_string)
-        .map(str::to_owned)
+    dict.get(key).and_then(plist::Value::as_string).map(str::to_owned)
 }
 
 #[cfg(feature = "serde")]
@@ -4860,11 +4822,7 @@ struct TrackRedownloadPlist {
 fn apply_track_redownload_plist(track: &mut Track, raw_bytes: &[u8]) {
     #[cfg(feature = "serde")]
     if let Ok(parsed) = plist::from_bytes::<TrackRedownloadPlist>(raw_bytes) {
-        if let Some(v) = parsed
-            .universal_libray_id
-            .0
-            .or(parsed.universal_library_id.0)
-        {
+        if let Some(v) = parsed.universal_libray_id.0.or(parsed.universal_library_id.0) {
             track.cloud_universal_library_id.get_or_insert(v);
         }
         if let Some(v) = parsed.redownload_params.0 {
@@ -4961,9 +4919,7 @@ impl Playlist {
         let h = &lpma.header;
         let mut raw_smart_rules: Option<&SlstSection> = None;
         let mut raw_smart_options: Option<&SmartPlaylistOptions> = None;
-        let initial_cap = usize::try_from(h.track_count)
-            .unwrap_or(0)
-            .min(lpma.bomas.len());
+        let initial_cap = usize::try_from(h.track_count).unwrap_or(0).min(lpma.bomas.len());
         let mut track_persistent_ids = Vec::with_capacity(initial_cap);
         let mut pl = Self::from_header(h, tz_offset_seconds);
 
@@ -4991,9 +4947,7 @@ impl Playlist {
         let h = &lpma.header;
         let mut raw_smart_rules: Option<Box<SlstSection>> = None;
         let mut raw_smart_options: Option<Box<SmartPlaylistOptions>> = None;
-        let initial_cap = usize::try_from(h.track_count)
-            .unwrap_or(0)
-            .min(lpma.bomas.len());
+        let initial_cap = usize::try_from(h.track_count).unwrap_or(0).min(lpma.bomas.len());
         let mut track_persistent_ids = Vec::with_capacity(initial_cap);
         let mut pl = Self::from_header(h, tz_offset_seconds);
 
@@ -5166,10 +5120,7 @@ fn apply_playlist_cloud_plist(pl: &mut Playlist, raw_bytes: &[u8]) {
         if let Ok(parsed) = plist::from_bytes::<PlaylistCloudPlist>(raw_bytes) {
             merge_opt(&mut pl.universal_library_id, parsed.universal_library_id.0);
             merge_opt(&mut pl.cloud_uuid, parsed.cloud_uuid.0);
-            merge_opt(
-                &mut pl.subscribed_container_url,
-                parsed.subscribed_container_url.0,
-            );
+            merge_opt(&mut pl.subscribed_container_url, parsed.subscribed_container_url.0);
             merge_opt(&mut pl.owner_name, parsed.owner_name.0);
             merge_opt(&mut pl.owner_id, parsed.owner_id.0);
             merge_opt(&mut pl.description, parsed.description.0);
@@ -5177,10 +5128,7 @@ fn apply_playlist_cloud_plist(pl: &mut Playlist, raw_bytes: &[u8]) {
             merge_opt(&mut pl.cloud_artwork_token, parsed.cloud_artwork_token.0);
             merge_opt(&mut pl.version_hash, parsed.version_hash.0);
             merge_opt(&mut pl.motion_artwork_url, parsed.motion_artwork_url.0);
-            merge_opt(
-                &mut pl.motion_preview_frame_url,
-                parsed.motion_preview_frame_url.0,
-            );
+            merge_opt(&mut pl.motion_preview_frame_url, parsed.motion_preview_frame_url.0);
             merge_opt(&mut pl.motion_artwork_token, parsed.motion_artwork_token.0);
             merge_opt(&mut pl.cover_artwork_recipe, parsed.cover_artwork_recipe.0);
             merge_opt(&mut pl.group_sort_key, parsed.group_sort_key.0);
@@ -5194,10 +5142,7 @@ fn apply_playlist_cloud_plist(pl: &mut Playlist, raw_bytes: &[u8]) {
         else {
             return;
         };
-        merge_opt(
-            &mut pl.universal_library_id,
-            plist_dict_str(&dict, "universal-library-id"),
-        );
+        merge_opt(&mut pl.universal_library_id, plist_dict_str(&dict, "universal-library-id"));
         merge_opt(&mut pl.cloud_uuid, plist_dict_str(&dict, "uuid"));
         merge_opt(
             &mut pl.subscribed_container_url,
@@ -5206,35 +5151,17 @@ fn apply_playlist_cloud_plist(pl: &mut Playlist, raw_bytes: &[u8]) {
         merge_opt(&mut pl.owner_name, plist_dict_str(&dict, "ownerName"));
         merge_opt(&mut pl.owner_id, plist_dict_str(&dict, "ownerID"));
         merge_opt(&mut pl.description, plist_dict_str(&dict, "description"));
-        merge_opt(
-            &mut pl.cloud_artwork_url,
-            plist_dict_str(&dict, "cloud-artwork-url"),
-        );
-        merge_opt(
-            &mut pl.cloud_artwork_token,
-            plist_dict_str(&dict, "cloud-artwork-token"),
-        );
+        merge_opt(&mut pl.cloud_artwork_url, plist_dict_str(&dict, "cloud-artwork-url"));
+        merge_opt(&mut pl.cloud_artwork_token, plist_dict_str(&dict, "cloud-artwork-token"));
         merge_opt(&mut pl.version_hash, plist_dict_str(&dict, "version-hash"));
-        merge_opt(
-            &mut pl.motion_artwork_url,
-            plist_dict_str(&dict, "motion-artwork-url"),
-        );
+        merge_opt(&mut pl.motion_artwork_url, plist_dict_str(&dict, "motion-artwork-url"));
         merge_opt(
             &mut pl.motion_preview_frame_url,
             plist_dict_str(&dict, "motion-preview-frame-url"),
         );
-        merge_opt(
-            &mut pl.motion_artwork_token,
-            plist_dict_str(&dict, "motion-artwork-token"),
-        );
-        merge_opt(
-            &mut pl.cover_artwork_recipe,
-            plist_dict_str(&dict, "cover-artwork-recipe"),
-        );
-        merge_opt(
-            &mut pl.group_sort_key,
-            plist_dict_str(&dict, "group-sort-key"),
-        );
+        merge_opt(&mut pl.motion_artwork_token, plist_dict_str(&dict, "motion-artwork-token"));
+        merge_opt(&mut pl.cover_artwork_recipe, plist_dict_str(&dict, "cover-artwork-recipe"));
+        merge_opt(&mut pl.group_sort_key, plist_dict_str(&dict, "group-sort-key"));
     }
 }
 
@@ -5352,10 +5279,7 @@ fn decode_smart_rule_arguments(
     args: &crate::sections::SmartPlaylistRuleArguments,
     tz_offset_seconds: i32,
 ) -> SmartRuleValue {
-    if matches!(
-        operator,
-        SmartOperator::InTheLast | SmartOperator::NotInTheLast
-    ) {
+    if matches!(operator, SmartOperator::InTheLast | SmartOperator::NotInTheLast) {
         let amount = if args.arg_1 < 0 {
             args.arg_1.unsigned_abs()
         } else {
@@ -5565,25 +5489,21 @@ fn parse_playlist_view_plist(path: &Path) -> std::result::Result<PlaylistViewPre
         .as_dictionary()
         .ok_or_else(|| format!("sidecar {} root is not a dictionary", path.display()))?;
 
-    let mut view_as = dict
-        .get("LibraryPage_ViewAs")
-        .and_then(decode_view_as_value);
+    let mut view_as = dict.get("LibraryPage_ViewAs").and_then(decode_view_as_value);
 
-    let view_dict = if let Some(views) = dict
-        .get("LibraryPage_Views")
-        .and_then(plist::Value::as_dictionary)
-    {
-        if view_as.is_none() {
-            view_as = views.keys().next().cloned();
-        }
-        view_as
-            .as_deref()
-            .and_then(|k| views.get(k))
-            .or_else(|| views.values().next())
-            .and_then(plist::Value::as_dictionary)
-    } else {
-        Some(dict)
-    };
+    let view_dict =
+        if let Some(views) = dict.get("LibraryPage_Views").and_then(plist::Value::as_dictionary) {
+            if view_as.is_none() {
+                view_as = views.keys().next().cloned();
+            }
+            view_as
+                .as_deref()
+                .and_then(|k| views.get(k))
+                .or_else(|| views.values().next())
+                .and_then(plist::Value::as_dictionary)
+        } else {
+            Some(dict)
+        };
 
     let mut sort_field = None;
     let mut sort_ascending = None;
@@ -5733,10 +5653,7 @@ mod tests {
 
         let mut track = Track::default();
         apply_track_cloud_plist(&mut track, xml);
-        assert_eq!(
-            track.cloud_album_id.as_deref(),
-            Some("l.rush-moving-pictures")
-        );
+        assert_eq!(track.cloud_album_id.as_deref(), Some("l.rush-moving-pictures"));
         assert_eq!(track.cloud_artist_id.as_deref(), Some("r.geddy&alex&neil"));
         assert_eq!(track.cloud_artwork_token.as_deref(), Some("tok-yyz"));
         assert_eq!(track.cloud_lyrics.as_deref(), Some("preferred-lyrics"));
@@ -5788,14 +5705,8 @@ mod tests {
         let mut preview = None;
         let mut token = None;
         apply_album_motion_artwork_plist(&boma, &mut url, &mut preview, &mut token);
-        assert_eq!(
-            url.as_deref(),
-            Some("https://example.invalid/rush/signals.m3u8")
-        );
-        assert_eq!(
-            preview.as_deref(),
-            Some("https://example.invalid/rush/signals.jpg")
-        );
+        assert_eq!(url.as_deref(), Some("https://example.invalid/rush/signals.m3u8"));
+        assert_eq!(preview.as_deref(), Some("https://example.invalid/rush/signals.jpg"));
         assert_eq!(token.as_deref(), Some("tok-subdivisions"));
     }
 
@@ -5803,19 +5714,10 @@ mod tests {
     fn extra_string_key_matches_formatted_subtype_name() {
         for subtype in [0x0010, 0x0013, 0x0036, 0x0038, 0x0034, 0x9999] {
             let kind = BomaSubtype::from(subtype);
-            assert_eq!(
-                extra_string_key(kind),
-                format!("0x{subtype:04X}_{}", kind.name())
-            );
+            assert_eq!(extra_string_key(kind), format!("0x{subtype:04X}_{}", kind.name()));
         }
-        assert_eq!(
-            extra_string_key(BomaSubtype::ExtendedText10),
-            "0x0010_extended_text_10"
-        );
-        assert_eq!(
-            extra_string_key(BomaSubtype::ExtendedText13),
-            "0x0013_extended_text_13"
-        );
+        assert_eq!(extra_string_key(BomaSubtype::ExtendedText10), "0x0010_extended_text_10");
+        assert_eq!(extra_string_key(BomaSubtype::ExtendedText13), "0x0013_extended_text_13");
     }
 
     fn make_binary_plist_boma(subtype: u32, dict: &plist::Dictionary) -> BomaSection {
@@ -5839,10 +5741,7 @@ mod tests {
             "cloud-album-id".to_owned(),
             plist::Value::String("l.rush-permanent-waves".to_owned()),
         );
-        dict_36.insert(
-            "cloud-artist-id".to_owned(),
-            plist::Value::String("r.rush".to_owned()),
-        );
+        dict_36.insert("cloud-artist-id".to_owned(), plist::Value::String("r.rush".to_owned()));
         dict_36.insert(
             "cloud-artwork-url".to_owned(),
             plist::Value::String("https://example.invalid/rush/pw.jpg".to_owned()),
@@ -5865,10 +5764,8 @@ mod tests {
             "cloud-universal-libray-id".to_owned(),
             plist::Value::String("i.rush2112".to_owned()),
         );
-        dict_38.insert(
-            "redownload-params".to_owned(),
-            plist::Value::String("sagaId=2112".to_owned()),
-        );
+        dict_38
+            .insert("redownload-params".to_owned(), plist::Value::String("sagaId=2112".to_owned()));
 
         let track_item = TrackItem {
             header: TrackItemHeader::default(),
@@ -5881,38 +5778,25 @@ mod tests {
             Track::from_raw_with_tz(&track_item, 0),
             Track::from_owned_with_tz(track_item.clone(), 0),
         ] {
-            assert_eq!(
-                track.cloud_album_id.as_deref(),
-                Some("l.rush-permanent-waves")
-            );
+            assert_eq!(track.cloud_album_id.as_deref(), Some("l.rush-permanent-waves"));
             assert_eq!(track.cloud_artist_id.as_deref(), Some("r.rush"));
             assert_eq!(
                 track.cloud_artwork_url.as_deref(),
                 Some("https://example.invalid/rush/pw.jpg")
             );
-            assert_eq!(
-                track.cloud_artwork_token.as_deref(),
-                Some("tok-spirit-of-radio")
-            );
+            assert_eq!(track.cloud_artwork_token.as_deref(), Some("tok-spirit-of-radio"));
             assert_eq!(
                 track.cloud_artwork_color_values.as_deref(),
                 Some(r#"{"bgColor":"112128"}"#)
             );
             assert_eq!(track.cloud_lyrics.as_deref(), None);
             assert_eq!(track.cloud_lyrics_token.as_deref(), Some("lyr-freewill"));
-            assert_eq!(
-                track.cloud_universal_library_id.as_deref(),
-                Some("i.rush2112")
-            );
+            assert_eq!(track.cloud_universal_library_id.as_deref(), Some("i.rush2112"));
             assert_eq!(track.redownload_params.as_deref(), Some("sagaId=2112"));
             assert!(!track.has_custom_lyrics);
             assert!(!track.has_pending_cloud_lyrics);
             assert!(!track.extra_strings.contains_key("0x0036_plist_artwork"));
-            assert!(
-                !track
-                    .extra_strings
-                    .contains_key("0x0038_plist_redownload_params")
-            );
+            assert!(!track.extra_strings.contains_key("0x0038_plist_redownload_params"));
         }
     }
 
@@ -6017,10 +5901,7 @@ mod tests {
             "cloud-artwork-url".to_owned(),
             plist::Value::String("https://example.invalid/rush/2112.jpg".to_owned()),
         );
-        dict.insert(
-            "version-hash".to_owned(),
-            plist::Value::String("deadbeef2112".to_owned()),
-        );
+        dict.insert("version-hash".to_owned(), plist::Value::String("deadbeef2112".to_owned()));
         dict.insert(
             "motion-artwork-url".to_owned(),
             plist::Value::String("https://example.invalid/rush/2112.m3u8".to_owned()),
@@ -6037,10 +5918,7 @@ mod tests {
             "cover-artwork-recipe".to_owned(),
             plist::Value::String(r#"{"version":"1.0"}"#.to_owned()),
         );
-        dict.insert(
-            "group-sort-key".to_owned(),
-            plist::Value::String("02_replay_76".to_owned()),
-        );
+        dict.insert("group-sort-key".to_owned(), plist::Value::String("02_replay_76".to_owned()));
         let pl_item = PlaylistItem {
             header: PlaylistItemHeader::default(),
             bomas: vec![make_binary_plist_boma(0x00CD, &dict)],
@@ -6064,10 +5942,7 @@ mod tests {
                 Some("https://example.invalid/rush/2112-preview.jpg")
             );
             assert_eq!(pl.motion_artwork_token.as_deref(), Some("tok-motion-2112"));
-            assert_eq!(
-                pl.cover_artwork_recipe.as_deref(),
-                Some(r#"{"version":"1.0"}"#)
-            );
+            assert_eq!(pl.cover_artwork_recipe.as_deref(), Some(r#"{"version":"1.0"}"#));
             assert_eq!(pl.group_sort_key.as_deref(), Some("02_replay_76"));
         }
     }
@@ -6092,19 +5967,9 @@ mod tests {
             header: TrackItemHeader::default(),
             bomas: vec![boma],
         });
-        assert_eq!(
-            track.cloud_universal_library_id.as_deref(),
-            Some("i.rush-hemispheres")
-        );
-        assert_eq!(
-            track.redownload_params.as_deref(),
-            Some("adamId=1440812345")
-        );
-        assert!(
-            !track
-                .extra_strings
-                .contains_key("0x0038_plist_redownload_params")
-        );
+        assert_eq!(track.cloud_universal_library_id.as_deref(), Some("i.rush-hemispheres"));
+        assert_eq!(track.redownload_params.as_deref(), Some("adamId=1440812345"));
+        assert!(!track.extra_strings.contains_key("0x0038_plist_redownload_params"));
     }
 
     #[test]
@@ -6339,10 +6204,7 @@ mod tests {
         };
         let pl = Playlist::from_header(&header, 0);
         assert_eq!(pl.date_suggestion_flag_modified, None);
-        assert_eq!(
-            pl.date_added.map(|t| t.to_string()),
-            Some("2024-01-01T00:00:00Z".to_owned())
-        );
+        assert_eq!(pl.date_added.map(|t| t.to_string()), Some("2024-01-01T00:00:00Z".to_owned()));
 
         let distinct = PlaylistItemHeader {
             header_size: 368,
@@ -6355,10 +6217,7 @@ mod tests {
             pl2.date_suggestion_flag_modified.map(|t| t.to_string()),
             Some("2024-01-01T00:00:00Z".to_owned())
         );
-        assert_eq!(
-            pl2.date_added.map(|t| t.to_string()),
-            Some("2024-01-02T00:00:00Z".to_owned())
-        );
+        assert_eq!(pl2.date_added.map(|t| t.to_string()), Some("2024-01-02T00:00:00Z".to_owned()));
     }
 
     #[test]
@@ -6376,10 +6235,7 @@ mod tests {
             ..Default::default()
         };
         let pl = Playlist::from_header(&header, -10_800);
-        assert_eq!(
-            pl.date_created.map(|t| t.to_string()),
-            Some("2024-01-01T03:00:00Z".to_owned())
-        );
+        assert_eq!(pl.date_created.map(|t| t.to_string()), Some("2024-01-01T03:00:00Z".to_owned()));
         assert_eq!(
             pl.date_modified.map(|t| t.to_string()),
             Some("2024-01-01T03:00:00Z".to_owned())
@@ -6396,10 +6252,7 @@ mod tests {
             pl.date_suggestion_flag_modified.map(|t| t.to_string()),
             Some("2024-01-01T00:00:00Z".to_owned())
         );
-        assert_eq!(
-            pl.date_added.map(|t| t.to_string()),
-            Some("2024-01-01T00:00:00Z".to_owned())
-        );
+        assert_eq!(pl.date_added.map(|t| t.to_string()), Some("2024-01-01T00:00:00Z".to_owned()));
     }
 
     #[test]
@@ -6582,16 +6435,9 @@ mod tests {
             bomas: vec![make_boma(local_num.clone())],
         };
         let t_primary = Track::from_raw_with_tz(&primary_item, 0);
-        assert!(
-            t_primary
-                .downloaded_audio_traits
-                .contains(AudioTraits::LOSSLESS)
-        );
+        assert!(t_primary.downloaded_audio_traits.contains(AudioTraits::LOSSLESS));
         assert_eq!(t_primary.downloaded_audio_traits.bits(), high_bits_mask);
-        assert_eq!(
-            t_primary.downloaded_audio_traits.to_string(),
-            "Lossless, Unknown(0x100)"
-        );
+        assert_eq!(t_primary.downloaded_audio_traits.to_string(), "Lossless, Unknown(0x100)");
 
         // Secondary local TrackNumerics merge path (subrecord_kind 3 before subrecord_kind 1)
         let secondary_item = TrackItem {
@@ -6599,16 +6445,9 @@ mod tests {
             bomas: vec![make_boma(cloud_num), make_boma(local_num)],
         };
         let t_secondary = Track::from_raw_with_tz(&secondary_item, 0);
-        assert!(
-            t_secondary
-                .downloaded_audio_traits
-                .contains(AudioTraits::LOSSLESS)
-        );
+        assert!(t_secondary.downloaded_audio_traits.contains(AudioTraits::LOSSLESS));
         assert_eq!(t_secondary.downloaded_audio_traits.bits(), high_bits_mask);
-        assert_eq!(
-            t_secondary.downloaded_audio_traits.to_string(),
-            "Lossless, Unknown(0x100)"
-        );
+        assert_eq!(t_secondary.downloaded_audio_traits.to_string(), "Lossless, Unknown(0x100)");
     }
 
     #[test]
@@ -6616,22 +6455,13 @@ mod tests {
         assert_eq!(EmbeddedArtworkKind::from(0), EmbeddedArtworkKind::None);
         assert_eq!(EmbeddedArtworkKind::from(-1), EmbeddedArtworkKind::Embedded);
         assert_eq!(EmbeddedArtworkKind::from(1), EmbeddedArtworkKind::Cloud);
-        assert_eq!(
-            EmbeddedArtworkKind::from(128),
-            EmbeddedArtworkKind::VideoPosterFrame
-        );
-        assert_eq!(
-            EmbeddedArtworkKind::from(42),
-            EmbeddedArtworkKind::Unknown(42)
-        );
+        assert_eq!(EmbeddedArtworkKind::from(128), EmbeddedArtworkKind::VideoPosterFrame);
+        assert_eq!(EmbeddedArtworkKind::from(42), EmbeddedArtworkKind::Unknown(42));
         assert_eq!(EmbeddedArtworkKind::VideoPosterFrame.raw(), 128);
         assert!(EmbeddedArtworkKind::VideoPosterFrame.has_local_artwork());
         assert!(EmbeddedArtworkKind::Embedded.has_local_artwork());
         assert!(!EmbeddedArtworkKind::Cloud.has_local_artwork());
-        assert_eq!(
-            EmbeddedArtworkKind::VideoPosterFrame.to_string(),
-            "VideoPosterFrame"
-        );
+        assert_eq!(EmbeddedArtworkKind::VideoPosterFrame.to_string(), "VideoPosterFrame");
 
         assert_eq!(MediaKind::from(0x05), MediaKind::MusicOrPodcast);
         assert_eq!(MediaKind::from(0x05).raw(), 0x05);
@@ -6708,10 +6538,7 @@ mod tests {
         let sp_ref = SocialProfile::from(&sp_item);
         let sp_own = SocialProfile::from_owned(sp_item);
         assert_eq!(sp_ref, sp_own);
-        assert_eq!(
-            sp_ref.artwork_uuid.as_deref(),
-            Some("ABABABAB-ABAB-ABAB-ABAB-ABABABABABAB")
-        );
+        assert_eq!(sp_ref.artwork_uuid.as_deref(), Some("ABABABAB-ABAB-ABAB-ABAB-ABABABABABAB"));
     }
 
     #[test]
@@ -6756,10 +6583,7 @@ mod tests {
 
         // Pre-1904 year whose raw timestamp does NOT unwrap to that year must stay unsigned.
         let mismatch = make_track(1900, 3_000_000_000);
-        assert_eq!(
-            mismatch.date_released,
-            AppleTimestamp::new(3_000_000_000).to_utc()
-        );
+        assert_eq!(mismatch.date_released, AppleTimestamp::new(3_000_000_000).to_utc());
     }
 
     #[test]
@@ -6836,22 +6660,10 @@ mod tests {
         assert_eq!(SmartField::from(0x9E), SmartField::Unknown(0x9E));
 
         // Unverified DistinguishedPlaylistKind aliases must surface as Other.
-        assert_eq!(
-            DistinguishedPlaylistKind::from(61),
-            DistinguishedPlaylistKind::FavoriteSongs
-        );
-        assert_eq!(
-            DistinguishedPlaylistKind::from(65),
-            DistinguishedPlaylistKind::Downloaded
-        );
-        assert_eq!(
-            DistinguishedPlaylistKind::from(49),
-            DistinguishedPlaylistKind::Other(49)
-        );
-        assert_eq!(
-            DistinguishedPlaylistKind::from(66),
-            DistinguishedPlaylistKind::Other(66)
-        );
+        assert_eq!(DistinguishedPlaylistKind::from(61), DistinguishedPlaylistKind::FavoriteSongs);
+        assert_eq!(DistinguishedPlaylistKind::from(65), DistinguishedPlaylistKind::Downloaded);
+        assert_eq!(DistinguishedPlaylistKind::from(49), DistinguishedPlaylistKind::Other(49));
+        assert_eq!(DistinguishedPlaylistKind::from(66), DistinguishedPlaylistKind::Other(66));
 
         // RelativeTimeUnit only decodes proven raw second counts.
         let rel = |arg_2: i64| {
@@ -6892,11 +6704,7 @@ mod tests {
                 child: SmartRuleChild::Raw(crate::sections::Unknown::new(Vec::new())),
             };
             let model_field = SmartField::from(id);
-            assert_eq!(
-                model_field.raw(),
-                id,
-                "SmartField::raw round-trip failed for 0x{id:02X}"
-            );
+            assert_eq!(model_field.raw(), id, "SmartField::raw round-trip failed for 0x{id:02X}");
             let is_known_model = !matches!(model_field, SmartField::Unknown(_));
             let is_known_section = rule.field_name() != "Unknown";
             assert_eq!(
@@ -7235,10 +7043,7 @@ mod tests {
         assert_eq!(ArtworkImageFormat::from(0), ArtworkImageFormat::None);
         assert_eq!(ArtworkImageFormat::from(1), ArtworkImageFormat::Jpeg);
         assert_eq!(ArtworkImageFormat::from(2), ArtworkImageFormat::Png);
-        assert_eq!(
-            ArtworkImageFormat::from(99),
-            ArtworkImageFormat::Unknown(99)
-        );
+        assert_eq!(ArtworkImageFormat::from(99), ArtworkImageFormat::Unknown(99));
         assert_eq!(u32::from(ArtworkImageFormat::Jpeg), 1);
         assert_eq!(ArtworkImageFormat::Jpeg.extension(), Some("jpeg"));
         assert_eq!(ArtworkImageFormat::Png.extension(), Some("png"));
@@ -7342,14 +7147,8 @@ mod tests {
             size_kind: 1,
             image_format: ArtworkImageFormat::Jpeg,
         });
-        assert_eq!(
-            SocialProfile::from(&social_raw).artwork_cache,
-            expected_social_cache
-        );
-        assert_eq!(
-            SocialProfile::from_owned(social_raw).artwork_cache,
-            expected_social_cache
-        );
+        assert_eq!(SocialProfile::from(&social_raw).artwork_cache, expected_social_cache);
+        assert_eq!(SocialProfile::from_owned(social_raw).artwork_cache, expected_social_cache);
     }
 
     #[test]
@@ -7532,22 +7331,10 @@ mod tests {
         assert_eq!(borrowed, owned);
         assert_eq!(borrowed.play_count, Some(21));
         assert_eq!(borrowed.video_info.as_ref().map(|v| v.width), Some(1920));
-        assert_eq!(
-            borrowed.book_path.as_deref(),
-            Some("/Users/rush/Music/YYZ.m4a")
-        );
-        assert_eq!(
-            borrowed.cloud_album_id.as_deref(),
-            Some("l.moving-pictures")
-        );
-        assert_eq!(
-            borrowed.cloud_universal_library_id.as_deref(),
-            Some("i.2112rush")
-        );
-        assert_eq!(
-            borrowed.redownload_params.as_deref(),
-            Some("buyParams=rush-yyz")
-        );
+        assert_eq!(borrowed.book_path.as_deref(), Some("/Users/rush/Music/YYZ.m4a"));
+        assert_eq!(borrowed.cloud_album_id.as_deref(), Some("l.moving-pictures"));
+        assert_eq!(borrowed.cloud_universal_library_id.as_deref(), Some("i.2112rush"));
+        assert_eq!(borrowed.redownload_params.as_deref(), Some("buyParams=rush-yyz"));
         assert_eq!(borrowed.title.as_deref(), Some("YYZ"));
         assert_eq!(
             borrowed
@@ -7577,10 +7364,7 @@ mod tests {
         let win_borrowed = Track::from_raw_with_tz(&win_item, 0);
         let win_owned = Track::from_owned_with_tz(win_item, 0);
         assert_eq!(win_borrowed, win_owned);
-        assert_eq!(
-            win_borrowed.book_path.as_deref(),
-            Some(r"C:\Music\Rush\Limelight.m4a")
-        );
+        assert_eq!(win_borrowed.book_path.as_deref(), Some(r"C:\Music\Rush\Limelight.m4a"));
     }
 
     #[test]
@@ -7595,10 +7379,7 @@ mod tests {
             plist::Value::String("Moving Pictures Tour".to_owned()),
         );
         let mut second_dict = plist::Dictionary::new();
-        second_dict.insert(
-            "ownerName".to_owned(),
-            plist::Value::String("Geddy Lee".to_owned()),
-        );
+        second_dict.insert("ownerName".to_owned(), plist::Value::String("Geddy Lee".to_owned()));
 
         let item = PlaylistItem {
             header: PlaylistItemHeader::default(),
@@ -7611,14 +7392,8 @@ mod tests {
         let borrowed = Playlist::from_raw_with_tz(&item, 0);
         let owned = Playlist::from_owned_with_tz(item, 0);
         assert_eq!(borrowed, owned);
-        assert_eq!(
-            borrowed.universal_library_id.as_deref(),
-            Some("p.rush-2112")
-        );
-        assert_eq!(
-            borrowed.description.as_deref(),
-            Some("Moving Pictures Tour")
-        );
+        assert_eq!(borrowed.universal_library_id.as_deref(), Some("p.rush-2112"));
+        assert_eq!(borrowed.description.as_deref(), Some("Moving Pictures Tour"));
         assert_eq!(borrowed.owner_name.as_deref(), Some("Geddy Lee"));
     }
 

@@ -15,11 +15,7 @@ fn run() -> musicdb::Result<ExitCode> {
         !matches!(kind, SectionKind::TrackList | SectionKind::PlaylistList)
     })?;
 
-    println!(
-        "Opened {} with {} hsma sections:",
-        path.to_string_lossy(),
-        raw.sections.len()
-    );
+    println!("Opened {} with {} hsma sections:", path.to_string_lossy(), raw.sections.len());
     for (idx, sec) in raw.sections.iter().enumerate() {
         let kind = sec.header.kind();
         let total_size = sec.header.effective_total_size();

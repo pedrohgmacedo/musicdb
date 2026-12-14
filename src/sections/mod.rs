@@ -214,17 +214,18 @@ where
 {
     let pos = reader.stream_position()?;
     let remaining = remaining_stream_bytes(reader)?;
-    let min_needed = u64::from(count)
-        .checked_mul(min_item_bytes)
-        .ok_or_else(|| binrw::Error::Custom {
-            pos,
-            err: Box::new(MusicDbError::TruncatedSection {
-                section: section.to_string(),
-                offset: pos,
-                needed: u64::MAX,
-                available: remaining,
-            }),
-        })?;
+    let min_needed =
+        u64::from(count)
+            .checked_mul(min_item_bytes)
+            .ok_or_else(|| binrw::Error::Custom {
+                pos,
+                err: Box::new(MusicDbError::TruncatedSection {
+                    section: section.to_string(),
+                    offset: pos,
+                    needed: u64::MAX,
+                    available: remaining,
+                }),
+            })?;
     if min_needed > remaining {
         return Err(binrw::Error::Custom {
             pos,
@@ -427,9 +428,7 @@ impl HsmaSection {
         let child_start = usize::try_from(child_pos).map_err(|_| make_trunc())?;
         let child_len = usize::try_from(child_len_u64).map_err(|_| make_trunc())?;
         let child_end = child_start.checked_add(child_len).ok_or_else(make_trunc)?;
-        let child_slice = raw_bytes
-            .get(child_start..child_end)
-            .ok_or_else(make_trunc)?;
+        let child_slice = raw_bytes.get(child_start..child_end).ok_or_else(make_trunc)?;
 
         cur.set_position(child_pos.saturating_add(child_len_u64));
 
@@ -975,10 +974,8 @@ impl RawLibraryFile {
 
 impl VisitUnknowns for RawLibraryFile {
     fn visit_unknowns<V: UnknownVisitor>(&self, _ctx: UnknownContext, visitor: &mut V) {
-        self.outer_header.visit_unknowns(
-            UnknownContext::for_section(UnknownSection::HfmaOuter),
-            visitor,
-        );
+        self.outer_header
+            .visit_unknowns(UnknownContext::for_section(UnknownSection::HfmaOuter), visitor);
         for (index, section) in self.sections.iter().enumerate() {
             let hsma_ctx = UnknownContext::for_section(UnknownSection::Hsma).with_subcontext(Some(
                 UnknownSubcontext::Hsma {
@@ -1009,8 +1006,7 @@ pub(crate) fn find_musiclibrary_bundle_dir(dir: &Path) -> Option<std::path::Path
     let well_known = [
         dir.join("Apple Music Library.musiclibrary"),
         dir.join("Music Library.musiclibrary"),
-        dir.join("Apple Music")
-            .join("Apple Music Library.musiclibrary"),
+        dir.join("Apple Music").join("Apple Music Library.musiclibrary"),
         dir.join("Music").join("Music Library.musiclibrary"),
     ];
     for candidate in well_known {

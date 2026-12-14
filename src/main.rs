@@ -573,10 +573,7 @@ fn run_info(path: Option<PathBuf>) -> Result<()> {
             .map_or_else(|| "<none>".to_string(), |d| d.to_string())
     );
     let tz_hours = f64::from(m.timezone_offset_seconds) / 3600.0;
-    println!(
-        "Timezone Offset (s)   : {} ({tz_hours:+.1}h)",
-        m.timezone_offset_seconds
-    );
+    println!("Timezone Offset (s)   : {} ({tz_hours:+.1}h)", m.timezone_offset_seconds);
     println!(
         "Cloud Library State   : {}",
         m.cloud_library_state
@@ -749,10 +746,7 @@ fn run_query_unknowns(path: Option<PathBuf>, command: &QueryCommand, json: bool)
 fn print_unknowns_report(path: &Path, report: &UnknownsReport) {
     println!("=== Unknowns & Invariant Analysis: {} ===", path.display());
     if !report.unknown_hsma_sections.is_empty() {
-        println!(
-            "\n0. Unhandled hsma sections: {}",
-            report.unknown_hsma_sections.len()
-        );
+        println!("\n0. Unhandled hsma sections: {}", report.unknown_hsma_sections.len());
         for (subtype, sig, len) in &report.unknown_hsma_sections {
             println!(
                 "   - subtype={subtype} ({}) sig={sig:?} ({len} bytes)",
@@ -760,10 +754,7 @@ fn print_unknowns_report(path: &Path, report: &UnknownsReport) {
             );
         }
     }
-    println!(
-        "\n1. Unhandled boma subtypes: {}",
-        report.unknown_boma_subtypes.len()
-    );
+    println!("\n1. Unhandled boma subtypes: {}", report.unknown_boma_subtypes.len());
     for (k, v) in &report.unknown_boma_subtypes {
         println!("   - {k}: {v} occurrences");
     }
@@ -779,34 +770,16 @@ fn print_unknowns_report(path: &Path, report: &UnknownsReport) {
         gc.artist_count,
         gc.album_count + gc.artist_count
     );
-    println!(
-        "   - First itma global_counter : {:?}",
-        gc.first_itma_global_counter
-    );
-    println!(
-        "   - Last itma global_counter  : {:?}",
-        gc.last_itma_global_counter
-    );
-    println!(
-        "   - First lpma global_counter : {:?}",
-        gc.first_lpma_global_counter
-    );
-    println!(
-        "   - Last ipfa global_counter  : {:?}",
-        gc.last_ipfa_global_counter
-    );
+    println!("   - First itma global_counter : {:?}", gc.first_itma_global_counter);
+    println!("   - Last itma global_counter  : {:?}", gc.last_itma_global_counter);
+    println!("   - First lpma global_counter : {:?}", gc.first_lpma_global_counter);
+    println!("   - Last ipfa global_counter  : {:?}", gc.last_ipfa_global_counter);
 
     let ic = &report.ipfa_short_id_verification;
     println!("\n4. ipfa Offset 40 == Target Track (itma) Global Counter Check:");
     println!("   - Total ipfa items          : {}", ic.total_ipfa_items);
-    println!(
-        "   - Matched Track PersistentID: {}",
-        ic.matched_track_persistent_id
-    );
-    println!(
-        "   - Matched itma.global_counter: {}",
-        ic.matched_itma_global_counter
-    );
+    println!("   - Matched Track PersistentID: {}", ic.matched_track_persistent_id);
+    println!("   - Matched itma.global_counter: {}", ic.matched_itma_global_counter);
     for ex in &ic.mismatched_examples {
         println!("     ! {ex}");
     }
@@ -853,19 +826,11 @@ fn run_diff(path_a: &Path, path_b: &Path, json: bool) -> Result<()> {
 }
 
 fn print_diff_header_and_counts(path_a: &Path, path_b: &Path, report: &LibraryDiffReport) {
-    println!(
-        "=== Library Diff: {} vs {} ===",
-        path_a.display(),
-        path_b.display()
-    );
+    println!("=== Library Diff: {} vs {} ===", path_a.display(), path_b.display());
     if !report.hfma_changed_4byte_offsets.is_empty() {
         println!("\nhfma (outer header) 4-byte changes:");
         for (off, va, vb) in &report.hfma_changed_4byte_offsets {
-            println!(
-                "  offset {:>3}..{:>3}: 0x{va:08X} ({va}) -> 0x{vb:08X} ({vb})",
-                off,
-                off + 4
-            );
+            println!("  offset {:>3}..{:>3}: 0x{va:08X} ({va}) -> 0x{vb:08X} ({vb})", off, off + 4);
         }
     }
     if report.hsma_10_hex_a == report.hsma_10_hex_b {
@@ -879,11 +844,7 @@ fn print_diff_header_and_counts(path_a: &Path, path_b: &Path, report: &LibraryDi
     if !report.plma_changed_4byte_offsets.is_empty() || !report.plma_boma_changes.is_empty() {
         println!("\nplma (LibraryMaster) changes:");
         for (off, va, vb) in &report.plma_changed_4byte_offsets {
-            println!(
-                "  offset {:>3}..{:>3}: 0x{va:08X} ({va}) -> 0x{vb:08X} ({vb})",
-                off,
-                off + 4
-            );
+            println!("  offset {:>3}..{:>3}: 0x{va:08X} ({va}) -> 0x{vb:08X} ({vb})", off, off + 4);
         }
         for bc in &report.plma_boma_changes {
             println!("  * {bc}");
@@ -910,30 +871,16 @@ fn print_diff_header_and_counts(path_a: &Path, path_b: &Path, report: &LibraryDi
 fn print_diff_entities(report: &LibraryDiffReport) {
     println!("\nitma 4-byte offsets that changed across common tracks:");
     for (off, cnt) in &report.itma_offset_change_frequencies {
-        println!(
-            "  offset {:>3}..{:>3}: changed in {cnt} tracks",
-            off,
-            off + 4
-        );
+        println!("  offset {:>3}..{:>3}: changed in {cnt} tracks", off, off + 4);
     }
     println!("\nTrackNumerics (boma 0x01) 4-byte offsets that changed across common tracks:");
     for (off, cnt) in &report.track_numerics_offset_change_frequencies {
-        println!(
-            "  offset {:>3}..{:>3}: changed in {cnt} tracks",
-            off,
-            off + 4
-        );
+        println!("  offset {:>3}..{:>3}: changed in {cnt} tracks", off, off + 4);
     }
     if !report.sample_track_diffs.is_empty() {
-        println!(
-            "\nDetailed Track Diffs ({} tracks):",
-            report.sample_track_diffs.len()
-        );
+        println!("\nDetailed Track Diffs ({} tracks):", report.sample_track_diffs.len());
         for td in &report.sample_track_diffs {
-            println!(
-                "  [Track {}] {:?} - {:?}",
-                td.persistent_id, td.artist, td.title
-            );
+            println!("  [Track {}] {:?} - {:?}", td.persistent_id, td.artist, td.title);
             for hl in &td.high_level_changes {
                 println!("    hl: {hl}");
             }
@@ -1003,10 +950,7 @@ fn print_xml_check_report(musicdb_path: &Path, xml_path: &Path, report: &XmlComp
     );
     println!("Tracks in XML             : {}", report.xml_track_count);
     println!("Tracks in MusicDB         : {}", report.musicdb_track_count);
-    println!(
-        "Matched by Persistent ID  : {}",
-        report.matched_by_persistent_id
-    );
+    println!("Matched by Persistent ID  : {}", report.matched_by_persistent_id);
     println!("\nField Match Rates (exact equality across matched tracks):");
     for (field, (matched, total)) in &report.field_match_counts {
         let pct = if *total > 0 {
@@ -1145,11 +1089,9 @@ fn run_query_playlist(input: &Path, query: Option<&str>, json: bool) -> Result<(
         .or_else(|| lib.playlist_by_name(query))
         .or_else(|| {
             let q = query.to_lowercase();
-            lib.playlists.iter().find(|p| {
-                p.name
-                    .as_deref()
-                    .is_some_and(|n| n.to_lowercase().contains(&q))
-            })
+            lib.playlists
+                .iter()
+                .find(|p| p.name.as_deref().is_some_and(|n| n.to_lowercase().contains(&q)))
         })
         .ok_or_else(|| anyhow::anyhow!("No playlist matching {query:?} found"))?;
     if json {
@@ -1234,15 +1176,9 @@ fn run_query_track(input: &Path, query: &str, json: bool) -> Result<()> {
         lib.tracks
             .iter()
             .filter(|t| {
-                t.title
-                    .as_deref()
-                    .is_some_and(|s| s.to_lowercase().contains(&q))
-                    || t.artist
-                        .as_deref()
-                        .is_some_and(|s| s.to_lowercase().contains(&q))
-                    || t.album
-                        .as_deref()
-                        .is_some_and(|s| s.to_lowercase().contains(&q))
+                t.title.as_deref().is_some_and(|s| s.to_lowercase().contains(&q))
+                    || t.artist.as_deref().is_some_and(|s| s.to_lowercase().contains(&q))
+                    || t.album.as_deref().is_some_and(|s| s.to_lowercase().contains(&q))
             })
             .collect()
     };
@@ -1517,53 +1453,26 @@ mod tests {
                 "--nonzero + --include-zero",
                 &["-f", "iama.unk_28", "--nonzero", "--include-zero"],
             ),
-            (
-                "--nonzero + --only-zeros",
-                &["-f", "iama.unk_28", "--nonzero", "--only-zeros"],
-            ),
+            ("--nonzero + --only-zeros", &["-f", "iama.unk_28", "--nonzero", "--only-zeros"]),
             (
                 "--include-zero + --only-zeros",
                 &["-f", "iama.unk_28", "--include-zero", "--only-zeros"],
             ),
-            (
-                "--value + --only-zeros",
-                &["-f", "iama.unk_28", "-v", "0", "--only-zeros"],
-            ),
-            (
-                "--value + --nonzero",
-                &["-f", "iama.unk_28", "-v", "2", "--nonzero"],
-            ),
-            (
-                "--examples + --all",
-                &["-f", "iama.unk_28", "--examples", "5", "--all"],
-            ),
-            (
-                "--tracks + --all",
-                &["-f", "iama.unk_28", "--tracks", "5", "--all"],
-            ),
+            ("--value + --only-zeros", &["-f", "iama.unk_28", "-v", "0", "--only-zeros"]),
+            ("--value + --nonzero", &["-f", "iama.unk_28", "-v", "2", "--nonzero"]),
+            ("--examples + --all", &["-f", "iama.unk_28", "--examples", "5", "--all"]),
+            ("--tracks + --all", &["-f", "iama.unk_28", "--tracks", "5", "--all"]),
             ("--list-fields + --value", &["--list-fields", "-v", "2"]),
-            (
-                "--list-fields + --include-zero",
-                &["--list-fields", "--include-zero"],
-            ),
+            ("--list-fields + --include-zero", &["--list-fields", "--include-zero"]),
             ("--list-fields + --flat", &["--list-fields", "--flat"]),
-            (
-                "--list-fields + --examples",
-                &["--list-fields", "--examples", "5"],
-            ),
-            (
-                "--list-fields + --tracks",
-                &["--list-fields", "--tracks", "5"],
-            ),
+            ("--list-fields + --examples", &["--list-fields", "--examples", "5"]),
+            ("--list-fields + --tracks", &["--list-fields", "--tracks", "5"]),
             ("--list-fields + --all", &["--list-fields", "--all"]),
         ];
         for (desc, extra) in bad_flag_combos {
             let mut argv = vec!["musicdb", "query-unknowns"];
             argv.extend_from_slice(extra);
-            assert!(
-                Cli::try_parse_from(argv).is_err(),
-                "{desc} must be rejected by clap"
-            );
+            assert!(Cli::try_parse_from(argv).is_err(), "{desc} must be rejected by clap");
         }
     }
 }

@@ -243,16 +243,14 @@ mod tests {
     fn apple_timestamp_binrw_roundtrip() {
         let ts = AppleTimestamp::new(3_800_000_000);
         let mut le_buf = Vec::new();
-        ts.write_le(&mut Cursor::new(&mut le_buf))
-            .expect("write_le");
+        ts.write_le(&mut Cursor::new(&mut le_buf)).expect("write_le");
         assert_eq!(le_buf, 3_800_000_000u32.to_le_bytes());
 
         let parsed_le = AppleTimestamp::read_le(&mut Cursor::new(&le_buf)).expect("read_le");
         assert_eq!(parsed_le, ts);
 
         let mut be_buf = Vec::new();
-        ts.write_be(&mut Cursor::new(&mut be_buf))
-            .expect("write_be");
+        ts.write_be(&mut Cursor::new(&mut be_buf)).expect("write_be");
         assert_eq!(be_buf, 3_800_000_000u32.to_be_bytes());
 
         let parsed_be = AppleTimestamp::read_be(&mut Cursor::new(&be_buf)).expect("read_be");

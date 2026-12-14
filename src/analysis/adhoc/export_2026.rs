@@ -223,17 +223,13 @@ fn inspect_playlists(raw: &RawLibraryFile, exp_playlists: &[ExportPlaylist]) {
 
 fn inspect_albums(raw: &RawLibraryFile, exp_albums: &[ExportAlbum]) {
     println!("\n=== 2. ALBUMS iama EXACT JOIN BY boma 0x0133 (CloudAlbumId) ===");
-    let alb_by_lid: HashMap<&str, &ExportAlbum> = exp_albums
-        .iter()
-        .map(|a| (a.album_id.as_str(), a))
-        .collect();
+    let alb_by_lid: HashMap<&str, &ExportAlbum> =
+        exp_albums.iter().map(|a| (a.album_id.as_str(), a)).collect();
 
     let mut alb_track_stats: HashMap<u64, (usize, usize, usize)> = HashMap::new();
     if let Some(tracks) = track_list(raw) {
         for tr in &tracks.tracks {
-            let e = alb_track_stats
-                .entry(tr.header.album_persistent_id)
-                .or_default();
+            let e = alb_track_stats.entry(tr.header.album_persistent_id).or_default();
             e.0 += 1;
             e.1 += usize::from(tr.header.downloaded_status == 1);
             e.2 += usize::from(tr.header.playlist_only == 1);
@@ -307,10 +303,8 @@ fn inspect_albums(raw: &RawLibraryFile, exp_albums: &[ExportAlbum]) {
 
 fn inspect_artists(raw: &RawLibraryFile, exp_artists: &[ExportArtist]) {
     println!("\n=== 3. ARTISTS iAma EXACT JOIN BY boma 0x0193 (CloudArtistId) ===");
-    let art_by_rid: HashMap<&str, &ExportArtist> = exp_artists
-        .iter()
-        .map(|a| (a.artist_id.as_str(), a))
-        .collect();
+    let art_by_rid: HashMap<&str, &ExportArtist> =
+        exp_artists.iter().map(|a| (a.artist_id.as_str(), a)).collect();
 
     let mut present = 0usize;
     let mut matched = 0usize;
@@ -339,13 +333,7 @@ fn inspect_artists(raw: &RawLibraryFile, exp_artists: &[ExportArtist]) {
                     *fav_diffs.entry(diff).or_default() += 1;
                 }
                 *unk_vs_vis
-                    .entry((
-                        ea.visible,
-                        h.unk_24.0,
-                        h.unk_26_28.0,
-                        h.unk_28.0,
-                        h.unk_103.0,
-                    ))
+                    .entry((ea.visible, h.unk_24.0, h.unk_26_28.0, h.unk_28.0, h.unk_103.0))
                     .or_default() += 1;
             }
         }
@@ -424,10 +412,7 @@ fn inspect_timeline(extra_dbs: &[PathBuf]) -> Result<()> {
         let mut sugg_matrix: BTreeMap<(u16, bool), usize> = BTreeMap::new();
         if let Some(pls) = playlist_list(&r) {
             for pl in &pls.playlists {
-                let ts324 = pl
-                    .header
-                    .date_suggestion_flag_modified
-                    .unwrap_or(AppleTimestamp(0));
+                let ts324 = pl.header.date_suggestion_flag_modified.unwrap_or(AppleTimestamp(0));
                 *sugg_matrix
                     .entry((pl.header.suggestion_flag, ts324.0 > 2))
                     .or_default() += 1;

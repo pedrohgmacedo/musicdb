@@ -548,9 +548,7 @@ impl UnknownValue for TailBytes {
     ) -> Result<Self, D::Error> {
         use serde::de::Error;
         let s: String = serde::Deserialize::deserialize(deserializer)?;
-        hex::decode(&s)
-            .map(Self::from_vec)
-            .map_err(D::Error::custom)
+        hex::decode(&s).map(Self::from_vec).map_err(D::Error::custom)
     }
 }
 
@@ -833,10 +831,7 @@ impl fmt::Display for UnknownSubcontext {
             Self::TrackNumerics {
                 boma_index,
                 subrecord_kind,
-            } => write!(
-                f,
-                "boma[{boma_index}] TrackNumerics(subrecord_kind={subrecord_kind})"
-            ),
+            } => write!(f, "boma[{boma_index}] TrackNumerics(subrecord_kind={subrecord_kind})"),
             Self::CloudDeletion {
                 index,
                 cloud_saga_id,
@@ -1081,9 +1076,7 @@ mod tests {
             .expect_err("header_size < fixed_size must fail");
         match err {
             binrw::Error::Custom { err, .. } => {
-                let inner = err
-                    .downcast_ref::<MusicDbError>()
-                    .expect("expected MusicDbError");
+                let inner = err.downcast_ref::<MusicDbError>().expect("expected MusicDbError");
                 assert!(matches!(
                     inner,
                     MusicDbError::InvalidHeaderSize {
@@ -1101,9 +1094,7 @@ mod tests {
             .expect_err("truncated tail must fail");
         match err {
             binrw::Error::Custom { err, .. } => {
-                let inner = err
-                    .downcast_ref::<MusicDbError>()
-                    .expect("expected MusicDbError");
+                let inner = err.downcast_ref::<MusicDbError>().expect("expected MusicDbError");
                 assert!(matches!(
                     inner,
                     MusicDbError::TruncatedSection {
@@ -1124,9 +1115,7 @@ mod tests {
             "TailBytes should not exceed Vec<u8> stack size"
         );
         for len in [0usize, 1, 4, 8, 16, 17, 32] {
-            let raw: Vec<u8> = (0..len)
-                .map(|i| u8::try_from(i % 251).expect("byte"))
-                .collect();
+            let raw: Vec<u8> = (0..len).map(|i| u8::try_from(i % 251).expect("byte")).collect();
             let from_slice = TailBytes::from_slice(&raw);
             let from_vec = TailBytes::from_vec(raw.clone());
             let mut cur = Cursor::new(raw.as_slice());

@@ -319,13 +319,10 @@ impl SanityCollector {
             buckets: BTreeMap::new(),
         });
         group.total_occurrences += 1;
-        let bucket = group
-            .buckets
-            .entry(finding.value)
-            .or_insert_with(|| BucketAccum {
-                count: 0,
-                examples: Vec::new(),
-            });
+        let bucket = group.buckets.entry(finding.value).or_insert_with(|| BucketAccum {
+            count: 0,
+            examples: Vec::new(),
+        });
         bucket.count += 1;
         if bucket.examples.len() < self.max_examples {
             bucket.examples.push(SanitySectionExample {
@@ -1138,14 +1135,7 @@ pub(crate) fn analyze_sanity(raw: &RawLibraryFile, opts: &SanityCheckOptions) ->
 fn check_hfma_section_counts(c: &mut SanityCollector, raw: &RawLibraryFile) {
     let h = &raw.outer_header;
     let ctx = format!("hfma[{}]", PersistentId(h.library_persistent_id));
-    c.check_section_count(
-        "hfma",
-        "56..60",
-        "hsma_count",
-        h.hsma_count,
-        raw.sections.len(),
-        &ctx,
-    );
+    c.check_section_count("hfma", "56..60", "hsma_count", h.hsma_count, raw.sections.len(), &ctx);
 
     let mut list_tracks = 0usize;
     let mut list_albums = 0usize;
@@ -1169,30 +1159,9 @@ fn check_hfma_section_counts(c: &mut SanityCollector, raw: &RawLibraryFile) {
             _ => {}
         }
     }
-    c.check_section_count(
-        "hfma",
-        "68..72",
-        "track_count",
-        h.track_count,
-        list_tracks,
-        &ctx,
-    );
-    c.check_section_count(
-        "hfma",
-        "76..80",
-        "album_count",
-        h.album_count,
-        list_albums,
-        &ctx,
-    );
-    c.check_section_count(
-        "hfma",
-        "80..84",
-        "artist_count",
-        h.artist_count,
-        list_artists,
-        &ctx,
-    );
+    c.check_section_count("hfma", "68..72", "track_count", h.track_count, list_tracks, &ctx);
+    c.check_section_count("hfma", "76..80", "album_count", h.album_count, list_albums, &ctx);
+    c.check_section_count("hfma", "80..84", "artist_count", h.artist_count, list_artists, &ctx);
     c.check_section_count(
         "hfma",
         "72..76",
@@ -1294,10 +1263,7 @@ fn check_plma(c: &mut SanityCollector, outer: &HfmaHeader, plma: &LibraryMasterS
         &ctx,
         None,
     );
-    if matches!(
-        CloudLibraryState::from(h.cloud_library_state),
-        CloudLibraryState::Unknown(_)
-    ) {
+    if matches!(CloudLibraryState::from(h.cloud_library_state), CloudLibraryState::Unknown(_)) {
         c.check_enum_fallthrough(
             "plma",
             "12..16",
@@ -1381,21 +1347,9 @@ fn check_plma_mirrors(
     let dsid = outer.apple_store_account_id;
     if dsid != 0 {
         for (offset, field, val) in [
-            (
-                "46..54",
-                "apple_store_account_id_1",
-                h.apple_store_account_id_1,
-            ),
-            (
-                "84..92",
-                "apple_store_account_id_2",
-                h.apple_store_account_id_2,
-            ),
-            (
-                "104..112",
-                "apple_store_account_id",
-                h.apple_store_account_id,
-            ),
+            ("46..54", "apple_store_account_id_1", h.apple_store_account_id_1),
+            ("84..92", "apple_store_account_id_2", h.apple_store_account_id_2),
+            ("104..112", "apple_store_account_id", h.apple_store_account_id),
         ] {
             if val != 0 && val != dsid {
                 c.check_mirror_mismatch(
@@ -1420,22 +1374,8 @@ fn check_album(c: &mut SanityCollector, album: &AlbumItem, ids: &LibraryIdIndex)
         find_boma_str(&album.bomas, BomaSubtype::AlbumTitle),
         find_boma_str(&album.bomas, BomaSubtype::AlbumArtist12d),
     );
-    c.check_bool(
-        "iama",
-        "25",
-        "is_compilation",
-        u32::from(h.is_compilation),
-        &ctx,
-        None,
-    );
-    c.check_bool(
-        "iama",
-        "26",
-        "playlist_only",
-        u32::from(h.playlist_only),
-        &ctx,
-        None,
-    );
+    c.check_bool("iama", "25", "is_compilation", u32::from(h.is_compilation), &ctx, None);
+    c.check_bool("iama", "26", "playlist_only", u32::from(h.playlist_only), &ctx, None);
     c.check_star_rating("iama", "40", h.star_rating, &ctx);
     if !matches!(h.star_rating_inheritance, 0 | 0x01 | 0x20) {
         c.check_state_value(
@@ -1448,10 +1388,8 @@ fn check_album(c: &mut SanityCollector, album: &AlbumItem, ids: &LibraryIdIndex)
         );
     }
     check_suggestion_flag(c, "iama", "42..44", h.suggestion_flag, &ctx);
-    let has_catalog_genre_boma = album
-        .bomas
-        .iter()
-        .any(|b| b.kind() == BomaSubtype::CatalogAlbumGenre);
+    let has_catalog_genre_boma =
+        album.bomas.iter().any(|b| b.kind() == BomaSubtype::CatalogAlbumGenre);
     if !matches!(h.catalog_genre_flag, 0 | 2) {
         c.check_state_value(
             "iama",
@@ -1589,14 +1527,7 @@ fn check_artist(c: &mut SanityCollector, artist: &ArtistItem) {
         find_boma_str(&artist.bomas, BomaSubtype::ArtistName),
         None,
     );
-    c.check_bool(
-        "iAma",
-        "25",
-        "playlist_only",
-        u32::from(h.playlist_only),
-        &ctx,
-        None,
-    );
+    c.check_bool("iAma", "25", "playlist_only", u32::from(h.playlist_only), &ctx, None);
     check_suggestion_flag(c, "iAma", "101..103", h.suggestion_flag, &ctx);
     check_artwork_states(
         c,
@@ -1819,18 +1750,8 @@ fn check_track_bounds(c: &mut SanityCollector, track: &TrackItem, ctx: &str) {
         });
     }
     let pairs: [(&str, &str, u16, u16); 3] = [
-        (
-            "160..162,116..118",
-            "track_number/track_total",
-            h.track_number,
-            h.track_total,
-        ),
-        (
-            "84..86,90..92",
-            "disc_number/disc_total",
-            h.disc_number,
-            h.disc_total,
-        ),
+        ("160..162,116..118", "track_number/track_total", h.track_number, h.track_total),
+        ("84..86,90..92", "disc_number/disc_total", h.disc_number, h.disc_total),
         (
             "88..90,86..88",
             "movement_number/movement_total",
@@ -1873,35 +1794,15 @@ fn check_track_bounds(c: &mut SanityCollector, track: &TrackItem, ctx: &str) {
 fn check_track_booleans(c: &mut SanityCollector, track: &TrackItem, ctx: &str) {
     let h = &track.header;
     let fields: [(&str, &str, u8); 16] = [
-        (
-            "30",
-            "checkbox_skip_when_shuffling",
-            h.checkbox_skip_when_shuffling,
-        ),
+        ("30", "checkbox_skip_when_shuffling", h.checkbox_skip_when_shuffling),
         ("31", "has_been_played", h.has_been_played),
         ("33", "is_cloud_synced", h.is_cloud_synced),
-        (
-            "38",
-            "checkbox_album_is_compilation",
-            h.checkbox_album_is_compilation,
-        ),
+        ("38", "checkbox_album_is_compilation", h.checkbox_album_is_compilation),
         ("39", "playlist_only", h.playlist_only),
         ("42", "checkbox_disabled", h.checkbox_disabled),
-        (
-            "44",
-            "has_pending_cloud_lyrics_upload",
-            h.has_pending_cloud_lyrics_upload,
-        ),
-        (
-            "46",
-            "has_unsynced_local_changes",
-            h.has_unsynced_local_changes,
-        ),
-        (
-            "49",
-            "checkbox_part_of_gapless_album",
-            h.checkbox_part_of_gapless_album,
-        ),
+        ("44", "has_pending_cloud_lyrics_upload", h.has_pending_cloud_lyrics_upload),
+        ("46", "has_unsynced_local_changes", h.has_unsynced_local_changes),
+        ("49", "checkbox_part_of_gapless_album", h.checkbox_part_of_gapless_album),
         (
             "50",
             "checkbox_remember_playback_position",
@@ -1912,27 +1813,11 @@ fn check_track_booleans(c: &mut SanityCollector, track: &TrackItem, ctx: &str) {
             "checkbox_show_composer_in_all_views",
             h.checkbox_show_composer_in_all_views,
         ),
-        (
-            "52",
-            "checkbox_use_work_and_movement",
-            h.checkbox_use_work_and_movement,
-        ),
-        (
-            "53",
-            "has_extended_text_metadata",
-            h.has_extended_text_metadata,
-        ),
+        ("52", "checkbox_use_work_and_movement", h.checkbox_use_work_and_movement),
+        ("53", "has_extended_text_metadata", h.has_extended_text_metadata),
         ("54", "has_asset_info_plist", h.has_asset_info_plist),
-        (
-            "55",
-            "has_playback_or_bounds_activity",
-            h.has_playback_or_bounds_activity,
-        ),
-        (
-            "255",
-            "has_pending_cloud_lyrics",
-            h.has_pending_cloud_lyrics,
-        ),
+        ("55", "has_playback_or_bounds_activity", h.has_playback_or_bounds_activity),
+        ("255", "has_pending_cloud_lyrics", h.has_pending_cloud_lyrics),
     ];
     for (offset, field, raw) in fields {
         c.check_bool("itma", offset, field, u32::from(raw), ctx, None);
@@ -1941,10 +1826,7 @@ fn check_track_booleans(c: &mut SanityCollector, track: &TrackItem, ctx: &str) {
 
 fn check_track_enums_and_flags(c: &mut SanityCollector, track: &TrackItem, ctx: &str) {
     let h = &track.header;
-    if matches!(
-        DownloadedStatus::from(h.downloaded_status),
-        DownloadedStatus::Unknown(_)
-    ) {
+    if matches!(DownloadedStatus::from(h.downloaded_status), DownloadedStatus::Unknown(_)) {
         c.check_enum_fallthrough(
             "itma",
             "57",
@@ -1964,10 +1846,7 @@ fn check_track_enums_and_flags(c: &mut SanityCollector, track: &TrackItem, ctx: 
             None,
         );
     }
-    if matches!(
-        ContentRating::from(h.content_rating),
-        ContentRating::Unknown(_)
-    ) {
+    if matches!(ContentRating::from(h.content_rating), ContentRating::Unknown(_)) {
         c.check_enum_fallthrough(
             "itma",
             "59",
@@ -2094,10 +1973,7 @@ fn check_track_sort_slot(
             "66..72",
             "auto_sort_flags",
             "HAS_SORT_STRING flag disagrees with presence of corresponding sort boma",
-            format!(
-                "flag={raw:#04x}, boma({:#06x})={has_sort_boma}",
-                subtype.raw()
-            ),
+            format!("flag={raw:#04x}, boma({:#06x})={has_sort_boma}", subtype.raw()),
             ctx,
             sub,
         );
@@ -2161,27 +2037,11 @@ fn check_track_numerics_booleans(
     sub: Option<String>,
 ) {
     let bool_fields: [(&str, &str, u32); 7] = [
-        (
-            "20",
-            "is_cloud_unavailable",
-            u32::from(n.is_cloud_unavailable),
-        ),
+        ("20", "is_cloud_unavailable", u32::from(n.is_cloud_unavailable)),
         ("27", "is_vbr", u32::from(n.is_vbr)),
-        (
-            "34",
-            "is_apple_music_catalog",
-            u32::from(n.is_apple_music_catalog),
-        ),
-        (
-            "36",
-            "is_apple_digital_master",
-            u32::from(n.is_apple_digital_master),
-        ),
-        (
-            "39",
-            "is_available_in_catalog",
-            u32::from(n.is_available_in_catalog),
-        ),
+        ("34", "is_apple_music_catalog", u32::from(n.is_apple_music_catalog)),
+        ("36", "is_apple_digital_master", u32::from(n.is_apple_digital_master)),
+        ("39", "is_available_in_catalog", u32::from(n.is_available_in_catalog)),
         ("40", "is_local_mp3", u32::from(n.is_local_mp3)),
         ("41", "is_local_video", u32::from(n.is_local_video)),
     ];
@@ -2225,10 +2085,7 @@ fn check_track_numerics_traits_and_fourcc(
             "336..340",
             "downloaded_audio_traits",
             "downloaded_audio_traits is non-zero on non-local subrecord",
-            format!(
-                "traits={:#x}, subrecord_kind={}",
-                n.downloaded_audio_traits, n.subrecord_kind
-            ),
+            format!("traits={:#x}, subrecord_kind={}", n.downloaded_audio_traits, n.subrecord_kind),
             ctx,
             sub.clone(),
         );
@@ -2250,14 +2107,7 @@ fn check_track_numerics_traits_and_fourcc(
         ctx,
         sub.clone(),
     );
-    c.check_fourcc(
-        "TrackNumerics",
-        "148..152",
-        "codec_fourcc",
-        n.codec_fourcc,
-        ctx,
-        sub,
-    );
+    c.check_fourcc("TrackNumerics", "148..152", "codec_fourcc", n.codec_fourcc, ctx, sub);
 }
 
 fn check_track_numerics_states_and_mirrors(
@@ -2267,12 +2117,7 @@ fn check_track_numerics_states_and_mirrors(
     sub: Option<&str>,
 ) {
     let checks: [(&str, &str, u32, bool); 7] = [
-        (
-            "4..8",
-            "subrecord_kind",
-            n.subrecord_kind,
-            matches!(n.subrecord_kind, 1 | 3),
-        ),
+        ("4..8", "subrecord_kind", n.subrecord_kind, matches!(n.subrecord_kind, 1 | 3)),
         (
             "54",
             "asset_container_kind",
@@ -2297,12 +2142,7 @@ fn check_track_numerics_states_and_mirrors(
             u32::from(n.audio_channel_count),
             matches!(n.audio_channel_count, 0 | 1 | 2 | 4 | 6 | 8),
         ),
-        (
-            "100..104",
-            "drm_platform",
-            n.drm_platform,
-            matches!(n.drm_platform, 0..=2),
-        ),
+        ("100..104", "drm_platform", n.drm_platform, matches!(n.drm_platform, 0..=2)),
         (
             "144..148",
             "cloud_codec_kind",
@@ -2546,14 +2386,7 @@ fn check_track_plays_skips(
 }
 
 fn check_video_info(c: &mut SanityCollector, v: &VideoInfo, ctx: &str) {
-    c.check_fourcc(
-        "VideoInfo",
-        "12..16",
-        "codec_fourcc",
-        v.codec_fourcc,
-        ctx,
-        None,
-    );
+    c.check_fourcc("VideoInfo", "12..16", "codec_fourcc", v.codec_fourcc, ctx, None);
 }
 
 fn check_playlist(c: &mut SanityCollector, playlist: &PlaylistItem, ids: &LibraryIdIndex) {
@@ -2713,14 +2546,7 @@ fn check_playlist_header_fields(c: &mut SanityCollector, playlist: &PlaylistItem
     for (offset, field, raw) in bools {
         c.check_bool("lpma", offset, field, u32::from(raw), ctx, None);
     }
-    c.check_bool(
-        "lpma",
-        "214..218",
-        "is_cloud_synced",
-        h.is_cloud_synced,
-        ctx,
-        None,
-    );
+    c.check_bool("lpma", "214..218", "is_cloud_synced", h.is_cloud_synced, ctx, None);
     if matches!(
         DistinguishedPlaylistKind::from(h.distinguished_kind),
         DistinguishedPlaylistKind::Other(_)
@@ -2739,20 +2565,10 @@ fn check_playlist_header_fields(c: &mut SanityCollector, playlist: &PlaylistItem
         .bomas
         .iter()
         .filter(|b| {
-            matches!(
-                b.payload,
-                BomaPayload::PlaylistItem(_) | BomaPayload::PlaylistItemCompact(_)
-            )
+            matches!(b.payload, BomaPayload::PlaylistItem(_) | BomaPayload::PlaylistItemCompact(_))
         })
         .count();
-    c.check_section_count(
-        "lpma",
-        "16..20",
-        "track_count",
-        h.track_count,
-        item_count,
-        ctx,
-    );
+    c.check_section_count("lpma", "16..20", "track_count", h.track_count, item_count, ctx);
     c.check_count_vs_true(
         "lpma",
         "174..182",
@@ -2761,10 +2577,7 @@ fn check_playlist_header_fields(c: &mut SanityCollector, playlist: &PlaylistItem
         h.true_play_count,
         ctx,
     );
-    if matches!(
-        PlaylistShareMode::from(h.cloud_share_mode),
-        PlaylistShareMode::Unknown(_)
-    ) {
+    if matches!(PlaylistShareMode::from(h.cloud_share_mode), PlaylistShareMode::Unknown(_)) {
         c.check_enum_fallthrough(
             "lpma",
             "308..312",
@@ -2841,39 +2654,21 @@ fn check_playlist_timestamps(c: &mut SanityCollector, playlist: &PlaylistItem, c
 fn check_smart_options(c: &mut SanityCollector, opts: &SmartPlaylistOptions, ctx: &str) {
     let bools: [(&str, &str, u8); 6] = [
         ("0", "checkbox_live_updating", opts.checkbox_live_updating),
-        (
-            "1",
-            "checkbox_enable_matching_rules",
-            opts.checkbox_enable_matching_rules,
-        ),
+        ("1", "checkbox_enable_matching_rules", opts.checkbox_enable_matching_rules),
         ("2", "checkbox_enable_limit", opts.checkbox_enable_limit),
         (
             "12",
             "checkbox_match_only_checked_items",
             opts.checkbox_match_only_checked_items,
         ),
-        (
-            "13",
-            "negate_limit_selection_method",
-            opts.negate_limit_selection_method,
-        ),
+        ("13", "negate_limit_selection_method", opts.negate_limit_selection_method),
         ("14", "is_genius", opts.is_genius),
     ];
     for (offset, field, raw) in bools {
-        c.check_bool(
-            "SmartPlaylistOptions",
-            offset,
-            field,
-            u32::from(raw),
-            ctx,
-            None,
-        );
+        c.check_bool("SmartPlaylistOptions", offset, field, u32::from(raw), ctx, None);
     }
     if (opts.checkbox_enable_limit != 0 || opts.limit_unit != 3)
-        && matches!(
-            SmartLimitUnit::from(opts.limit_unit),
-            SmartLimitUnit::Unknown(_)
-        )
+        && matches!(SmartLimitUnit::from(opts.limit_unit), SmartLimitUnit::Unknown(_))
     {
         c.check_enum_fallthrough(
             "SmartPlaylistOptions",
@@ -3077,10 +2872,7 @@ fn check_smart_rule_args(
     sub: &str,
     ids: Option<&LibraryIdIndex>,
 ) {
-    if matches!(
-        operator,
-        SmartOperator::InTheLast | SmartOperator::NotInTheLast
-    ) {
+    if matches!(operator, SmartOperator::InTheLast | SmartOperator::NotInTheLast) {
         check_slst_relative_rule(c, args, ctx, sub);
         return;
     }
@@ -3209,10 +3001,7 @@ fn check_slst_absolute_date(
 }
 
 fn check_cloud_deletion(c: &mut SanityCollector, item: &CloudDeletionItem) {
-    if matches!(
-        CloudDeletionKind::from(item.deletion_kind),
-        CloudDeletionKind::Unknown(_)
-    ) {
+    if matches!(CloudDeletionKind::from(item.deletion_kind), CloudDeletionKind::Unknown(_)) {
         let ctx = format!("dCma[saga_id={}]", item.cloud_saga_id);
         c.check_enum_fallthrough(
             "dCma",
@@ -3269,10 +3058,7 @@ fn check_artwork_states(
     f: ArtworkStateFields<'_>,
     ctx: &str,
 ) {
-    if !matches!(
-        f.source_kind,
-        0 | 6 | 12 | 13 | 45 | 60 | 63 | 70 | 101 | 102
-    ) {
+    if !matches!(f.source_kind, 0 | 6 | 12 | 13 | 45 | 60 | 63 | 70 | 101 | 102) {
         c.check_state_value(
             section,
             f.source_offset,
@@ -3431,25 +3217,10 @@ fn check_boma_string_section(
 ) {
     if !matches!(s.encoding, 1 | 2) {
         let section = format!("{parent}::boma({:#06x})", boma.subtype);
-        c.check_state_value(
-            &section,
-            "0..4",
-            "encoding",
-            s.encoding.to_string(),
-            ctx,
-            None,
-        );
+        c.check_state_value(&section, "0..4", "encoding", s.encoding.to_string(), ctx, None);
     }
     let text = s.decode_text();
-    check_boma_string(
-        c,
-        parent,
-        boma.subtype,
-        &text,
-        &s.raw_string_bytes,
-        s.encoding == 1,
-        ctx,
-    );
+    check_boma_string(c, parent, boma.subtype, &text, &s.raw_string_bytes, s.encoding == 1, ctx);
     if boma.kind().payload_kind() == BomaPayloadKind::StringSectionPlist {
         let xml_bytes = if s.encoding == 1 {
             text.as_bytes()
@@ -3554,10 +3325,7 @@ fn check_boma_string(
     let section = format!("{parent}::boma({subtype:#06x})");
     let kind = BomaSubtype::from(subtype);
     let field = kind.name();
-    let sensitive = matches!(
-        kind,
-        BomaSubtype::PurchaserEmail | BomaSubtype::PurchaserName
-    );
+    let sensitive = matches!(kind, BomaSubtype::PurchaserEmail | BomaSubtype::PurchaserName);
     let preview = || {
         if sensitive {
             "<redacted>".to_string()
@@ -3916,10 +3684,7 @@ fn is_weird_char(ch: char) -> bool {
 }
 
 fn find_boma_str(bomas: &[BomaSection], subtype: BomaSubtype) -> Option<String> {
-    if matches!(
-        subtype,
-        BomaSubtype::PurchaserEmail | BomaSubtype::PurchaserName
-    ) {
+    if matches!(subtype, BomaSubtype::PurchaserEmail | BomaSubtype::PurchaserName) {
         return None;
     }
     bomas
@@ -4186,24 +3951,9 @@ mod tests {
             true,
             "itma[1]",
         );
-        check_boma_string(
-            &mut c,
-            "itma",
-            0x0007,
-            "#!#999#!#",
-            b"#!#999#!#",
-            false,
-            "itma[1]",
-        );
+        check_boma_string(&mut c, "itma", 0x0007, "#!#999#!#", b"#!#999#!#", false, "itma[1]");
         check_xml_plist(&mut c, "itma", 0x0036, b"<not valid xml", "itma[1]");
-        c.check_fourcc(
-            "TrackNumerics",
-            "64..68",
-            "file_type_fourcc",
-            0x00FF_0001,
-            "itma[1]",
-            None,
-        );
+        c.check_fourcc("TrackNumerics", "64..68", "file_type_fourcc", 0x00FF_0001, "itma[1]", None);
 
         let report = c.finish(&opts, &HfmaHeader::default());
         let rules: Vec<&str> = report.findings.iter().map(|g| g.rule_id).collect();
@@ -4218,10 +3968,7 @@ mod tests {
 
     fn build_minimal_rush_raw() -> RawLibraryFile {
         // Minimal boma 0x0002 ("Tom Sawyer" UTF-16LE).
-        let text_bytes: Vec<u8> = "Tom Sawyer"
-            .encode_utf16()
-            .flat_map(u16::to_le_bytes)
-            .collect();
+        let text_bytes: Vec<u8> = "Tom Sawyer".encode_utf16().flat_map(u16::to_le_bytes).collect();
         let boma_total = u32::try_from(20 + 16 + text_bytes.len()).unwrap();
         let mut boma = vec![0u8; 20 + 16];
         boma[0..4].copy_from_slice(b"boma");
@@ -4403,15 +4150,7 @@ mod tests {
             false,
             "plma[2112]",
         );
-        check_boma_string(
-            &mut c,
-            "itma",
-            0x000B,
-            "https://",
-            b"https://",
-            false,
-            "itma[2112]",
-        );
+        check_boma_string(&mut c, "itma", 0x000B, "https://", b"https://", false, "itma[2112]");
         check_boma_string(
             &mut c,
             "isma",
@@ -4430,24 +4169,14 @@ mod tests {
         check_xml_plist(&mut c, "itma", 0x0036, xml_plist, "itma[2112]");
 
         let mut dict = plist::Dictionary::new();
-        dict.insert(
-            "artworkUrl".into(),
-            plist::Value::String("not-http://broken".into()),
-        );
+        dict.insert("artworkUrl".into(), plist::Value::String("not-http://broken".into()));
         let mut bin_buf = Vec::new();
-        plist::Value::Dictionary(dict)
-            .to_writer_binary(&mut bin_buf)
-            .unwrap();
+        plist::Value::Dictionary(dict).to_writer_binary(&mut bin_buf).unwrap();
         check_binary_plist(&mut c, "iama", 0x0135, &bin_buf, "iama[2112]");
 
         let report = c.finish(&opts, &HfmaHeader::default());
         assert_eq!(report.total_warnings, 5);
-        assert!(
-            report
-                .findings
-                .iter()
-                .all(|g| g.category == SanityCategory::Url)
-        );
+        assert!(report.findings.iter().all(|g| g.category == SanityCategory::Url));
         let rules: Vec<&str> = report.findings.iter().map(|g| g.rule_id).collect();
         assert!(rules.contains(&"url.invalid_file_url"));
         assert!(rules.contains(&"url.invalid_http_url"));
@@ -4523,14 +4252,7 @@ mod tests {
         );
         check_track_sort_slot(&mut c, 0, 0x03, BomaSubtype::SortTitle, false, "itma[2112]");
         check_track_sort_slot(&mut c, 1, 0x02, BomaSubtype::SortAlbum, false, "itma[2112]");
-        check_track_sort_slot(
-            &mut c,
-            2,
-            0x04,
-            BomaSubtype::SortArtist,
-            false,
-            "itma[2112]",
-        );
+        check_track_sort_slot(&mut c, 2, 0x04, BomaSubtype::SortArtist, false, "itma[2112]");
         check_suggestion_flag(&mut c, "itma", "62..64", 0x0100, "itma[2112]");
         check_smart_operator_combination(&mut c, 0, "lpma[2112]", "SLst::rule[0]");
         check_smart_operator_combination(

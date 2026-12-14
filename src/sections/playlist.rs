@@ -639,12 +639,7 @@ impl SmartRuleChild {
         };
         Some(
             char::decode_utf16(
-                raw_bytes
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .copied()
-                    .map(u16::from_be_bytes),
+                raw_bytes.as_chunks::<2>().0.iter().copied().map(u16::from_be_bytes),
             )
             .map(|r| r.unwrap_or(char::REPLACEMENT_CHARACTER))
             .collect(),
@@ -865,10 +860,7 @@ impl SmartPlaylistOptions {
     /// Human-readable name of `limit_selection_method` (combined with `negate_limit_selection_method`).
     #[must_use]
     pub fn selection_method_name(&self) -> &'static str {
-        match (
-            self.limit_selection_method,
-            self.negate_limit_selection_method,
-        ) {
+        match (self.limit_selection_method, self.negate_limit_selection_method) {
             (0x02, _) => "random",
             (0x05, _) => "title",
             (0x06, _) => "album",
@@ -1024,10 +1016,7 @@ mod tests {
         let parsed = SlstSection::read_be(&mut Cursor::new(&raw))
             .expect("UTF-16BE string rule starting with b\"SLst\" must parse cleanly");
         assert_eq!(parsed.rules.len(), 1);
-        assert!(matches!(
-            &parsed.rules[0].child,
-            SmartRuleChild::StringUtf16Be { .. }
-        ));
+        assert!(matches!(&parsed.rules[0].child, SmartRuleChild::StringUtf16Be { .. }));
         assert_eq!(parsed.rules[0].child.decode_text().as_deref(), Some(text));
 
         let mut out = Cursor::new(Vec::new());

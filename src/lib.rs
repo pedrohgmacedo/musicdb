@@ -96,10 +96,7 @@ mod tests {
         let epoch_raw = u32::try_from(AppleTimestamp::UNIX_EPOCH_OFFSET).unwrap();
         let epoch = AppleTimestamp::new(epoch_raw).to_utc().unwrap();
         assert_eq!(epoch.as_second(), 0);
-        assert_eq!(
-            PersistentId::new(0x0123_4567_89AB_CDEF).to_string(),
-            "0123456789ABCDEF"
-        );
+        assert_eq!(PersistentId::new(0x0123_4567_89AB_CDEF).to_string(), "0123456789ABCDEF");
     }
 
     #[test]
@@ -141,14 +138,8 @@ mod tests {
         assert_eq!(CatalogAlbumType::BonusEdition.raw(), 3);
         assert_eq!(CatalogAlbumType::BonusEdition.to_string(), "BonusEdition");
 
-        assert_eq!(
-            CloudDeletionKind::from(0),
-            CloudDeletionKind::FullLibraryDeletion
-        );
-        assert_eq!(
-            CloudDeletionKind::from(2),
-            CloudDeletionKind::KeepPlaylistOnly
-        );
+        assert_eq!(CloudDeletionKind::from(0), CloudDeletionKind::FullLibraryDeletion);
+        assert_eq!(CloudDeletionKind::from(2), CloudDeletionKind::KeepPlaylistOnly);
         assert_eq!(CloudDeletionKind::from(7), CloudDeletionKind::Unknown(7));
         assert_eq!(CloudDeletionKind::KeepPlaylistOnly.raw(), 2);
 
@@ -163,15 +154,9 @@ mod tests {
         assert_eq!(CloudLibraryState::Disabled.to_string(), "Disabled");
         assert_eq!(CloudLibraryState::Unknown(9).to_string(), "Unknown(9)");
 
-        assert_eq!(
-            DownloadedStatus::from(5),
-            DownloadedStatus::NoLongerAvailable
-        );
+        assert_eq!(DownloadedStatus::from(5), DownloadedStatus::NoLongerAvailable);
         assert_eq!(DownloadedStatus::NoLongerAvailable.raw(), 5);
-        assert_eq!(
-            DownloadedStatus::NoLongerAvailable.to_string(),
-            "NoLongerAvailable"
-        );
+        assert_eq!(DownloadedStatus::NoLongerAvailable.to_string(), "NoLongerAvailable");
     }
 
     #[test]
@@ -713,10 +698,7 @@ mod tests {
             parsed_raw.outer_header.file_size,
             u32::try_from(encrypted_musicdb.len()).unwrap()
         );
-        assert_eq!(
-            parsed_raw.outer_header.file_size_mirror,
-            parsed_raw.outer_header.file_size
-        );
+        assert_eq!(parsed_raw.outer_header.file_size_mirror, parsed_raw.outer_header.file_size);
         assert_eq!(parsed_raw.to_raw_bytes().unwrap(), decrypted_raw);
         let parsed_plma = parsed_raw
             .sections
@@ -730,10 +712,7 @@ mod tests {
         assert_eq!(*parsed_plma.header.unk_20, 3_877_000_600);
         assert_eq!(parsed_plma.header.apple_store_account_id_1, 2112);
         assert_eq!(parsed_plma.header.apple_store_account_id_2, 2112);
-        assert_eq!(
-            parsed_plma.header.date_cloud_purchase_history_modified,
-            1_613_088_000
-        );
+        assert_eq!(parsed_plma.header.date_cloud_purchase_history_modified, 1_613_088_000);
         assert_eq!(
             parsed_plma.header.date_account_lease_expires,
             AppleTimestamp::new(3_877_000_005)
@@ -795,10 +774,7 @@ mod tests {
             }
         )));
         assert_eq!(parsed_filtered.to_raw_bytes().unwrap(), decrypted_raw);
-        assert_eq!(
-            parsed_filtered.to_encrypted_bytes().unwrap(),
-            encrypted_musicdb
-        );
+        assert_eq!(parsed_filtered.to_encrypted_bytes().unwrap(), encrypted_musicdb);
         assert_eq!(
             RawLibraryFile::from_encrypted_bytes_filtered(&encrypted_musicdb, |kind| {
                 kind != SectionKind::TrackList
@@ -809,10 +785,7 @@ mod tests {
 
         let lib = Library::from(&parsed_raw);
         assert_eq!(lib, Library::from(parsed_raw.clone()));
-        assert_eq!(
-            Library::from_bytes(&encrypted_musicdb).expect("Library::from_bytes"),
-            lib
-        );
+        assert_eq!(Library::from_bytes(&encrypted_musicdb).expect("Library::from_bytes"), lib);
         assert!(Library::from_bytes(b"not a musicdb").is_err());
         assert_eq!(lib.tracks.len(), 1);
         assert_eq!(lib.albums.len(), 1);
@@ -830,20 +803,14 @@ mod tests {
             al.date_last_played,
             AppleTimestamp::new(3_800_000_000).to_utc_with_offset(-10_800)
         );
-        assert_eq!(
-            al.date_cloud_synced,
-            AppleTimestamp::new(3_800_000_000).to_utc()
-        );
+        assert_eq!(al.date_cloud_synced, AppleTimestamp::new(3_800_000_000).to_utc());
 
         assert_eq!(lib.metadata.file_size, parsed_raw.outer_header.file_size);
         assert!(lib.metadata.file_size > 0);
         assert_eq!(lib.metadata.active_account_id, None);
         assert_eq!(lib.metadata.cloud_library_account_id, Some(2112));
         assert_eq!(lib.metadata.store_account_id, Some(2112));
-        assert_eq!(
-            lib.metadata.cloud_library_state,
-            Some(CloudLibraryState::Enabled)
-        );
+        assert_eq!(lib.metadata.cloud_library_state, Some(CloudLibraryState::Enabled));
         assert_eq!(
             lib.metadata.date_cloud_purchase_history_modified,
             jiff::Timestamp::from_second(1_613_088_000).ok()
@@ -879,14 +846,8 @@ mod tests {
         );
         assert_eq!(lib.pending_cloud_deletions.len(), 2);
         assert_eq!(lib.pending_cloud_deletions[0].cloud_saga_id, 198_102_112);
-        assert_eq!(
-            lib.pending_cloud_deletions[0].kind,
-            CloudDeletionKind::FullLibraryDeletion
-        );
-        assert_eq!(
-            lib.pending_cloud_deletions[1].kind,
-            CloudDeletionKind::KeepPlaylistOnly
-        );
+        assert_eq!(lib.pending_cloud_deletions[0].kind, CloudDeletionKind::FullLibraryDeletion);
+        assert_eq!(lib.pending_cloud_deletions[1].kind, CloudDeletionKind::KeepPlaylistOnly);
 
         let t = &lib.tracks[0];
         assert_eq!(t.title.as_deref(), Some("Tom Sawyer"));
@@ -909,14 +870,8 @@ mod tests {
         assert_eq!(t.suggestion_flag, SuggestionFlag::Favorite);
         assert!(t.suggestion_locally_modified);
         assert_eq!(t.sort_modes.show, SortMode::AutoGenerated);
-        assert_eq!(
-            t.date_added,
-            AppleTimestamp::new(3_800_000_000).to_utc_with_offset(-10_800)
-        );
-        assert_eq!(
-            t.date_has_been_played_modified,
-            AppleTimestamp::new(3_790_000_000).to_utc()
-        );
+        assert_eq!(t.date_added, AppleTimestamp::new(3_800_000_000).to_utc_with_offset(-10_800));
+        assert_eq!(t.date_has_been_played_modified, AppleTimestamp::new(3_790_000_000).to_utc());
         assert_eq!(t.embedded_artwork, Some(EmbeddedArtworkKind::Embedded));
         assert!(t.has_embedded_artwork());
         assert_eq!(
@@ -947,10 +902,7 @@ mod tests {
             })
         );
         assert!(!t.purchased);
-        assert_eq!(
-            t.equalizer_preset.as_ref().map(|e| e.name.as_str()),
-            Some("Rock")
-        );
+        assert_eq!(t.equalizer_preset.as_ref().map(|e| e.name.as_str()), Some("Rock"));
 
         // Verify directory bundle resolution and non-fatal sidecar warning collection
         {
@@ -987,12 +939,10 @@ mod tests {
             assert_eq!(exported["library_metadata"]["app_version"], "1.7.0.156");
 
             // Layer-1 RawLibraryFile lossless JSON round-trip & compact hex buffer check
-            let raw_json_pretty = parsed_raw
-                .to_json_pretty()
-                .expect("RawLibraryFile::to_json_pretty");
-            let raw_json_compact = parsed_raw
-                .to_json_compact()
-                .expect("RawLibraryFile::to_json_compact");
+            let raw_json_pretty =
+                parsed_raw.to_json_pretty().expect("RawLibraryFile::to_json_pretty");
+            let raw_json_compact =
+                parsed_raw.to_json_compact().expect("RawLibraryFile::to_json_compact");
             assert!(!raw_json_compact.contains('\n'));
 
             let raw_val: serde_json::Value =
@@ -1293,17 +1243,9 @@ mod tests {
             ..Default::default()
         };
         let playlist_bomas = vec![
-            wrap_boma_section(
-                0x0064,
-                132,
-                BomaPayload::SmartPlaylistOptions(Box::default()),
-            ),
+            wrap_boma_section(0x0064, 132, BomaPayload::SmartPlaylistOptions(Box::default())),
             wrap_boma_section(0x0065, 156, BomaPayload::SmartPlaylistRules(Box::new(slst))),
-            wrap_boma_section(
-                0x00CE,
-                88,
-                BomaPayload::PlaylistItem(PlaylistTrackItem::default()),
-            ),
+            wrap_boma_section(0x00CE, 88, BomaPayload::PlaylistItem(PlaylistTrackItem::default())),
             wrap_boma_section(
                 0x00DA,
                 52,
@@ -1356,16 +1298,8 @@ mod tests {
         };
         use crate::sections::unknown::UnknownSection;
 
-        check_struct_spans(
-            &TrackNumerics::default(),
-            UnknownSection::TrackNumerics,
-            false,
-        );
-        check_struct_spans(
-            &TrackPlaysSkips::default(),
-            UnknownSection::TrackPlaysSkips,
-            false,
-        );
+        check_struct_spans(&TrackNumerics::default(), UnknownSection::TrackNumerics, false);
+        check_struct_spans(&TrackPlaysSkips::default(), UnknownSection::TrackPlaysSkips, false);
         check_struct_spans(&VideoInfo::default(), UnknownSection::VideoInfo, false);
         check_struct_spans(
             &SmartPlaylistOptions::default(),
@@ -1442,22 +1376,10 @@ mod tests {
             ..Default::default()
         };
         check_struct_spans(&lpma_368, Sec::PlaylistItem, true);
-        check_struct_spans(
-            &SocialProfileListHeader::default(),
-            Sec::SocialProfileList,
-            true,
-        );
-        check_struct_spans(
-            &SocialProfileItemHeader::default(),
-            Sec::SocialProfileItem,
-            true,
-        );
+        check_struct_spans(&SocialProfileListHeader::default(), Sec::SocialProfileList, true);
+        check_struct_spans(&SocialProfileItemHeader::default(), Sec::SocialProfileItem, true);
         check_struct_spans(&PlaylistTrackItem::default(), Sec::PlaylistTrack, true);
-        check_struct_spans(
-            &CompactPlaylistTrackItem::default(),
-            Sec::CompactPlaylistTrack,
-            true,
-        );
+        check_struct_spans(&CompactPlaylistTrackItem::default(), Sec::CompactPlaylistTrack, true);
         check_struct_spans(
             &PaddingSection {
                 section_size: 8,
@@ -1478,10 +1400,7 @@ mod tests {
         check_payload_spans();
 
         let mut tree_checker = SpanInvariantChecker::for_tree();
-        raw.visit_unknowns(
-            UnknownContext::for_section(UnknownSection::File),
-            &mut tree_checker,
-        );
+        raw.visit_unknowns(UnknownContext::for_section(UnknownSection::File), &mut tree_checker);
         assert!(tree_checker.visited > 80);
     }
 
@@ -1550,10 +1469,7 @@ mod tests {
         let parsed = SlstSection::read_be(&mut Cursor::new(&buf)).expect("read_be SlstSection");
         assert_eq!(parsed, slst);
         let mut visitor = CountVisitor(0);
-        parsed.visit_unknowns(
-            UnknownContext::for_section(UnknownSection::Slst),
-            &mut visitor,
-        );
+        parsed.visit_unknowns(UnknownContext::for_section(UnknownSection::Slst), &mut visitor);
         assert_eq!(visitor.0, 8);
     }
 
@@ -1637,10 +1553,7 @@ mod tests {
             if ctx.section == UnknownSection::SmartPlaylistRule && field_name == "raw_child" {
                 self.0.insert("raw_rule");
             }
-            if matches!(
-                ctx.subcontext,
-                Some(UnknownSubcontext::TrackNumerics { .. })
-            ) {
+            if matches!(ctx.subcontext, Some(UnknownSubcontext::TrackNumerics { .. })) {
                 self.0.insert("track_numerics_subctx");
             }
         }
@@ -1726,10 +1639,8 @@ mod tests {
                 raw_bytes: vec![1, 2, 3, 4],
             },
         };
-        unknown_boma.visit_unknowns(
-            UnknownContext::for_section(UnknownSection::LibraryMaster),
-            &mut cap,
-        );
+        unknown_boma
+            .visit_unknowns(UnknownContext::for_section(UnknownSection::LibraryMaster), &mut cap);
 
         for tag in [
             "trailing",

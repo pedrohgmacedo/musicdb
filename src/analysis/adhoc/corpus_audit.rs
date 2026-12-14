@@ -81,9 +81,7 @@ pub(crate) fn run_corpus_audit(
         inspect_sibling_prefs_and_sidecars(mdb, &raw, &mut report)?;
 
         if (mdb.to_string_lossy().contains("2026-11-14-baseline")
-            || mdb
-                .to_string_lossy()
-                .contains("2026-11-14-offline-delete/baseline"))
+            || mdb.to_string_lossy().contains("2026-11-14-offline-delete/baseline"))
             && mdb.file_name().and_then(|s| s.to_str()) == Some("Library.musicdb")
         {
             check_reencrypt_mirror(&raw, &mut report)?;
@@ -220,10 +218,7 @@ fn inspect_sections(path: &Path, raw: &RawLibraryFile, report: &mut CorpusAuditR
                         &a.bomas,
                         &mut report.item_total_size_mismatches,
                     );
-                    *report
-                        .suggestion_iama
-                        .entry(a.header.suggestion_flag)
-                        .or_insert(0) += 1;
+                    *report.suggestion_iama.entry(a.header.suggestion_flag).or_insert(0) += 1;
                     inspect_album_bomas(a, report);
                 }
             }
@@ -237,10 +232,7 @@ fn inspect_sections(path: &Path, raw: &RawLibraryFile, report: &mut CorpusAuditR
                         &a.bomas,
                         &mut report.item_total_size_mismatches,
                     );
-                    *report
-                        .suggestion_i_ama
-                        .entry(a.header.suggestion_flag)
-                        .or_insert(0) += 1;
+                    *report.suggestion_i_ama.entry(a.header.suggestion_flag).or_insert(0) += 1;
                 }
             }
             HsmaChild::TrackList(ltma) => {
@@ -360,10 +352,7 @@ fn collect_track_genres_and_clouds_by_album(raw: &RawLibraryFile) -> AlbumTrackG
                     .find(|b| b.subtype == 0x0005)
                     .and_then(BomaSection::decode_text);
                 if let Some(g) = genre {
-                    track_genres_by_album
-                        .entry(album_pid)
-                        .or_default()
-                        .insert(g);
+                    track_genres_by_album.entry(album_pid).or_default().insert(g);
                 }
                 track_cloud_by_album
                     .entry(album_pid)
@@ -499,14 +488,8 @@ fn inspect_track(label: &str, t: &TrackItem, tz_secs: i64, report: &mut CorpusAu
             t.header.track_persistent_id, t.header.media_kind
         ));
     }
-    *report
-        .media_kind_hist
-        .entry(t.header.media_kind)
-        .or_insert(0) += 1;
-    *report
-        .suggestion_itma
-        .entry(t.header.suggestion_flag)
-        .or_insert(0) += 1;
+    *report.media_kind_hist.entry(t.header.media_kind).or_insert(0) += 1;
+    *report.suggestion_itma.entry(t.header.suggestion_flag).or_insert(0) += 1;
 
     for b in &t.bomas {
         if b.subtype_name() == "unknown_boma" {
@@ -557,10 +540,7 @@ fn inspect_playlist(label: &str, p: &PlaylistItem, report: &mut CorpusAuditRepor
         &p.bomas,
         &mut report.item_total_size_mismatches,
     );
-    *report
-        .suggestion_lpma
-        .entry(p.header.suggestion_flag)
-        .or_insert(0) += 1;
+    *report.suggestion_lpma.entry(p.header.suggestion_flag).or_insert(0) += 1;
 
     let name = p
         .bomas
@@ -795,9 +775,7 @@ fn record_xml_track_ts_deltas(
     if let (Some(n), Some(xml_added)) = (num, td.get("Date Added").and_then(plist_date_unix_secs))
         && let Some(mdb_added) = n.date_added.to_utc()
     {
-        *added_deltas
-            .entry(mdb_added.as_second() - xml_added)
-            .or_insert(0) += 1;
+        *added_deltas.entry(mdb_added.as_second() - xml_added).or_insert(0) += 1;
     }
     if let (Some(n), Some(xml_mod)) = (num, td.get("Date Modified").and_then(plist_date_unix_secs))
         && let Some(mdb_mod) = n.date_modified.to_utc()
@@ -1042,23 +1020,15 @@ fn compare_track_ts(
             Some(na.date_added),
             Some(nb.date_added),
         );
-        let mod_label = match (
-            na.subrecord_kind,
-            na.is_apple_music_catalog,
-            a.header.cloud_status,
-        ) {
+        let mod_label = match (na.subrecord_kind, na.is_apple_music_catalog, a.header.cloud_status)
+        {
             (1, _, _) => "TrackNumerics[sub=1].date_modified",
             (3, 1, _) => "TrackNumerics[sub=3,cat=1].date_modified",
             (3, 0, 2) => "TrackNumerics[sub=3,matched].date_modified",
             (3, 0, 3) => "TrackNumerics[sub=3,uploaded].date_modified",
             _ => "TrackNumerics[other].date_modified",
         };
-        record_ts_delta(
-            deltas,
-            mod_label,
-            Some(na.date_modified),
-            Some(nb.date_modified),
-        );
+        record_ts_delta(deltas, mod_label, Some(na.date_modified), Some(nb.date_modified));
         record_ts_delta(
             deltas,
             "TrackNumerics.date_purchased",
@@ -1114,11 +1084,7 @@ impl fmt::Display for CorpusAuditReport {
         reason = "flat report formatter for ad-hoc corpus verification"
     )]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(
-            f,
-            "=== Corpus Verification ({} .musicdb files scanned) ===",
-            self.files_scanned
-        )?;
+        writeln!(f, "=== Corpus Verification ({} .musicdb files scanned) ===", self.files_scanned)?;
 
         writeln!(f, "\n[1] Envelope & Size Mirrors:")?;
         for row in &self.file_mirror_rows {
@@ -1129,11 +1095,7 @@ impl fmt::Display for CorpusAuditReport {
         }
 
         writeln!(f, "\n[2] SLst & Section Boundary Invariants:")?;
-        writeln!(
-            f,
-            "  max_slst_depth={} hist={:?}",
-            self.max_slst_depth, self.slst_depth_hist
-        )?;
+        writeln!(f, "  max_slst_depth={} hist={:?}", self.max_slst_depth, self.slst_depth_hist)?;
         writeln!(
             f,
             "  slst_arg6_nonzero={:?} slst_arg7_nonzero={:?} slst_raw_children={}",
@@ -1151,16 +1113,8 @@ impl fmt::Display for CorpusAuditReport {
             self.item_total_size_mismatches.len(),
             self.item_total_size_mismatches
         )?;
-        writeln!(
-            f,
-            "  trailing_bytes non-empty files: {:?}",
-            self.trailing_bytes_nonzero_files
-        )?;
-        writeln!(
-            f,
-            "  unknown_hsma_sections: {:?}",
-            self.unknown_hsma_summary
-        )?;
+        writeln!(f, "  trailing_bytes non-empty files: {:?}", self.trailing_bytes_nonzero_files)?;
+        writeln!(f, "  unknown_hsma_sections: {:?}", self.unknown_hsma_summary)?;
 
         writeln!(f, "\n[3] Partially-Decoded Arrays & Undecoded Bytes:")?;
         writeln!(f, "  auto_sort_flags[0..5] (hex->count):")?;
@@ -1198,10 +1152,7 @@ impl fmt::Display for CorpusAuditReport {
         writeln!(f, "    iAma (artists)  : {:04X?}", self.suggestion_i_ama)?;
         writeln!(f, "    lpma (playlists): {:04X?}", self.suggestion_lpma)?;
 
-        writeln!(
-            f,
-            "\n[5] Unhandled / Unrecognized Boma Subtypes & VideoInfo:"
-        )?;
+        writeln!(f, "\n[5] Unhandled / Unrecognized Boma Subtypes & VideoInfo:")?;
         writeln!(f, "  unknown_boma counts: {:?}", self.unknown_bomas)?;
         writeln!(
             f,

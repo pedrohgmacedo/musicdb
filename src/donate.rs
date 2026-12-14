@@ -224,12 +224,7 @@ pub(crate) fn package_donated_library(
             let rel = Path::new(parent_name).join(MEDIA_PREFERENCES_FILENAME);
             append_file_to_tar(builder, &media_plist, &rel, &mut archived_paths)?;
         }
-        append_bundle_to_tar(
-            builder,
-            bundle_dir,
-            &archive_bundle_prefix,
-            &mut archived_paths,
-        )?;
+        append_bundle_to_tar(builder, bundle_dir, &archive_bundle_prefix, &mut archived_paths)?;
         Ok(())
     })?;
 
@@ -261,10 +256,7 @@ pub(crate) fn package_donated_previous_libraries(
     if bundles.is_empty() {
         return Err(MusicDbError::Io(std::io::Error::new(
             std::io::ErrorKind::NotFound,
-            format!(
-                "no .musiclibrary bundles found inside {}",
-                prev_libs_dir.display()
-            ),
+            format!("no .musiclibrary bundles found inside {}", prev_libs_dir.display()),
         )));
     }
 
@@ -499,14 +491,9 @@ mod tests {
         assert!(lib_report.archived_paths.contains(
             &"Apple Music/Apple Music Library.musiclibrary/preferences/Songs.plist".to_string()
         ));
-        assert!(
-            !lib_report
-                .archived_paths
-                .iter()
-                .any(|p| p.contains("big_image.jpeg")
-                    || p.contains("song.mp3")
-                    || p.contains("symlink_secret.plist"))
-        );
+        assert!(!lib_report.archived_paths.iter().any(|p| p.contains("big_image.jpeg")
+            || p.contains("song.mp3")
+            || p.contains("symlink_secret.plist")));
 
         let found_prev = find_previous_libraries_for_bundle(&found_bundle).expect("find prev");
         let tar_prev = tmp_root.join(DEFAULT_DONATED_PREVIOUS_LIBRARIES_ARCHIVE);

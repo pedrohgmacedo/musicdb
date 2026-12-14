@@ -271,11 +271,7 @@ mod tests {
             (4, SectionKind::AlbumList, "AlbumList"),
             (5, SectionKind::ArtistList, "ArtistList"),
             (6, SectionKind::LibraryMaster, "LibraryMaster"),
-            (
-                8,
-                SectionKind::PendingCloudDeletions,
-                "PendingCloudDeletions",
-            ),
+            (8, SectionKind::PendingCloudDeletions, "PendingCloudDeletions"),
             (10, SectionKind::Trailer, "Trailer"),
             (15, SectionKind::SocialProfileList, "SocialProfileList"),
             (17, SectionKind::Padding, "Padding"),
