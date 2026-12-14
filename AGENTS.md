@@ -1,35 +1,32 @@
 # AGENTS.md — Engineering Guide for `musicdb`
 
-Welcome to `musicdb`! These rules apply to every change in the repository, whether written by a human or an AI teammate. If a rule ever conflicts with an explicit instruction from the user, follow the user and state which rule you overrode.
+Rules for every change in `musicdb` (human or AI). If a rule conflicts with an explicit user instruction, follow the user and state which rule you overrode.
 
 ## What we're building
 
-A Rust library and CLI for decoding Apple Music `.musiclibrary` bundles (`Library.musicdb` plus `.plist` sidecars):
+A Rust library and CLI decoding Apple Music `.musiclibrary` bundles (`Library.musicdb` + `.plist` sidecars):
 
 - **Library (`musicdb`)**: decrypts and parses the binary format into a lossless raw AST, then projects it into a clean domain model (`Library`, `Track`, `Album`, `Artist`, `Playlist`, …).
-- **CLI (`musicdb` binary, `src/main.rs`)**: inspection, JSON/SQLite export, and reverse-engineering tools.
+- **CLI (`musicdb`, `src/main.rs`)**: inspection, JSON/SQLite export, and reverse-engineering tools.
 
 ## Our three north stars
 
-Every design, parsing, and reverse-engineering choice in this repo flows from three invariants:
-
-1. **Bulletproof against untrusted bytes.** Any length, count, offset, or size read from a file could be corrupt or adversarial. Malformed input always produces a clean `Err` — never a panic, abort, hang, or unbounded allocation.
-2. **Byte-for-byte lossless round-trip.** `RawLibraryFile::from_raw_bytes(b)?.to_raw_bytes()? == b` holds for every file that parses. We preserve every undecoded byte (`unk_*` fields, `Unknown { raw_bytes }` variants) so future breakthroughs still have the exact raw data. Whenever a change could affect parsing or serialization, prove round-trip fidelity with a test.
-3. **Model the producer's engine, not the local sample.** We are writing the inverse of Apple's shared, general-purpose C++ serializer/deserializer across all users, platforms, locales, and library states within a format revision — plus explicit migrations across revisions. Before writing any load-bearing `if`, constant, or fallback, ask: *"Would this make sense in Apple's own parser, or am I hyperfitting our samples?"* When new evidence narrows, sharpens, or contradicts a prior hypothesis, update our model honestly — neither rationalizing away a contradiction nor eagerly demoting a real field without understanding what the producer actually does.
+1. **Bulletproof against untrusted bytes.** Any length, count, offset, or size could be corrupt or adversarial. Malformed input always returns a clean `Err` — never a panic, abort, hang, or unbounded allocation.
+2. **Byte-for-byte lossless round-trip.** `RawLibraryFile::from_raw_bytes(b)?.to_raw_bytes()? == b` for every file that parses. Preserve every undecoded byte (`unk_*`, `Unknown { raw_bytes }`) and prove round-trip fidelity with a test whenever parsing or serialization changes.
+3. **Model the producer's engine, not the local sample.** We invert Apple's general-purpose C++ serializer across all users, platforms, locales, and library states within a format revision — plus explicit cross-revision migrations. Before any load-bearing `if`, constant, or fallback, ask: *"Would Apple's own parser do this, or am I hyperfitting our samples?"* Update the model honestly as evidence arrives — neither rationalizing contradictions nor eagerly demoting real fields without understanding what the producer does.
 
 ## Working in this codebase
 
-Parts of the repo predate this guide, so apply the Boy Scout rule:
-- Hold everything you **write or touch** to these standards, leaving every edited function cleaner than you found it.
-- Keep each change focused on one clear purpose (one topic, one commit). When you spot a worthwhile large cleanup elsewhere, propose it separately rather than bundling unrelated refactors.
+- Apply the Boy Scout rule to everything you **write or touch** (older code predates this guide).
+- One clear purpose per commit; propose unrelated large cleanups separately.
 
 ## Definition of done
 
-Only call a task done once every applicable gate has actually run and passed; if something blocks you, report it plainly.
+Only call a task done after every applicable gate has run and passed; report blockers plainly.
 
 ### 1. Fast gate (before every code commit)
 
-Run **before every code commit** (mirrors `.github/workflows/ci.yml`):
+Mirrors `.github/workflows/ci.yml`:
 
 ```sh
 cargo fmt --all
@@ -47,7 +44,7 @@ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features
 
 ### 2. Wire-format round-trip sweep (parser, crypto, or corpus changes)
 
-Run **once in `--release`** whenever you touch `src/sections/`, `src/crypto.rs`, parsing/crypto deps (`binrw`, `aes`, `cipher`, `flate2`), or add `.musicdb` files to `corpus/`:
+Run **once in `--release`** when touching `src/sections/`, `src/crypto.rs`, parsing/crypto deps (`binrw`, `aes`, `cipher`, `flate2`), or adding `.musicdb` files to `corpus/`:
 
 ```sh
 cargo test --release --test corpus -- --ignored
@@ -55,7 +52,7 @@ cargo test --release --test corpus -- --ignored
 
 ### 3. Semantic calibration (`musicdb sanity-check`)
 
-Run the release binary against 2–3 representative libraries spanning Apple Music versions (`2024`, `2025`, latest `2026` in `corpus/library-data/`) whenever you promote an `Unknown<T>` field, refine enum/bitflag/timestamp semantics (`src/sections/`, `src/model.rs`), update `src/analysis/sanity.rs`, or ingest a new version/snapshot:
+Run the release binary on 2–3 representative libraries (`2024`, `2025`, latest `2026` in `corpus/library-data/`) when promoting an `Unknown<T>`, refining enum/bitflag/timestamp semantics (`src/sections/`, `src/model.rs`), updating `src/analysis/sanity.rs`, or ingesting a new version/snapshot:
 
 ```sh
 cargo run --release -- sanity-check <path/to/Library.musicdb>
@@ -63,118 +60,118 @@ cargo run --release -- sanity-check <path/to/Library.musicdb>
 
 ### 4. Dependency audit (`cargo deny check`)
 
-Run `cargo deny check` whenever you add, remove, or update a dependency (advisories require network access for RustSec).
+Run `cargo deny check` whenever adding, removing, or updating a dependency (advisories need network access for RustSec).
 
 ### 5. Release boundary (automatic full sweep)
 
-Run **all four** gates (1–4) once whenever `git log -1` before your work is a bare `x.y.z` release commit (e.g., `0.14.0`) cut by the user, or when preparing a `cargo publish` release.
+Run **all four** gates (1–4) once when `git log -1` before your work is a bare `x.y.z` release commit (e.g., `0.14.0`) cut by the user, or when preparing `cargo publish`.
 
 ## Library craft
 
 ### Safe parsing & numeric hygiene
 - Keep `#![forbid(unsafe_code)]`.
-- On any path touching input data: **no** `unwrap`, `expect`, `panic!`, `unreachable!`, `todo!`, and **no** raw slice indexing (`buf[a..b]`) on input-derived bounds. Use `get(..)`, `split_at_checked`, `binrw`, or a checked helper instead.
-- **Validate before allocating:** verify every length or count against the bytes remaining in the stream *before* `vec![0; n]`, `Vec::with_capacity(n)`, or `#[br(count = n)]`.
-- Use `checked_add` / `checked_sub` for offset math, and `unsigned_abs()` / `checked_*` instead of unchecked negation (`-x`) on signed untrusted `i32`/`i64` values.
-- Make integer conversions explicit: `u64::from(x)` to widen, `usize::try_from(x)?` / `u32::try_from(x)?` to narrow. Use bare `as` only when obviously lossless, with a brief comment explaining why.
-- Reject `header_size` values below a struct's minimum instead of masking them with `saturating_sub`.
+- On any input-touching path: **no** `unwrap`, `expect`, `panic!`, `unreachable!`, `todo!`, or raw slice indexing (`buf[a..b]`) on input-derived bounds — use `get(..)`, `split_at_checked`, `binrw`, or checked helpers.
+- **Validate before allocating:** check every length/count against remaining stream bytes *before* `vec![0; n]`, `Vec::with_capacity(n)`, or `#[br(count = n)]`.
+- Use `checked_add`/`checked_sub` for offsets and `unsigned_abs()`/`checked_*` instead of `-x` on untrusted `i32`/`i64`.
+- Explicit casts: `u64::from(x)` to widen, `usize::try_from(x)?`/`u32::try_from(x)?` to narrow; bare `as` only when obviously lossless with a brief comment.
+- Reject `header_size` below a struct's minimum (never mask with `saturating_sub`).
 - Cap decompression output sizes.
 
 ### Wire modeling & parser fidelity
-- **Dispatch on out-of-band tags, not global byte sniffing:** when a header already carries an explicit discriminator (`boma.subtype`, `is_nested_rule_group`, `hfma` flags, `major_version`), switch on that tag rather than sniffing payload bytes. Global in-band sniffing makes our parser logically incompatible with Apple's: valid user data can collide with structural markers (e.g., UTF-16BE text whose bytes spell `"SLst"`), binary structs can be misclassified as strings and vanish from `VisitUnknowns`, and branch order becomes fragile.
-  - *Narrow exception:* prefix inspection is appropriate only **scoped inside** a subtype whose producer format is genuinely polymorphic because Apple delegates to a format-detecting API (e.g., `CFPropertyList` reading XML vs. `bplist00` inside known plist subtypes, or macOS `book` vs. Windows path inside known path subtypes).
-- **Separate within-revision invariants from cross-version migrations:** within one format revision, assume Apple's code serves all global users (non-English text, other timezones, macOS and Windows, signed-out and fresh libraries — not just our local samples). Across revisions, model how Apple actually evolves records (`major_version` gates and append-only `header_size` growth) consistently rather than inventing ad-hoc compat `if`s or freezing the latest revision's size as a rigid minimum.
-- **Keep Layer 1 wire-faithful and isolate workarounds in Layer 2:** only two things justify logic in Layer 1 (`src/crypto.rs`, `src/sections/`) that Apple's parser doesn't need — untrusted-input bounds (Star 1) and lossless `Unknown` preservation (Star 2). When a real Apple quirk needs a recovery heuristic (e.g., pre-1904 `u32` timestamp wraparound), isolate it in Layer 2 (`src/model.rs`) and comment it explicitly as a workaround rather than a wire rule.
-- **Treat convoluted multi-clause `if`s as a smell:** if decoding a field requires a tangled boolean expression no C++ engineer would have written (such as a flag changing meaning based on another byte, or inferring one property from four unrelated fields), pause — the underlying fields are likely not cleanly separated yet. Prefer keeping uncertain bytes in `Unknown<T>` with a hypothesis comment over encoding a brittle guess.
-- **Never dismiss outliers as "corruption" or "noise":** a healthy `Library.musicdb` is written by Apple's deterministic C++ serializer, not random chance. Writing off an inconvenient byte or exception as "corrupt", "a glitch", or "uninitialized padding" just to make a model look tidy is self-deception — outliers are almost always the clearest clue to the real mechanism (e.g., `2040` timestamps proved to be `0 - 3600` DST shifts; `hi32 << 32` IDs proved to be a clean second namespace). Only conclude uninitialized padding or an Apple quirk with positive, reproducible evidence of that exact mechanism; otherwise leave the question explicitly open.
+- **Dispatch on out-of-band tags, not global byte sniffing:** switch on header discriminators (`boma.subtype`, `is_nested_rule_group`, `hfma` flags, `major_version`) rather than sniffing payloads (user UTF-16BE can spell `"SLst"`, and misclassified structs vanish from `VisitUnknowns`).
+  - *Narrow exception:* prefix inspection is allowed only **scoped inside** a genuinely polymorphic subtype where Apple delegates to a format-detecting API (e.g., `CFPropertyList` XML vs. `bplist00` in plist subtypes; macOS `book` vs. Windows path in path subtypes).
+- **Separate within-revision invariants from cross-version migrations:** within a revision, assume global users (non-English, all timezones, macOS/Windows, fresh/signed-out libraries). Across revisions, model `major_version` gates and append-only `header_size` growth consistently instead of ad-hoc `if`s or freezing the latest header size as minimum.
+- **Keep Layer 1 wire-faithful; isolate workarounds in Layer 2:** Layer 1 (`src/crypto.rs`, `src/sections/`) adds only Star 1 bounds and Star 2 `Unknown` preservation beyond Apple's parser. Put Apple-quirk recovery heuristics (e.g., pre-1904 `u32` timestamp wraparound) in Layer 2 (`src/model.rs`) with an explicit workaround comment.
+- **Treat tangled multi-clause `if`s as a smell:** if decoding a field requires a convoluted boolean expression no C++ engineer would write, the underlying fields aren't cleanly separated yet — keep uncertain bytes in `Unknown<T>` with a hypothesis comment.
+- **Never dismiss outliers as "corruption" or "noise":** healthy `.musicdb` files come from Apple's deterministic C++ serializer; outliers are usually the clearest clue (`2040` timestamps = `0 - 3600` DST; `hi32 << 32` = second ID namespace). Only conclude uninitialized padding or an Apple quirk with positive, reproducible evidence; otherwise leave it open.
 
 ### Clear, actionable errors
-- Return `musicdb::Error` / `MusicDbError` from library code (`anyhow` belongs strictly in the CLI).
-- Write error messages in lowercase with no trailing period (e.g., `"failed to read {path}"`), and include helpful context (file path, section name, byte offset) wherever you have it.
-- Keep `#[source]` / `#[from]` fields out of the message template (no `{0}` duplication).
-- Keep the error enum `#[non_exhaustive]` and trim any variant that is never constructed.
-- **Never swallow errors silently** (no `.ok()`, `let _ =`, `.flatten()` on `read_dir`, or `unwrap_or_default()` on I/O): either propagate the error, or record a caller-visible warning for best-effort data like sidecar plists. If something truly needs to be ignored, leave a short comment explaining why.
+- Return `musicdb::Error` / `MusicDbError` from library code (`anyhow` is CLI-only).
+- Lowercase error messages, no trailing period (`"failed to read {path}"`), with helpful context (path, section, offset).
+- Omit `#[source]`/`#[from]` fields from the message template (no `{0}` duplication).
+- Keep the error enum `#[non_exhaustive]` and trim unconstructed variants.
+- **Never swallow errors silently** (no `.ok()`, `let _ =`, `.flatten()` on `read_dir`, or `unwrap_or_default()` on I/O): propagate, record a caller-visible warning (e.g., best-effort sidecar plists), or comment why ignoring is intentional.
 
 ### Public API design
-- **Future-proof types:** mark every public struct and enum `#[non_exhaustive]`, except single-field newtypes (`PersistentId`, `ParsePersistentIdError`, `Unknown<T>`, `AppleTimestamp`). Read-only domain records (`Track`, `Album`, `Artist`, `Playlist`, `LibraryMetadata`) may expose `pub` data fields for ergonomic access and pattern matching, while container internals (such as `Library` indexes) stay private behind methods. Derived values (`stars()`, `flags()`, `raw()`) belong as methods, not stored fields.
+- **Future-proof types:** mark public structs/enums `#[non_exhaustive]` except single-field newtypes (`PersistentId`, `ParsePersistentIdError`, `Unknown<T>`, `AppleTimestamp`). Domain records (`Track`, `Album`, `Artist`, `Playlist`, `LibraryMetadata`) may expose `pub` data fields; keep container internals private behind methods, and expose derived values (`stars()`, `flags()`, `raw()`) as methods.
 - **Format types & unknowns in `src/sections/`:**
-  - Wrap every undecoded binary field in `Unknown<T>` (never bare `u8`, `u32`, `[u8; N]`, or `Vec<u8>`) and register it in `VisitUnknowns` via `visit_unknowns!`. Use `Unknown<TailBytes>` for hot per-item variable-length header tails and `Unknown<Vec<u8>>` for rare once-per-section tails.
-  - Split partially-decoded byte arrays cleanly into named known fields plus `Unknown<T>`.
-  - Promote fields out of `Unknown<T>` once verified rather than dereferencing `*h.unk_*` in `model.rs` or `sqlite.rs`.
-  - Use `AppleTimestamp` for 32-bit Apple epoch timestamps in `src/sections/`, and `SectionKind` for `hsma` section filtering and dispatch. Convert timestamps via `.and_then(AppleTimestamp::to_utc)` before chaining fallbacks — chaining `Option<AppleTimestamp>` with `.or()` first lets `Some(AppleTimestamp(0))` silently shadow the fallback.
-  - Keep `VisitUnknowns` / `UnknownVisitor` format introspection (`UnknownSection`, `UnknownContext`) in `src/sections/` and `analysis` reports in the CLI — drive CLI unknown scanners from `RawLibraryFile::visit_unknowns` and `UnknownSection::ALL` rather than parallel AST walkers or section string tables.
-- **Clean public surface:** keep internal helpers, serde `with` modules, research utilities, and test-only helpers `pub(crate)` — never make something `pub` when only tests or the CLI need it.
-- **Minimal dependency bleed:** ask before putting third-party dependency types (like `plist::Value`) in public domain signatures or adding new public dependency error wrappers. Existing `#[from]`/`#[source]` wrappers in `MusicDbError` (`binrw::Error`, `plist::Error`, and `#[cfg(feature = "sqlite")] rusqlite::Error`) are fine while at `0.x`.
+  - Wrap every undecoded field in `Unknown<T>` (never bare ints/arrays/`Vec<u8>`) and register via `visit_unknowns!`. Use `Unknown<TailBytes>` for hot per-item header tails and `Unknown<Vec<u8>>` for rare per-section tails.
+  - Split partially-decoded byte arrays cleanly into named fields + `Unknown<T>`.
+  - Promote verified fields out of `Unknown<T>` instead of dereferencing `*h.unk_*` in `model.rs` or `sqlite.rs`.
+  - Use `AppleTimestamp` for 32-bit Apple timestamps and `SectionKind` for `hsma` dispatch. Call `.and_then(AppleTimestamp::to_utc)` before `.or()` fallbacks so `Some(AppleTimestamp(0))` never shadows the fallback.
+  - Keep `VisitUnknowns`/`UnknownVisitor`/`UnknownSection`/`UnknownContext` in `src/sections/` and `analysis` reports in the CLI; drive CLI unknown scanners from `RawLibraryFile::visit_unknowns` and `UnknownSection::ALL` instead of parallel walkers or string tables.
+- **Clean public surface:** keep internal helpers, serde `with` modules, research utilities, and test helpers `pub(crate)`.
+- **Minimal dependency bleed:** ask before putting third-party types (`plist::Value`) in public domain signatures or adding new public dependency error wrappers (existing `0.x` `binrw`/`plist`/`rusqlite` variants in `MusicDbError` are fine).
 - **Strong, idiomatic Rust types:**
-  - Model persistent IDs with `PersistentId(u64)` (`Display`/`FromStr` as 16-digit uppercase hex), not paired `String` + `u64` fields.
-  - Name types after their meaning, putting the 4-byte file magic in the doc comment (`` /// Album record (`iama`). ``). Keep all type names distinct beyond letter casing so case-insensitive filesystems (macOS/Windows) and rustdoc stay happy.
-  - Prefer standard traits (`From`, `TryFrom`, `FromStr`, `Display`) over ad-hoc `parse` / `from_raw` / `to_string` methods — reserve `from_raw` for raw pointers.
-  - Derive common traits (`Debug`, `Clone`, `PartialEq`, `Eq`, `Hash`, `Default`) where sensible and implement `Display` for user-facing enums. Never persist `{:?}` output as stored data (SQLite, JSON keys, etc.).
-  - Return iterators (`impl Iterator<Item = &Track> + '_`) instead of `Vec<&Track>`, use small named structs instead of unnamed public tuples (`Vec<(u32, String, usize)>`), and take `impl AsRef<Path>` for path parameters.
-  - Store one canonical typed enum (with an `Unknown(raw)` variant + `.raw()` method) instead of duplicating raw and decoded fields.
-  - Build an index once for repeated ID lookups rather than scanning linearly in loops.
-- **Layer 1 → 2 → 3 boundary & three-tier bar:** Layer 1 (`src/sections/`) is the lossless wire AST, Layer 2 (`src/model.rs`) the curated domain model, and Layer 3 (`src/export.rs` + `src/sqlite.rs`) the unified relational export shared 1:1 by SQLite and JSON. Triage new wire fields into Tier 1 (Layer 2 + export), Tier 2 (`extra_strings`), or Tier 3 (Layer 1 only until semantics settle).
+  - Use `PersistentId(u64)` (16-digit uppercase hex `Display`/`FromStr`), not paired `String` + `u64`.
+  - Name types by meaning with the 4-byte magic in the doc comment (`` /// Album record (`iama`). ``), keeping names distinct beyond casing (macOS/Windows/rustdoc).
+  - Prefer `From`/`TryFrom`/`FromStr`/`Display` over ad-hoc `parse`/`from_raw`/`to_string` (reserve `from_raw` for raw pointers).
+  - Derive `Debug`, `Clone`, `PartialEq`, `Eq`, `Hash`, `Default` where sensible; implement `Display` for user-facing enums; never persist `{:?}` output.
+  - Return iterators (`impl Iterator<Item = &Track> + '_`), use named structs over public tuples, and accept `impl AsRef<Path>`.
+  - Store one canonical typed enum (`Unknown(raw)` + `.raw()`) instead of paired raw+decoded fields.
+  - Build an index once for repeated ID lookups instead of scanning linearly in loops.
+- **Layer 1 → 2 → 3 & three-tier bar:** Layer 1 (`src/sections/`) = lossless wire AST; Layer 2 (`src/model.rs`) = domain model; Layer 3 (`src/export.rs` + `src/sqlite.rs`) = 1:1 relational SQLite/JSON export. Triage new fields into Tier 1 (Layer 2 + export), Tier 2 (`extra_strings`), or Tier 3 (Layer 1 only until settled).
 
 ### Documentation & our reverse-engineering journal
-- Give every `pub` item a doc comment, with `# Errors` on fallible functions and `# Panics` on anything that can panic. Use intra-doc links (`` [`Track`] ``) for crate items.
-- Document raw-format fields with their byte offset and meaning (`/// Offset 24..28: …`), marking hypotheses clearly as guesses until proven.
-- **Capture every discovery permanently:** record supporting evidence, refinements, and negative results alike. Any finding that confirms, sharpens, promotes, or corrects a hypothesis about `src/sections/` — along with narrowed unknowns and mutation ideas — belongs in the repo right away: update `src/sections/` doc comments, record the evidence (and correct superseded claims) in workspace `history.md`, and add proposed mutations to `next-steps.md`. Do this even when no code changes or a proposal is declined so discoveries never stay trapped in chat.
-- `README.md` is compiled as crate docs and doctested: keep every Rust block compiling and in sync with API changes.
-- Pair new user-facing features with an example (a doctest or a file in `examples/`).
+- Doc comments on every `pub` item (`# Errors` on fallible fns, `# Panics` if panicking), using intra-doc links (`` [`Track`] ``).
+- Document raw-format fields with byte offsets (`/// Offset 24..28: …`), marking hypotheses clearly until proven.
+- **Capture every discovery permanently** (confirmations, refinements, negative results, narrowed unknowns, mutation ideas): update `src/sections/` docs, record/correct evidence in workspace `history.md`, and add proposed mutations to `next-steps.md` right away — even with no code changes or declined proposals.
+- Keep `README.md` doctests compiling and in sync with API changes.
+- Pair new user-facing features with a doctest or a file in `examples/`.
 
 ### Dependencies, features & licensing
-- Keep the library and CLI in a **single crate (`musicdb`)** so `cargo add musicdb` and `cargo install musicdb` share one package name (stay single-crate unless asked to split).
-- Prefer the standard library; every new dependency should have a clear reason and pass `cargo deny check`.
-- Keep CLI and research-only dependencies (`clap`, `clap_complete`, `anyhow`, `tar`, `directories`, `serde_json`, …) optional for library users behind plain Cargo feature names (`serde`, `json`, `sqlite`, `cli` — not `use-serde` or `with-sqlite`).
-- Keep the license as standalone **`Apache-2.0`** with [`NOTICE`](NOTICE) so Section 4(d) attribution notices stay mandatory (never change it to `MIT OR Apache-2.0`).
-- Stay within the MSRV declared by `rust-version` in `Cargo.toml`.
+- Stay a **single crate (`musicdb`)** so `cargo add musicdb` and `cargo install musicdb` match.
+- Prefer stdlib; new deps need a clear reason and must pass `cargo deny check`.
+- Keep CLI/research deps (`clap`, `anyhow`, `tar`, `directories`, `serde_json`, …) optional behind plain features (`serde`, `json`, `sqlite`, `cli`).
+- Keep standalone **`Apache-2.0`** + [`NOTICE`](NOTICE) (mandatory Section 4(d) attribution — never `MIT OR Apache-2.0`).
+- Respect the MSRV declared by `rust-version` in `Cargo.toml`.
 
 ### Code shape & safe file writes
-- Aim for procedural functions under ~80 lines by extracting named helpers for complex branches and mapping logic. Flat 1-to-1 lookup tables and full-row SQL column bindings may use a local `#[expect(clippy::too_many_lines, reason = "...")]` when splitting hurts clarity.
-- Prefer `#[derive(Default)]` and `..Default::default()` over hand-initializing large structs.
+- Keep procedural functions under ~80 lines; flat 1-to-1 lookup tables and full-row SQL bindings may use local `#[expect(clippy::too_many_lines, reason = "...")]`.
+- Prefer `#[derive(Default)]` + `..Default::default()` over hand-initializing large structs.
 - Always list explicit column names in SQL `INSERT` statements.
-- Keep format registries and lookup tables flat, declarative, and single-sourced (`define_boma_subtypes!`, `define_unknown_sections!`, smart-playlist tables — no control flow in macros) or parity-tested so `src/sections/` and `src/model.rs` never drift; dispatch on typed owner/subtype enums rather than raw hex literals or `_ => {}`.
-- Make output file writes atomic: write to a sibling temporary file with both PID and an atomic sequence counter (`.{name}.{pid}.{seq}.tmp`), finish encoders explicitly (`GzEncoder::finish()` rather than relying on `Drop`), and `rename` into place on success.
-- **Unified export & SQLite schema parity:** Keep `src/export.rs` row structs flat (no `#[serde(flatten)]`, exhaustive Layer 2 destructuring) and pair wire enums (`<name>_raw` + `<name>`). `docs/sqlite-schema.sql` is the hand-written canonical DDL executed directly by `src/sqlite.rs` and parity-checked against every row struct by `tests/sqlite_schema.rs`; bump `EXPORT_SCHEMA_VERSION` and `PRAGMA user_version` together on breaking schema changes.
+- Keep format registries flat, declarative, and single-sourced (`define_boma_subtypes!`, `define_unknown_sections!`, smart-playlist tables — no macro control flow) or parity-tested; dispatch on typed owner/subtype enums, not raw hex literals or `_ => {}`.
+- Atomic file writes: write to sibling `.{name}.{pid}.{seq}.tmp`, finish encoders explicitly (`GzEncoder::finish()`), then `rename`.
+- **Unified export & SQLite schema parity:** keep `src/export.rs` rows flat (no `#[serde(flatten)]`, exhaustive Layer 2 destructuring) with paired wire enums (`<name>_raw` + `<name>`). `docs/sqlite-schema.sql` is the canonical DDL executed by `src/sqlite.rs` and parity-checked by `tests/sqlite_schema.rs`; bump `EXPORT_SCHEMA_VERSION` and `PRAGMA user_version` together on breaking changes.
 
 ## CLI & reverse-engineering tools (`src/main.rs` and CLI-only modules)
 
-- Keep `main` lean (parse arguments and dispatch) with one focused function per subcommand (`fn run_info(args) -> anyhow::Result<()>`).
-- Enforce mutually exclusive CLI flag combinations in `clap` (`conflicts_with` / `conflicts_with_all`) and lower multi-mode CLI flags into typed command/filter enums so illegal or silently-ignored combinations are unrepresentable.
-- Format human-readable output via `Display` impls on report types instead of chains of `println!`.
-- `anyhow` with `.context("…")` — and `unwrap`/`expect` with a clear explanation — are welcome on the CLI side.
-- Keep reverse-engineering and research tooling (analysis reports, offset diffing, library donation) CLI-only rather than in the library's public API.
-- Put experimental or one-off RE probes in `src/analysis/adhoc/` behind `--features adhoc`: **one file per probe**, shared corpus helpers in `src/analysis/adhoc/helpers.rs`, wired under `musicdb adhoc <probe>` in `src/analysis/adhoc/mod.rs`. That keeps default CLI builds crisp and lets probes run individually.
-- **CRITICAL — NEVER PARSE `.musicdb` LIBRARY FILES WITH PYTHON (STRICTLY FORBIDDEN):** **ALWAYS** use the Rust `musicdb` CLI or a `--features adhoc` Rust probe (`RawLibraryFile` / `Library`) to inspect, diff, or probe `.musicdb` files. Writing a Python parser for `.musicdb` is **EXTREMELY INEFFICIENT** and **FORBIDDEN**. **WHY:** The last time Python was used to parse `.musicdb` instead of `musicdb`, a format-`23.1` `hsma` loop bug caused an unbounded OOM that froze the user's machine and forced a hard reboot.
-- **Prefer `musicdb` + `--features adhoc` over piping `dump-raw` JSON into Python:** Piping hundreds of MB of `dump-raw` JSON into Python looks quicker, but is slow and invites runtime key typos that discourage multi-library checks. Incremental `--features adhoc` probes compile in seconds, use typed `RawLibraryFile`/`Library` APIs, and scan libraries in milliseconds. Use Python for standalone non-`.musicdb` files or when Python libraries (dataframes, stats, file formats) avoid bloating `Cargo.toml` — pairing a `musicdb` export or `adhoc` probe for the heavy lifting with Python where it shines is totally fine.
+- Keep `main` lean (parse + dispatch to one focused `run_*` fn per subcommand).
+- Enforce mutually exclusive flags in `clap` (`conflicts_with`/`conflicts_with_all`) and lower multi-mode flags into typed command/filter enums.
+- Format human output via `Display` on report types (not `println!` chains).
+- `anyhow` + `.context("…")` and explained `unwrap`/`expect` are fine in CLI code.
+- Keep RE/analysis/donation tools CLI-only rather than in the library's public API.
+- Put one-off RE probes in `src/analysis/adhoc/` behind `--features adhoc` (**one file per probe**, shared helpers in `helpers.rs`, wired under `musicdb adhoc <probe>`).
+- **CRITICAL — NEVER PARSE `.musicdb` LIBRARY FILES WITH PYTHON (STRICTLY FORBIDDEN):** **ALWAYS** use the Rust `musicdb` CLI or `--features adhoc` Rust probes (`RawLibraryFile` / `Library`). Writing a Python `.musicdb` parser is **FORBIDDEN** — a prior format-`23.1` `hsma` loop bug in Python caused an unbounded OOM that froze the user's machine and forced a hard reboot.
+- **Prefer `musicdb` + `--features adhoc` over piping `dump-raw` JSON into Python:** piping hundreds of MB of JSON into Python is slow and invites runtime key typos; incremental `adhoc` probes compile in seconds, use typed APIs, and scan in ms. Use Python only for standalone non-`.musicdb` files or when Python libraries (dataframes, stats, file formats) avoid bloating `Cargo.toml` — pairing a `musicdb` export/`adhoc` probe for heavy lifting with Python where it shines is fine.
 
 ## Testing & fixtures
 
-- **Synthetic fixtures powered by Rush:** never commit real Apple Music libraries or anything derived from them (they carry personal data like purchaser names, emails, and account IDs). Build synthetic fixtures in code (see the synthetic round-trip test in `src/lib.rs`) using **Rush** albums, tracks, and metadata wherever applicable!
-- **Private corpus ergonomics:** tests gated on `MUSICDB_CORPUS_DIR` gracefully return early when the corpus isn't present — preserve that behavior so contributors and CI stay green.
-- **Verified corpus provenance only:** restrict real-corpus testing and reverse-engineering strictly to captured libraries and controlled mutation snapshots in `corpus/library-data/` and `corpus/snapshots/`. Leave `corpus/libraries-music-samples/` completely untouched (unproven provenance and unverifiable corruptions — never test against it, investigate it, file issues from it, or work around it).
-- **Red-green regression tests:** pair every bug fix with a regression test (for parser bugs, a minimal malformed byte sequence). Run the new test against the old code first to watch it fail for the exact right reason, then land the fix and watch it turn green.
-- Use `tempfile::tempdir()` for filesystem tests rather than fixed paths in `/tmp` or `std::env::temp_dir()`.
-- Place unit tests next to the code (`#[cfg(test)] mod tests`) and public API / CLI tests under `tests/`.
-- `proptest` is a great fit for round-trip invariants (`parse(serialize(x)) == x`).
+- **Synthetic Rush fixtures:** never commit real libraries or derivatives (PII); build synthetic fixtures in code using **Rush** metadata.
+- **Private corpus ergonomics:** `MUSICDB_CORPUS_DIR`-gated tests must return early when unset so contributors and CI stay green.
+- **Verified corpus provenance only:** restrict real-corpus tests and RE strictly to `corpus/library-data/` and `corpus/snapshots/`. Never touch `corpus/libraries-music-samples/` (unproven provenance/corruptions).
+- **Red-green regression tests:** pair every bug fix with a minimal failing test, watch it fail on old code, then land the fix.
+- Use `tempfile::tempdir()` for filesystem tests (no fixed `/tmp` paths).
+- Place unit tests in `#[cfg(test)] mod tests` and public API / CLI tests in `tests/`.
+- Use `proptest` for round-trip invariants (`parse(serialize(x)) == x`).
 
 ## Privacy
 
-- Only log, print, or include personal data in errors when the user explicitly asked for it.
+- Only log, print, or include personal data in errors when explicitly asked.
 - Keep real user library contents out of code, tests, docs, commit messages, and issues.
 - Before writing any file that exports or packages library data, tell the user clearly what will be written.
 
 ## Versioning & commits
 
-- Because the crate is **0.x**, minor releases (`0.x`) are free to improve and break the API while patch releases (`0.a.x`) stay semver-safe. Build the cleanest API rather than contorting code to dodge a `0.x` break, and highlight any breaking changes (and why they're worth it) in your summary.
-- When to cut a `0.x` vs. `0.a.x` release — and bumping `version` in `Cargo.toml` — is strictly the user's call (assume the user knows this; only hand-hold if evidence contradicts it). Never bump `version` in `Cargo.toml` unless asked.
-- Use **Conventional Commits** (`feat:`, `fix:`, `perf:`, `refactor:`, `docs:`, `test:`, `chore:`), adding `!` for breaking changes (`feat!:`, `fix!:`, `perf!:`, `refactor!:`). Keep subjects imperative, specific, and under ~72 characters (not vague messages like `doc` or `update`).
+- At **0.x**, minor releases (`0.x`) may break API while patch releases (`0.a.x`) stay semver-safe; build the cleanest API and highlight breaking changes in summaries.
+- Cutting releases and bumping `version` in `Cargo.toml` is strictly the user's call — never bump `version` unless asked.
+- Use **Conventional Commits** (`feat:`, `fix:`, `perf:`, `refactor:`, `docs:`, `test:`, `chore:`, plus `!` for breaking changes) with imperative subjects under ~72 chars.
 
 ## Tooling policy: `clippy.toml` and `deny.toml`
 
-- `Cargo.toml` (`[lints]` and `rust-version`) owns lint levels and MSRV; `clippy.toml` only tunes lint parameters (**never** set `msrv` in `clippy.toml`).
-- Fix warnings in code rather than loosening `clippy.toml` or `[lints]`. When a lint genuinely misfires in a single spot, silence it locally with `#[expect(..., reason = "...")]` (never `#[allow]` or crate-wide `#![allow(...)]`).
-- For `deny.toml`: prefer upgrading/replacing affected crates and unifying duplicate versions over adding `ignore` / `skip` / `skip-tree` entries. Any new advisory `ignore` (with ID + reason) or license allow-list expansion requires user approval.
+- `Cargo.toml` (`[lints]`, `rust-version`) owns lint levels and MSRV; `clippy.toml` only tunes parameters (**never** set `msrv` in `clippy.toml`).
+- Fix warnings in code rather than loosening `clippy.toml` or `[lints]`; silence genuine single-spot misfires with `#[expect(..., reason = "...")]` (never `#[allow]` or crate-wide `#![allow(...)]`).
+- In `deny.toml`, prefer upgrading/replacing crates and unifying duplicate versions over `ignore`/`skip`/`skip-tree`; new advisory `ignore`s (with ID + reason) or license allow-list expansions require user approval.
 
 ## Hard lines
 
