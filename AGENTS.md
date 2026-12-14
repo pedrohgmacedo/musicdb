@@ -102,7 +102,7 @@ Run **all four** gates (1–4) once whenever `git log -1` before your work is a 
   - Split partially-decoded byte arrays cleanly into named known fields plus `Unknown<T>`.
   - Promote fields out of `Unknown<T>` once verified rather than dereferencing `*h.unk_*` in `model.rs` or `sqlite.rs`.
   - Use `AppleTimestamp` for 32-bit Apple epoch timestamps in `src/sections/`, and `SectionKind` for `hsma` section filtering and dispatch. Convert timestamps via `.and_then(AppleTimestamp::to_utc)` before chaining fallbacks — chaining `Option<AppleTimestamp>` with `.or()` first lets `Some(AppleTimestamp(0))` silently shadow the fallback.
-  - Keep `VisitUnknowns` / `UnknownVisitor` format introspection in `src/sections/` and `analysis` reports in the CLI.
+  - Keep `VisitUnknowns` / `UnknownVisitor` format introspection (`UnknownSection`, `UnknownContext`) in `src/sections/` and `analysis` reports in the CLI — drive CLI unknown scanners from `RawLibraryFile::visit_unknowns` and `UnknownSection::ALL` rather than parallel AST walkers or section string tables.
 - **Clean public surface:** keep internal helpers, serde `with` modules, research utilities, and test-only helpers `pub(crate)` — never make something `pub` when only tests or the CLI need it.
 - **Minimal dependency bleed:** ask before putting third-party dependency types (like `plist::Value`) in public domain signatures or adding new public dependency error wrappers. Existing `#[from]`/`#[source]` wrappers in `MusicDbError` (`binrw::Error`, `plist::Error`, and `#[cfg(feature = "sqlite")] rusqlite::Error`) are fine while at `0.x`.
 - **Strong, idiomatic Rust types:**
@@ -133,13 +133,14 @@ Run **all four** gates (1–4) once whenever `git log -1` before your work is a 
 - Aim for procedural functions under ~80 lines by extracting named helpers for complex branches and mapping logic. Flat 1-to-1 lookup tables and full-row SQL column bindings may use a local `#[expect(clippy::too_many_lines, reason = "...")]` when splitting hurts clarity.
 - Prefer `#[derive(Default)]` and `..Default::default()` over hand-initializing large structs.
 - Always list explicit column names in SQL `INSERT` statements.
-- Keep format registries and lookup tables flat, declarative, and single-sourced (`define_boma_subtypes!`, smart-playlist tables — no control flow in macros) or parity-tested so `src/sections/` and `src/model.rs` never drift; dispatch on typed owner/subtype enums rather than raw hex literals or `_ => {}`.
+- Keep format registries and lookup tables flat, declarative, and single-sourced (`define_boma_subtypes!`, `define_unknown_sections!`, smart-playlist tables — no control flow in macros) or parity-tested so `src/sections/` and `src/model.rs` never drift; dispatch on typed owner/subtype enums rather than raw hex literals or `_ => {}`.
 - Make output file writes atomic: write to a sibling temporary file with both PID and an atomic sequence counter (`.{name}.{pid}.{seq}.tmp`), finish encoders explicitly (`GzEncoder::finish()` rather than relying on `Drop`), and `rename` into place on success.
 - **Unified export & SQLite schema parity:** Keep `src/export.rs` row structs flat (no `#[serde(flatten)]`, exhaustive Layer 2 destructuring) and pair wire enums (`<name>_raw` + `<name>`). `docs/sqlite-schema.sql` is the hand-written canonical DDL executed directly by `src/sqlite.rs` and parity-checked against every row struct by `tests/sqlite_schema.rs`; bump `EXPORT_SCHEMA_VERSION` and `PRAGMA user_version` together on breaking schema changes.
 
 ## CLI & reverse-engineering tools (`src/main.rs` and CLI-only modules)
 
 - Keep `main` lean (parse arguments and dispatch) with one focused function per subcommand (`fn run_info(args) -> anyhow::Result<()>`).
+- Enforce mutually exclusive CLI flag combinations in `clap` (`conflicts_with` / `conflicts_with_all`) and lower multi-mode CLI flags into typed command/filter enums so illegal or silently-ignored combinations are unrepresentable.
 - Format human-readable output via `Display` impls on report types instead of chains of `println!`.
 - `anyhow` with `.context("…")` — and `unwrap`/`expect` with a clear explanation — are welcome on the CLI side.
 - Keep reverse-engineering and research tooling (analysis reports, offset diffing, library donation) CLI-only rather than in the library's public API.
