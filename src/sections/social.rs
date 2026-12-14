@@ -1,8 +1,12 @@
 use binrw::binrw;
 
-use super::boma::BomaSection;
-use super::unknown::{Unknown, UnknownVisitor, VisitUnknowns, read_unknown_tail, visit_unknowns};
+use super::boma::{BomaSection, visit_bomas};
+use super::unknown::{
+    Unknown, UnknownContext, UnknownEntity, UnknownSection, UnknownVisitor, VisitUnknowns,
+    read_unknown_tail, visit_unknowns,
+};
 use super::{read_bounded_vec, read_item_bomas};
+use crate::PersistentId;
 
 /// Social profiles list master header (`Lsma`, `hsma` subtype 15, typically 92 bytes).
 #[binrw]
@@ -21,8 +25,12 @@ pub struct SocialProfileListHeader {
 }
 
 impl VisitUnknowns for SocialProfileListHeader {
-    fn visit_unknowns<V: UnknownVisitor>(&self, _section: &str, visitor: &mut V) {
-        visit_unknowns!(visitor, "Lsma", [(tail: self.unk_12_end, 12)]);
+    fn visit_unknowns<V: UnknownVisitor>(&self, ctx: UnknownContext, visitor: &mut V) {
+        visit_unknowns!(
+            visitor,
+            ctx.with_section(UnknownSection::SocialProfileList),
+            [(tail: self.unk_12_end, 12)]
+        );
     }
 }
 
@@ -41,10 +49,14 @@ pub struct SocialProfileListSection {
 }
 
 impl VisitUnknowns for SocialProfileListSection {
-    fn visit_unknowns<V: UnknownVisitor>(&self, _section: &str, visitor: &mut V) {
-        self.header.visit_unknowns("Lsma", visitor);
+    fn visit_unknowns<V: UnknownVisitor>(&self, ctx: UnknownContext, visitor: &mut V) {
+        let list_ctx = ctx
+            .with_section(UnknownSection::SocialProfileList)
+            .with_entity(UnknownEntity::Library)
+            .with_subcontext(None);
+        self.header.visit_unknowns(list_ctx, visitor);
         for profile in &self.profiles {
-            profile.visit_unknowns("isma", visitor);
+            profile.visit_unknowns(list_ctx, visitor);
         }
     }
 }
@@ -85,10 +97,10 @@ pub struct SocialProfileItemHeader {
 }
 
 impl VisitUnknowns for SocialProfileItemHeader {
-    fn visit_unknowns<V: UnknownVisitor>(&self, _section: &str, visitor: &mut V) {
+    fn visit_unknowns<V: UnknownVisitor>(&self, ctx: UnknownContext, visitor: &mut V) {
         visit_unknowns!(
             visitor,
-            "isma",
+            ctx.with_section(UnknownSection::SocialProfileItem),
             [
                 (self.unk_24_32, 24),
                 (self.unk_53_56, 53),
@@ -113,10 +125,14 @@ pub struct SocialProfileItem {
 }
 
 impl VisitUnknowns for SocialProfileItem {
-    fn visit_unknowns<V: UnknownVisitor>(&self, _section: &str, visitor: &mut V) {
-        self.header.visit_unknowns("isma", visitor);
-        for boma in &self.bomas {
-            boma.visit_unknowns("isma", visitor);
-        }
+    fn visit_unknowns<V: UnknownVisitor>(&self, ctx: UnknownContext, visitor: &mut V) {
+        let item_ctx = ctx
+            .with_section(UnknownSection::SocialProfileItem)
+            .with_entity(UnknownEntity::SocialProfile(PersistentId(
+                self.header.profile_persistent_id,
+            )))
+            .with_subcontext(None);
+        self.header.visit_unknowns(item_ctx, visitor);
+        visit_bomas(&self.bomas, UnknownSection::IsmaBoma, item_ctx, visitor);
     }
 }

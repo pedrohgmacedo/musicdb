@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 
 use musicdb::sections::{
     BomaPayload, BomaSection, HsmaChild, PlaylistItem, RawLibraryFile, TrackItemHeader,
-    TrackNumerics, Unknown, UnknownSpan, UnknownValue, UnknownVisitor, VisitUnknowns,
+    TrackNumerics, Unknown, UnknownContext, UnknownSection, UnknownSpan, UnknownValue,
+    UnknownVisitor, VisitUnknowns,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -152,13 +153,13 @@ impl TrackerSet {
 impl UnknownVisitor for TrackerSet {
     fn visit_unknown<T: UnknownValue>(
         &mut self,
-        section: &str,
+        ctx: UnknownContext,
         field_name: &str,
         span: UnknownSpan,
         value: &Unknown<T>,
     ) {
         self.with_tracker(
-            section,
+            ctx.section.as_str(),
             field_name,
             || span.to_string(),
             |t| t.record_value(value),
@@ -286,7 +287,10 @@ impl UnknownsCollector {
 /// and verifies structural invariants (such as `ipfa` offset 40 == `itma` `global_counter`).
 pub(crate) fn analyze_unknowns(raw: &RawLibraryFile) -> UnknownsReport {
     let mut collector = UnknownsCollector::default();
-    raw.visit_unknowns("", &mut collector.trackers);
+    raw.visit_unknowns(
+        UnknownContext::for_section(UnknownSection::File),
+        &mut collector.trackers,
+    );
     collector.index_tracks(raw);
 
     for hsma in &raw.sections {

@@ -196,9 +196,8 @@ fn validate_smart_rule(
             validate_slst(nested, &nested_path, issues)
         }
         SmartRuleChild::Arguments(_) => 68,
-        SmartRuleChild::StringUtf16Be { raw_bytes } | SmartRuleChild::Raw(raw_bytes) => {
-            usize_to_u64(raw_bytes.len())
-        }
+        SmartRuleChild::StringUtf16Be { raw_bytes } => usize_to_u64(raw_bytes.len()),
+        SmartRuleChild::Raw(raw_bytes) => usize_to_u64(raw_bytes.len()),
     };
     check_eq(
         issues,
@@ -915,7 +914,7 @@ mod tests {
                 ),
                 make_hsma(SectionKind::Padding, true, 16, HsmaChild::Padding(padding)),
             ],
-            trailing_bytes: Vec::new(),
+            trailing_bytes: Unknown::new(Vec::new()),
         }
     }
 

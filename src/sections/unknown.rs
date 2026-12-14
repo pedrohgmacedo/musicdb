@@ -8,7 +8,9 @@ use std::ops::{Deref, DerefMut};
 
 use binrw::{BinRead, BinResult, BinWrite, Endian};
 
+use super::header::SectionKind;
 use super::{read_header_tail, read_header_tail_bytes};
+use crate::PersistentId;
 
 /// Wrapper around an undecoded binary field whose bytes are preserved losslessly.
 ///
@@ -589,6 +591,20 @@ impl UnknownSpan {
             Self::Tail { start, len } => start.checked_add(len),
         }
     }
+    /// Returns the byte length of this unknown field span.
+    #[must_use]
+    pub const fn len(&self) -> usize {
+        match *self {
+            Self::Fixed { start, end } => end.saturating_sub(start),
+            Self::Tail { len, .. } => len,
+        }
+    }
+
+    /// Returns `true` if this span occupies zero bytes (an absent variable-length tail).
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
 }
 
 impl fmt::Display for UnknownSpan {
@@ -600,22 +616,319 @@ impl fmt::Display for UnknownSpan {
     }
 }
 
-/// Visitor notified for each [`Unknown`] field in a section tree.
+macro_rules! define_unknown_sections {
+    (
+        $(
+            $(#[$meta:meta])*
+            $variant:ident => {
+                name: $name:literal,
+                aliases: [$($alias:literal),* $(,)?],
+                boma_parent: $parent:expr $(,)?
+            }
+        ),* $(,)?
+    ) => {
+        /// Canonical section identifier emitted by [`VisitUnknowns`].
+        #[non_exhaustive]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+        pub enum UnknownSection {
+            $(
+                $(#[$meta])*
+                $variant,
+            )*
+        }
+
+        impl UnknownSection {
+            /// All known [`UnknownSection`] variants in canonical order.
+            pub const ALL: &'static [Self] = &[
+                $(Self::$variant,)*
+            ];
+
+            /// Returns the canonical wire section label (e.g. `"iama"`, `"iAma"`, `"itma::boma"`).
+            #[must_use]
+            pub const fn as_str(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $name,)*
+                }
+            }
+
+            /// Returns the Rust struct and selector aliases for this section.
+            #[must_use]
+            pub const fn aliases(self) -> &'static [&'static str] {
+                match self {
+                    $(Self::$variant => &[$($alias),*],)*
+                }
+            }
+
+            /// Returns the owning item section if this is a `<parent>::boma` container section.
+            #[must_use]
+            pub const fn boma_parent(self) -> Option<Self> {
+                match self {
+                    $(Self::$variant => $parent,)*
+                }
+            }
+        }
+    };
+}
+
+define_unknown_sections! {
+    /// File-level trailing bytes after the last `hsma` section (`RawLibraryFile::trailing_bytes`).
+    File => { name: "file", aliases: ["RawLibraryFile"], boma_parent: None },
+    /// Outer uncompressed `hfma` envelope header.
+    HfmaOuter => { name: "hfma(outer)", aliases: ["HfmaHeader", "hfma"], boma_parent: None },
+    /// Inner decrypted `hfma` header (`hsma` subtype 3).
+    HfmaInner => { name: "hfma(inner)", aliases: ["HfmaHeader", "hfma"], boma_parent: None },
+    /// Major `hsma` section boundary header.
+    Hsma => { name: "hsma", aliases: ["HsmaHeader"], boma_parent: None },
+    /// Padding / footer section (`LPma`, `hsma` subtype 17).
+    Padding => { name: "LPma", aliases: ["PaddingSection"], boma_parent: None },
+    /// Library master header (`plma`, `hsma` subtype 6).
+    LibraryMaster => { name: "plma", aliases: ["LibraryMasterHeader", "LibraryMasterSection"], boma_parent: None },
+    /// Album list header (`lama`, `hsma` subtype 4).
+    AlbumList => { name: "lama", aliases: ["AlbumListHeader"], boma_parent: None },
+    /// Album item header (`iama`).
+    AlbumItem => { name: "iama", aliases: ["AlbumItemHeader", "AlbumItem"], boma_parent: None },
+    /// Artist list header (`lAma`, `hsma` subtype 5).
+    ArtistList => { name: "lAma", aliases: ["ArtistListHeader"], boma_parent: None },
+    /// Artist item header (`iAma`).
+    ArtistItem => { name: "iAma", aliases: ["ArtistItemHeader", "ArtistItem"], boma_parent: None },
+    /// Track list header (`ltma`, `hsma` subtype 1).
+    TrackList => { name: "ltma", aliases: ["TrackListHeader"], boma_parent: None },
+    /// Track item header (`itma`).
+    TrackItem => { name: "itma", aliases: ["TrackItemHeader", "TrackItem"], boma_parent: None },
+    /// Track numeric properties payload (`boma` subtype `0x0001`).
+    TrackNumerics => { name: "TrackNumerics", aliases: ["TrackNumerics"], boma_parent: None },
+    /// Track play/skip statistics payload (`boma` subtype `0x0017`).
+    TrackPlaysSkips => { name: "TrackPlaysSkips", aliases: ["TrackPlaysSkips"], boma_parent: None },
+    /// Video resolution and codec info payload (`boma` subtype `0x0024`).
+    VideoInfo => { name: "VideoInfo", aliases: ["VideoInfo"], boma_parent: None },
+    /// Playlist list header (`lPma`, `hsma` subtype 2).
+    PlaylistList => { name: "lPma", aliases: ["PlaylistListHeader"], boma_parent: None },
+    /// Playlist item header (`lpma`).
+    PlaylistItem => { name: "lpma", aliases: ["PlaylistItemHeader", "PlaylistItem"], boma_parent: None },
+    /// Playlist track reference (`ipfa`, `boma` subtype `0x00CE`).
+    PlaylistTrack => { name: "ipfa", aliases: ["PlaylistTrackItem"], boma_parent: None },
+    /// Compact playlist track reference (`IPfa`, `boma` subtype `0x00DA`).
+    CompactPlaylistTrack => { name: "IPfa", aliases: ["CompactPlaylistTrackItem"], boma_parent: None },
+    /// Smart playlist options payload (`boma` subtype `0x00CA`).
+    SmartPlaylistOptions => { name: "SmartPlaylistOptions", aliases: ["SmartPlaylistOptions"], boma_parent: None },
+    /// Smart playlist rules container (`SLst`, `boma` subtype `0x00C9`).
+    Slst => { name: "SLst", aliases: ["SlstSection"], boma_parent: None },
+    /// Individual smart playlist rule inside `SLst`.
+    SmartPlaylistRule => { name: "SmartPlaylistRule", aliases: ["SmartPlaylistRule"], boma_parent: None },
+    /// 68-byte numeric/date arguments block inside a [`SmartPlaylistRule`](super::SmartPlaylistRule).
+    SmartPlaylistRuleArguments => { name: "SmartPlaylistRuleArguments", aliases: ["SmartPlaylistRuleArguments"], boma_parent: None },
+    /// Pending offline cloud deletion list header (`DCma`, `hsma` subtype 8).
+    CloudDeletionList => { name: "DCma", aliases: ["CloudDeletionListHeader", "CloudDeletionListSection"], boma_parent: None },
+    /// Pending offline cloud deletion item (`dCma`).
+    CloudDeletionItem => { name: "dCma", aliases: ["CloudDeletionItem"], boma_parent: None },
+    /// Social profile list header (`Lsma`, `hsma` subtype 15).
+    SocialProfileList => { name: "Lsma", aliases: ["SocialProfileListHeader"], boma_parent: None },
+    /// Social profile item header (`isma`).
+    SocialProfileItem => { name: "isma", aliases: ["SocialProfileItemHeader", "SocialProfileItem"], boma_parent: None },
+    /// Structured string payload inside a `boma` container.
+    BomaString => { name: "boma::str", aliases: ["BomaStringSection"], boma_parent: None },
+    /// Standalone `boma` container visited outside any parent section.
+    Boma => { name: "boma(standalone)", aliases: ["BomaSection", "boma"], boma_parent: None },
+    /// Child `boma` container inside `plma`.
+    PlmaBoma => { name: "plma::boma", aliases: ["BomaSection", "boma"], boma_parent: Some(Self::LibraryMaster) },
+    /// Child `boma` container inside `iama`.
+    IamaBoma => { name: "iama::boma", aliases: ["BomaSection", "boma"], boma_parent: Some(Self::AlbumItem) },
+    /// Child `boma` container inside `iAma`.
+    IAmaBoma => { name: "iAma::boma", aliases: ["BomaSection", "boma"], boma_parent: Some(Self::ArtistItem) },
+    /// Child `boma` container inside `itma`.
+    ItmaBoma => { name: "itma::boma", aliases: ["BomaSection", "boma"], boma_parent: Some(Self::TrackItem) },
+    /// Child `boma` container inside `lpma`.
+    LpmaBoma => { name: "lpma::boma", aliases: ["BomaSection", "boma"], boma_parent: Some(Self::PlaylistItem) },
+    /// Child `boma` container inside `isma`.
+    IsmaBoma => { name: "isma::boma", aliases: ["BomaSection", "boma"], boma_parent: Some(Self::SocialProfileItem) },
+}
+
+impl UnknownSection {
+    /// Returns the `<parent>::boma` section for an owning item section, or [`Self::Boma`] otherwise.
+    #[must_use]
+    pub const fn boma_child(self) -> Self {
+        match self {
+            Self::LibraryMaster => Self::PlmaBoma,
+            Self::AlbumItem => Self::IamaBoma,
+            Self::ArtistItem => Self::IAmaBoma,
+            Self::TrackItem => Self::ItmaBoma,
+            Self::PlaylistItem => Self::LpmaBoma,
+            Self::SocialProfileItem => Self::IsmaBoma,
+            Self::PlmaBoma
+            | Self::IamaBoma
+            | Self::IAmaBoma
+            | Self::ItmaBoma
+            | Self::LpmaBoma
+            | Self::IsmaBoma => self,
+            _ => Self::Boma,
+        }
+    }
+}
+
+impl fmt::Display for UnknownSection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Domain entity that owns the unknown field currently being visited.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+pub enum UnknownEntity {
+    /// Library-level headers and sections (`hfma`, `hsma`, `plma`, list headers, `DCma`/`dCma`, `LPma`, `file`).
+    #[default]
+    Library,
+    /// Album item (`iama` and its child `boma`s).
+    Album(PersistentId),
+    /// Artist item (`iAma` and its child `boma`s).
+    Artist(PersistentId),
+    /// Track item (`itma` and its child `boma`s).
+    Track(PersistentId),
+    /// Playlist item (`lpma` and playlist-level `boma`s).
+    Playlist(PersistentId),
+    /// Playlist track entry (`ipfa` / `IPfa`) linking a playlist and a track.
+    PlaylistTrack {
+        /// Owning playlist persistent ID.
+        playlist_id: PersistentId,
+        /// Referenced track persistent ID.
+        track_id: PersistentId,
+        /// Zero-based index of this `boma` inside the playlist's `bomas` list.
+        item_index: usize,
+    },
+    /// Social profile item (`isma` and its child `boma`s).
+    SocialProfile(PersistentId),
+}
+
+/// Disambiguating repeated child container within an [`UnknownEntity`].
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum UnknownSubcontext {
+    /// An `hsma` major section boundary at `index` with section `kind`.
+    Hsma {
+        /// Zero-based index in [`RawLibraryFile::sections`](super::RawLibraryFile::sections).
+        index: usize,
+        /// Typed section kind from [`HsmaHeader::kind`](super::HsmaHeader::kind).
+        kind: SectionKind,
+    },
+    /// A child `boma` container at `index` with `subtype`.
+    Boma {
+        /// Zero-based index in the parent's `bomas` list.
+        index: usize,
+        /// Raw 32-bit `boma` subtype tag.
+        subtype: u32,
+    },
+    /// A `TrackNumerics` (`0x0001`) child `boma` with its `subrecord_kind` (`1` = local, `3` = cloud).
+    TrackNumerics {
+        /// Zero-based index in the parent track's `bomas` list.
+        boma_index: usize,
+        /// Subrecord kind at offset 4..8 (`1` = local file, `3` = cloud/Apple Music).
+        subrecord_kind: u32,
+    },
+    /// A pending offline cloud deletion item (`dCma`) at `index`.
+    CloudDeletion {
+        /// Zero-based index in [`CloudDeletionListSection::items`](super::CloudDeletionListSection::items).
+        index: usize,
+        /// Cloud saga ID of the pending deletion.
+        cloud_saga_id: u64,
+    },
+}
+
+impl fmt::Display for UnknownSubcontext {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::Hsma { index, kind } => write!(f, "hsma[{index}] subtype={kind}"),
+            Self::Boma { index, subtype } => write!(f, "boma[{index}] subtype={subtype:#06x}"),
+            Self::TrackNumerics {
+                boma_index,
+                subrecord_kind,
+            } => write!(
+                f,
+                "boma[{boma_index}] TrackNumerics(subrecord_kind={subrecord_kind})"
+            ),
+            Self::CloudDeletion {
+                index,
+                cloud_saga_id,
+            } => write!(f, "dCma[{index}] saga_id={cloud_saga_id}"),
+        }
+    }
+}
+
+/// Location of an unknown field within a [`RawLibraryFile`](super::RawLibraryFile).
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct UnknownContext {
+    /// Canonical section containing the unknown field.
+    pub section: UnknownSection,
+    /// Domain entity that owns the unknown field.
+    pub entity: UnknownEntity,
+    /// Optional disambiguating container within `entity`.
+    pub subcontext: Option<UnknownSubcontext>,
+}
+
+impl UnknownContext {
+    /// Creates a library-scoped context for `section` with no subcontext.
+    #[must_use]
+    pub const fn for_section(section: UnknownSection) -> Self {
+        Self {
+            section,
+            entity: UnknownEntity::Library,
+            subcontext: None,
+        }
+    }
+
+    /// Returns a copy with `section` replaced.
+    #[must_use]
+    pub const fn with_section(mut self, section: UnknownSection) -> Self {
+        self.section = section;
+        self
+    }
+
+    /// Returns a copy with `entity` replaced.
+    #[must_use]
+    pub const fn with_entity(mut self, entity: UnknownEntity) -> Self {
+        self.entity = entity;
+        self
+    }
+
+    /// Returns a copy with `subcontext` replaced.
+    #[must_use]
+    pub const fn with_subcontext(mut self, subcontext: Option<UnknownSubcontext>) -> Self {
+        self.subcontext = subcontext;
+        self
+    }
+}
+
+/// Visitor notified for each [`Unknown`] field and opaque raw container in a section tree.
 pub trait UnknownVisitor {
-    /// Records one unknown field occurrence.
+    /// Records one typed [`Unknown`] field occurrence.
     fn visit_unknown<T: UnknownValue>(
         &mut self,
-        section: &str,
+        ctx: UnknownContext,
         field_name: &str,
         span: UnknownSpan,
         value: &Unknown<T>,
     );
+
+    /// Records an unhandled [`BomaPayload::Unknown`](super::BomaPayload::Unknown) payload.
+    fn visit_unhandled_boma(&mut self, _ctx: UnknownContext, _subtype: u32, _raw_bytes: &[u8]) {}
+
+    /// Records an unhandled [`HsmaChild::Unknown`](super::HsmaChild::Unknown) child section.
+    fn visit_unknown_hsma(
+        &mut self,
+        _ctx: UnknownContext,
+        _section_kind: u32,
+        _kind: SectionKind,
+        _signature: [u8; 4],
+        _raw_bytes: &[u8],
+    ) {
+    }
 }
 
 /// Trait implemented by raw section structs that expose their [`Unknown`] fields.
 pub trait VisitUnknowns {
-    /// Visits all unknown fields in `self`, using `section` as context label where applicable.
-    fn visit_unknowns<V: UnknownVisitor>(&self, section: &str, visitor: &mut V);
+    /// Visits all unknown fields in `self` using the owning [`UnknownContext`].
+    fn visit_unknowns<V: UnknownVisitor>(&self, ctx: UnknownContext, visitor: &mut V);
 }
 
 /// Helper `binrw` parser that delegates to [`read_header_tail`] and wraps the result in [`Unknown`].
@@ -659,14 +972,17 @@ pub(crate) fn fixed_span<T: FixedUnknown>(start: usize, _val: &Unknown<T>) -> Un
 
 /// Records all [`Unknown`] fields of a section struct concisely next to its definition.
 macro_rules! visit_unknowns {
-    ($visitor:expr, $section:expr, [ $($item:tt),* $(,)? ]) => {
-        $(
-            visit_unknowns!(@one $visitor, $section, $item);
-        )*
+    ($visitor:expr, $ctx:expr, [ $($item:tt),* $(,)? ]) => {
+        {
+            let __ctx: $crate::sections::unknown::UnknownContext = $ctx;
+            $(
+                visit_unknowns!(@one $visitor, __ctx, $item);
+            )*
+        }
     };
-    (@one $visitor:expr, $section:expr, (tail: $self:ident . $field:ident, $start:expr)) => {
+    (@one $visitor:expr, $ctx:expr, (tail: $self:ident . $field:ident, $start:expr)) => {
         $visitor.visit_unknown(
-            $section,
+            $ctx,
             stringify!($field),
             $crate::sections::unknown::UnknownSpan::Tail {
                 start: $start,
@@ -675,19 +991,19 @@ macro_rules! visit_unknowns {
             &$self.$field,
         );
     };
-    (@one $visitor:expr, $section:expr, (? $self:ident . $field:ident, $start:expr)) => {
+    (@one $visitor:expr, $ctx:expr, (? $self:ident . $field:ident, $start:expr)) => {
         if let Some(val) = &$self.$field {
             $visitor.visit_unknown(
-                $section,
+                $ctx,
                 stringify!($field),
                 $crate::sections::unknown::fixed_span($start, val),
                 val,
             );
         }
     };
-    (@one $visitor:expr, $section:expr, ($self:ident . $field:ident, $start:expr)) => {
+    (@one $visitor:expr, $ctx:expr, ($self:ident . $field:ident, $start:expr)) => {
         $visitor.visit_unknown(
-            $section,
+            $ctx,
             stringify!($field),
             $crate::sections::unknown::fixed_span($start, &$self.$field),
             &$self.$field,

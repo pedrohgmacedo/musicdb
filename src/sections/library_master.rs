@@ -1,9 +1,12 @@
 use binrw::binrw;
 
-use super::boma::BomaSection;
+use super::boma::{BomaSection, visit_bomas};
 use super::read_bounded_vec;
 use super::timestamp::AppleTimestamp;
-use super::unknown::{Unknown, UnknownVisitor, VisitUnknowns, read_unknown_tail, visit_unknowns};
+use super::unknown::{
+    Unknown, UnknownContext, UnknownEntity, UnknownSection, UnknownVisitor, VisitUnknowns,
+    read_unknown_tail, visit_unknowns,
+};
 
 /// Library master header (`plma`, typically 194 bytes in modern Apple Music, 160 in Catalina).
 ///
@@ -107,11 +110,11 @@ impl LibraryMasterHeader {
 }
 
 impl VisitUnknowns for LibraryMasterHeader {
-    fn visit_unknowns<V: UnknownVisitor>(&self, _section: &str, visitor: &mut V) {
+    fn visit_unknowns<V: UnknownVisitor>(&self, ctx: UnknownContext, visitor: &mut V) {
         let tail_start = usize::try_from(Self::tail_start_offset(self.header_size)).unwrap_or(160);
         visit_unknowns!(
             visitor,
-            "plma",
+            ctx.with_section(UnknownSection::LibraryMaster),
             [
                 (self.unk_20, 20),
                 (self.unk_25_46, 25),
@@ -148,10 +151,12 @@ pub struct LibraryMasterSection {
 }
 
 impl VisitUnknowns for LibraryMasterSection {
-    fn visit_unknowns<V: UnknownVisitor>(&self, _section: &str, visitor: &mut V) {
-        self.header.visit_unknowns("plma", visitor);
-        for boma in &self.bomas {
-            boma.visit_unknowns("plma", visitor);
-        }
+    fn visit_unknowns<V: UnknownVisitor>(&self, ctx: UnknownContext, visitor: &mut V) {
+        let master_ctx = ctx
+            .with_section(UnknownSection::LibraryMaster)
+            .with_entity(UnknownEntity::Library)
+            .with_subcontext(None);
+        self.header.visit_unknowns(master_ctx, visitor);
+        visit_bomas(&self.bomas, UnknownSection::PlmaBoma, master_ctx, visitor);
     }
 }

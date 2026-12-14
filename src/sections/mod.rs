@@ -74,7 +74,10 @@ pub use track::{
     TrackItem, TrackItemHeader, TrackListHeader, TrackListSection, TrackNumerics, TrackPlaysSkips,
     VideoInfo,
 };
-pub use unknown::{TailBytes, Unknown, UnknownSpan, UnknownValue, UnknownVisitor, VisitUnknowns};
+pub use unknown::{
+    TailBytes, Unknown, UnknownContext, UnknownEntity, UnknownSection, UnknownSpan,
+    UnknownSubcontext, UnknownValue, UnknownVisitor, VisitUnknowns,
+};
 use unknown::{read_unknown_tail, visit_unknowns};
 pub use validate::FramingIssue;
 
@@ -304,8 +307,12 @@ pub struct PaddingSection {
 }
 
 impl VisitUnknowns for PaddingSection {
-    fn visit_unknowns<V: UnknownVisitor>(&self, _section: &str, visitor: &mut V) {
-        visit_unknowns!(visitor, "LPma", [(tail: self.raw_bytes, 8)]);
+    fn visit_unknowns<V: UnknownVisitor>(&self, ctx: UnknownContext, visitor: &mut V) {
+        visit_unknowns!(
+            visitor,
+            ctx.with_section(UnknownSection::Padding),
+            [(tail: self.raw_bytes, 8)]
+        );
     }
 }
 
@@ -627,19 +634,36 @@ impl BinWrite for HsmaSection {
 }
 
 impl VisitUnknowns for HsmaSection {
-    fn visit_unknowns<V: UnknownVisitor>(&self, _section: &str, visitor: &mut V) {
-        self.header.visit_unknowns("hsma", visitor);
+    fn visit_unknowns<V: UnknownVisitor>(&self, ctx: UnknownContext, visitor: &mut V) {
+        let hsma_ctx = ctx.with_section(UnknownSection::Hsma);
+        self.header.visit_unknowns(hsma_ctx, visitor);
+        let child_ctx = hsma_ctx.with_subcontext(None);
         match &self.child {
-            HsmaChild::InnerHfma(inner) => inner.visit_unknowns("hfma(inner)", visitor),
-            HsmaChild::LibraryMaster(plma) => plma.visit_unknowns("plma", visitor),
-            HsmaChild::AlbumList(lama) => lama.visit_unknowns("lama", visitor),
-            HsmaChild::ArtistList(artists) => artists.visit_unknowns("lAma", visitor),
-            HsmaChild::TrackList(ltma) => ltma.visit_unknowns("ltma", visitor),
-            HsmaChild::PlaylistList(playlists) => playlists.visit_unknowns("lPma", visitor),
-            HsmaChild::PendingCloudDeletions(dcma) => dcma.visit_unknowns("DCma", visitor),
-            HsmaChild::SocialProfileList(lsma) => lsma.visit_unknowns("Lsma", visitor),
-            HsmaChild::Padding(pad) => pad.visit_unknowns("LPma", visitor),
-            HsmaChild::Unknown { .. } | HsmaChild::Skipped { .. } => {}
+            HsmaChild::InnerHfma(inner) => {
+                inner.visit_unknowns(child_ctx.with_section(UnknownSection::HfmaInner), visitor);
+            }
+            HsmaChild::LibraryMaster(plma) => plma.visit_unknowns(child_ctx, visitor),
+            HsmaChild::AlbumList(lama) => lama.visit_unknowns(child_ctx, visitor),
+            HsmaChild::ArtistList(artists) => artists.visit_unknowns(child_ctx, visitor),
+            HsmaChild::TrackList(ltma) => ltma.visit_unknowns(child_ctx, visitor),
+            HsmaChild::PlaylistList(playlists) => playlists.visit_unknowns(child_ctx, visitor),
+            HsmaChild::PendingCloudDeletions(dcma) => dcma.visit_unknowns(child_ctx, visitor),
+            HsmaChild::SocialProfileList(lsma) => lsma.visit_unknowns(child_ctx, visitor),
+            HsmaChild::Padding(pad) => pad.visit_unknowns(child_ctx, visitor),
+            HsmaChild::Unknown {
+                kind,
+                signature,
+                raw_bytes,
+            } => {
+                visitor.visit_unknown_hsma(
+                    hsma_ctx,
+                    self.header.section_kind,
+                    *kind,
+                    *signature,
+                    raw_bytes,
+                );
+            }
+            HsmaChild::Skipped { .. } => {}
         }
     }
 }
@@ -655,8 +679,7 @@ pub struct RawLibraryFile {
     /// Sequence of `hsma` major sections inside the decrypted + decompressed payload.
     pub sections: Vec<HsmaSection>,
     /// Any trailing bytes after the last `hsma` section (e.g. `ssma` EOF padding if outside `hsma`).
-    #[cfg_attr(feature = "serde", serde(with = "crate::sections::serde_hex"))]
-    pub trailing_bytes: Vec<u8>,
+    pub trailing_bytes: Unknown<Vec<u8>>,
 }
 
 impl RawLibraryFile {
@@ -812,7 +835,7 @@ impl RawLibraryFile {
         }
 
         let pos = usize::try_from(cur.position()).unwrap_or(raw_bytes.len());
-        let trailing_bytes = raw_bytes.get(pos..).unwrap_or_default().to_vec();
+        let trailing_bytes = Unknown::new(raw_bytes.get(pos..).unwrap_or_default().to_vec());
 
         Ok(Self {
             outer_header,
@@ -951,11 +974,25 @@ impl RawLibraryFile {
 }
 
 impl VisitUnknowns for RawLibraryFile {
-    fn visit_unknowns<V: UnknownVisitor>(&self, _section: &str, visitor: &mut V) {
-        self.outer_header.visit_unknowns("hfma(outer)", visitor);
-        for section in &self.sections {
-            section.visit_unknowns("hsma", visitor);
+    fn visit_unknowns<V: UnknownVisitor>(&self, _ctx: UnknownContext, visitor: &mut V) {
+        self.outer_header.visit_unknowns(
+            UnknownContext::for_section(UnknownSection::HfmaOuter),
+            visitor,
+        );
+        for (index, section) in self.sections.iter().enumerate() {
+            let hsma_ctx = UnknownContext::for_section(UnknownSection::Hsma).with_subcontext(Some(
+                UnknownSubcontext::Hsma {
+                    index,
+                    kind: section.header.kind(),
+                },
+            ));
+            section.visit_unknowns(hsma_ctx, visitor);
         }
+        visit_unknowns!(
+            visitor,
+            UnknownContext::for_section(UnknownSection::File),
+            [(tail: self.trailing_bytes, 0)]
+        );
     }
 }
 
@@ -1043,7 +1080,7 @@ mod tests {
                     raw_bytes: payload.to_vec(),
                 },
             }],
-            trailing_bytes: Vec::new(),
+            trailing_bytes: Unknown::new(Vec::new()),
         };
         raw.to_raw_bytes().expect("serialize synthetic raw")
     }

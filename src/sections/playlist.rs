@@ -2,13 +2,15 @@ use std::io::{Cursor, Read, Seek, Write};
 
 use binrw::{BinRead, BinResult, BinWrite, Endian, binrw};
 
-use super::boma::BomaSection;
+use super::boma::{BomaPayload, BomaSection};
 use super::timestamp::AppleTimestamp;
 use super::unknown::{
-    TailBytes, Unknown, UnknownVisitor, VisitUnknowns, read_unknown_tail, read_unknown_tail_bytes,
+    TailBytes, Unknown, UnknownContext, UnknownEntity, UnknownSection, UnknownSpan,
+    UnknownSubcontext, UnknownVisitor, VisitUnknowns, read_unknown_tail, read_unknown_tail_bytes,
     visit_unknowns,
 };
 use super::{read_bounded_vec, read_item_bomas, remaining_stream_bytes};
+use crate::PersistentId;
 use crate::error::MusicDbError;
 use crate::model::SmartOperatorFlags;
 
@@ -29,8 +31,12 @@ pub struct PlaylistListHeader {
 }
 
 impl VisitUnknowns for PlaylistListHeader {
-    fn visit_unknowns<V: UnknownVisitor>(&self, _section: &str, visitor: &mut V) {
-        visit_unknowns!(visitor, "lPma", [(tail: self.unk_12_end, 12)]);
+    fn visit_unknowns<V: UnknownVisitor>(&self, ctx: UnknownContext, visitor: &mut V) {
+        visit_unknowns!(
+            visitor,
+            ctx.with_section(UnknownSection::PlaylistList),
+            [(tail: self.unk_12_end, 12)]
+        );
     }
 }
 
@@ -49,10 +55,14 @@ pub struct PlaylistListSection {
 }
 
 impl VisitUnknowns for PlaylistListSection {
-    fn visit_unknowns<V: UnknownVisitor>(&self, _section: &str, visitor: &mut V) {
-        self.header.visit_unknowns("lPma", visitor);
+    fn visit_unknowns<V: UnknownVisitor>(&self, ctx: UnknownContext, visitor: &mut V) {
+        let list_ctx = ctx
+            .with_section(UnknownSection::PlaylistList)
+            .with_entity(UnknownEntity::Library)
+            .with_subcontext(None);
+        self.header.visit_unknowns(list_ctx, visitor);
         for playlist in &self.playlists {
-            playlist.visit_unknowns("lpma", visitor);
+            playlist.visit_unknowns(list_ctx, visitor);
         }
     }
 }
@@ -218,11 +228,11 @@ impl PlaylistItemHeader {
 }
 
 impl VisitUnknowns for PlaylistItemHeader {
-    fn visit_unknowns<V: UnknownVisitor>(&self, _section: &str, visitor: &mut V) {
+    fn visit_unknowns<V: UnknownVisitor>(&self, ctx: UnknownContext, visitor: &mut V) {
         let tail_start = usize::try_from(Self::tail_start_offset(self.header_size)).unwrap_or(324);
         visit_unknowns!(
             visitor,
-            "lpma",
+            ctx.with_section(UnknownSection::PlaylistItem),
             [
                 (self.unk_20_22, 20),
                 (self.unk_38_44, 38),
@@ -266,10 +276,35 @@ pub struct PlaylistItem {
 }
 
 impl VisitUnknowns for PlaylistItem {
-    fn visit_unknowns<V: UnknownVisitor>(&self, _section: &str, visitor: &mut V) {
-        self.header.visit_unknowns("lpma", visitor);
-        for boma in &self.bomas {
-            boma.visit_unknowns("lpma", visitor);
+    fn visit_unknowns<V: UnknownVisitor>(&self, ctx: UnknownContext, visitor: &mut V) {
+        let pl_id = PersistentId(self.header.playlist_persistent_id);
+        let pl_ctx = ctx
+            .with_section(UnknownSection::PlaylistItem)
+            .with_entity(UnknownEntity::Playlist(pl_id))
+            .with_subcontext(None);
+        self.header.visit_unknowns(pl_ctx, visitor);
+        for (index, boma) in self.bomas.iter().enumerate() {
+            let entity = match &boma.payload {
+                BomaPayload::PlaylistItem(ipfa) => UnknownEntity::PlaylistTrack {
+                    playlist_id: pl_id,
+                    track_id: PersistentId(ipfa.track_persistent_id),
+                    item_index: index,
+                },
+                BomaPayload::PlaylistItemCompact(ipfa) => UnknownEntity::PlaylistTrack {
+                    playlist_id: pl_id,
+                    track_id: PersistentId(ipfa.track_persistent_id),
+                    item_index: index,
+                },
+                _ => UnknownEntity::Playlist(pl_id),
+            };
+            let boma_ctx = pl_ctx
+                .with_section(UnknownSection::LpmaBoma)
+                .with_entity(entity)
+                .with_subcontext(Some(UnknownSubcontext::Boma {
+                    index,
+                    subtype: boma.subtype,
+                }));
+            boma.visit_unknowns(boma_ctx, visitor);
         }
     }
 }
@@ -302,10 +337,10 @@ pub struct PlaylistTrackItem {
 }
 
 impl VisitUnknowns for PlaylistTrackItem {
-    fn visit_unknowns<V: UnknownVisitor>(&self, _section: &str, visitor: &mut V) {
+    fn visit_unknowns<V: UnknownVisitor>(&self, ctx: UnknownContext, visitor: &mut V) {
         visit_unknowns!(
             visitor,
-            "ipfa",
+            ctx.with_section(UnknownSection::PlaylistTrack),
             [(self.unk_28_40, 28), (tail: self.unk_52_end, 52)]
         );
     }
@@ -331,8 +366,12 @@ pub struct CompactPlaylistTrackItem {
 }
 
 impl VisitUnknowns for CompactPlaylistTrackItem {
-    fn visit_unknowns<V: UnknownVisitor>(&self, _section: &str, visitor: &mut V) {
-        visit_unknowns!(visitor, "IPfa", [(tail: self.unk_24_end, 24)]);
+    fn visit_unknowns<V: UnknownVisitor>(&self, ctx: UnknownContext, visitor: &mut V) {
+        visit_unknowns!(
+            visitor,
+            ctx.with_section(UnknownSection::CompactPlaylistTrack),
+            [(tail: self.unk_24_end, 24)]
+        );
     }
 }
 
@@ -376,10 +415,10 @@ pub struct SmartPlaylistOptions {
 }
 
 impl VisitUnknowns for SmartPlaylistOptions {
-    fn visit_unknowns<V: UnknownVisitor>(&self, _section: &str, visitor: &mut V) {
+    fn visit_unknowns<V: UnknownVisitor>(&self, ctx: UnknownContext, visitor: &mut V) {
         visit_unknowns!(
             visitor,
-            "SmartPlaylistOptions",
+            ctx.with_section(UnknownSection::SmartPlaylistOptions),
             [
                 (self.unk_5_8, 5),
                 (self.unk_15, 15),
@@ -513,10 +552,11 @@ impl BinWrite for SlstSection {
 }
 
 impl VisitUnknowns for SlstSection {
-    fn visit_unknowns<V: UnknownVisitor>(&self, _section: &str, visitor: &mut V) {
-        visit_unknowns!(visitor, "SLst", [(self.unk_4, 4), (self.unk_16_136, 16)]);
+    fn visit_unknowns<V: UnknownVisitor>(&self, ctx: UnknownContext, visitor: &mut V) {
+        let slst_ctx = ctx.with_section(UnknownSection::Slst);
+        visit_unknowns!(visitor, slst_ctx, [(self.unk_4, 4), (self.unk_16_136, 16)]);
         for rule in &self.rules {
-            rule.visit_unknowns("SmartPlaylistRule", visitor);
+            rule.visit_unknowns(slst_ctx, visitor);
         }
     }
 }
@@ -545,18 +585,28 @@ pub struct SmartPlaylistRule {
 }
 
 impl VisitUnknowns for SmartPlaylistRule {
-    fn visit_unknowns<V: UnknownVisitor>(&self, _section: &str, visitor: &mut V) {
+    fn visit_unknowns<V: UnknownVisitor>(&self, ctx: UnknownContext, visitor: &mut V) {
+        let rule_ctx = ctx.with_section(UnknownSection::SmartPlaylistRule);
         visit_unknowns!(
             visitor,
-            "SmartPlaylistRule",
+            rule_ctx,
             [(self.unk_12_44, 12), (self.unk_44, 44), (self.unk_48, 48),]
         );
         match &self.child {
-            SmartRuleChild::Nested(slst) => slst.visit_unknowns("SLst", visitor),
-            SmartRuleChild::Arguments(args) => {
-                args.visit_unknowns("SmartPlaylistRuleArguments", visitor);
+            SmartRuleChild::Nested(slst) => slst.visit_unknowns(rule_ctx, visitor),
+            SmartRuleChild::Arguments(args) => args.visit_unknowns(rule_ctx, visitor),
+            SmartRuleChild::Raw(raw_child) => {
+                visitor.visit_unknown(
+                    rule_ctx,
+                    "raw_child",
+                    UnknownSpan::Tail {
+                        start: 56,
+                        len: raw_child.len(),
+                    },
+                    raw_child,
+                );
             }
-            SmartRuleChild::StringUtf16Be { .. } | SmartRuleChild::Raw(_) => {}
+            SmartRuleChild::StringUtf16Be { .. } => {}
         }
     }
 }
@@ -577,7 +627,7 @@ pub enum SmartRuleChild {
         raw_bytes: Vec<u8>,
     },
     /// Fallback raw bytes if a rule child does not match the above.
-    Raw(#[cfg_attr(feature = "serde", serde(with = "crate::sections::serde_hex"))] Vec<u8>),
+    Raw(Unknown<Vec<u8>>),
 }
 
 impl SmartRuleChild {
@@ -630,10 +680,10 @@ pub struct SmartPlaylistRuleArguments {
 }
 
 impl VisitUnknowns for SmartPlaylistRuleArguments {
-    fn visit_unknowns<V: UnknownVisitor>(&self, _section: &str, visitor: &mut V) {
+    fn visit_unknowns<V: UnknownVisitor>(&self, ctx: UnknownContext, visitor: &mut V) {
         visit_unknowns!(
             visitor,
-            "SmartPlaylistRuleArguments",
+            ctx.with_section(UnknownSection::SmartPlaylistRuleArguments),
             [
                 (self.unk_48_56, 48),
                 (self.unk_56_64, 56),
@@ -708,7 +758,7 @@ impl SmartPlaylistRule {
     ) -> BinResult<SmartRuleChild> {
         if is_nested_rule_group != 0 {
             if depth >= MAX_SLST_NESTING_DEPTH {
-                return Ok(SmartRuleChild::Raw(child_bytes));
+                return Ok(SmartRuleChild::Raw(Unknown::new(child_bytes)));
             }
             if child_bytes.len() < 136 {
                 return Err(binrw::Error::Custom {
@@ -751,7 +801,7 @@ impl SmartPlaylistRule {
             let args = SmartPlaylistRuleArguments::read_be(&mut cursor)?;
             return Ok(SmartRuleChild::Arguments(args));
         }
-        Ok(SmartRuleChild::Raw(child_bytes))
+        Ok(SmartRuleChild::Raw(Unknown::new(child_bytes)))
     }
 }
 
@@ -787,7 +837,10 @@ impl BinWrite for SmartPlaylistRule {
         match &self.child {
             SmartRuleChild::Nested(slst) => slst.write_be(writer)?,
             SmartRuleChild::Arguments(args) => args.write_be(writer)?,
-            SmartRuleChild::StringUtf16Be { raw_bytes, .. } | SmartRuleChild::Raw(raw_bytes) => {
+            SmartRuleChild::StringUtf16Be { raw_bytes, .. } => {
+                writer.write_all(raw_bytes)?;
+            }
+            SmartRuleChild::Raw(raw_bytes) => {
                 writer.write_all(raw_bytes)?;
             }
         }

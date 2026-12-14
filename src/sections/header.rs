@@ -3,7 +3,10 @@
 use binrw::binrw;
 
 use super::timestamp::AppleTimestamp;
-use super::unknown::{Unknown, UnknownVisitor, VisitUnknowns, read_unknown_tail, visit_unknowns};
+use super::unknown::{
+    Unknown, UnknownContext, UnknownSection, UnknownVisitor, VisitUnknowns, read_unknown_tail,
+    visit_unknowns,
+};
 
 /// Outer and Inner `hfma` (File Header) section (typically 160 bytes).
 #[binrw]
@@ -79,11 +82,14 @@ impl HfmaHeader {
 }
 
 impl VisitUnknowns for HfmaHeader {
-    fn visit_unknowns<V: UnknownVisitor>(&self, section: &str, visitor: &mut V) {
-        let label = if section.is_empty() { "hfma" } else { section };
+    fn visit_unknowns<V: UnknownVisitor>(&self, ctx: UnknownContext, visitor: &mut V) {
+        let hfma_section = match ctx.section {
+            UnknownSection::HfmaInner => UnknownSection::HfmaInner,
+            _ => UnknownSection::HfmaOuter,
+        };
         visit_unknowns!(
             visitor,
-            label,
+            ctx.with_section(hfma_section),
             [
                 (self.unk_60, 60),
                 (self.unk_64_flags, 64),
@@ -127,8 +133,12 @@ pub struct HsmaHeader {
 }
 
 impl VisitUnknowns for HsmaHeader {
-    fn visit_unknowns<V: UnknownVisitor>(&self, _section: &str, visitor: &mut V) {
-        visit_unknowns!(visitor, "hsma", [(tail: self.unk_24_end, 24)]);
+    fn visit_unknowns<V: UnknownVisitor>(&self, ctx: UnknownContext, visitor: &mut V) {
+        visit_unknowns!(
+            visitor,
+            ctx.with_section(UnknownSection::Hsma),
+            [(tail: self.unk_24_end, 24)]
+        );
     }
 }
 

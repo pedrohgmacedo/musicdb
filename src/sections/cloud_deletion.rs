@@ -1,7 +1,10 @@
 use binrw::binrw;
 
 use super::read_bounded_vec;
-use super::unknown::{Unknown, UnknownVisitor, VisitUnknowns, read_unknown_tail, visit_unknowns};
+use super::unknown::{
+    Unknown, UnknownContext, UnknownEntity, UnknownSection, UnknownSubcontext, UnknownVisitor,
+    VisitUnknowns, read_unknown_tail, visit_unknowns,
+};
 
 /// Pending offline cloud deletion list master header (`DCma`, `hsma` subtype 8, typically 92 bytes).
 #[binrw]
@@ -20,8 +23,12 @@ pub struct CloudDeletionListHeader {
 }
 
 impl VisitUnknowns for CloudDeletionListHeader {
-    fn visit_unknowns<V: UnknownVisitor>(&self, _section: &str, visitor: &mut V) {
-        visit_unknowns!(visitor, "DCma", [(tail: self.unk_12_end, 12)]);
+    fn visit_unknowns<V: UnknownVisitor>(&self, ctx: UnknownContext, visitor: &mut V) {
+        visit_unknowns!(
+            visitor,
+            ctx.with_section(UnknownSection::CloudDeletionList),
+            [(tail: self.unk_12_end, 12)]
+        );
     }
 }
 
@@ -40,10 +47,20 @@ pub struct CloudDeletionListSection {
 }
 
 impl VisitUnknowns for CloudDeletionListSection {
-    fn visit_unknowns<V: UnknownVisitor>(&self, _section: &str, visitor: &mut V) {
-        self.header.visit_unknowns("DCma", visitor);
-        for item in &self.items {
-            item.visit_unknowns("dCma", visitor);
+    fn visit_unknowns<V: UnknownVisitor>(&self, ctx: UnknownContext, visitor: &mut V) {
+        let list_ctx = ctx
+            .with_section(UnknownSection::CloudDeletionList)
+            .with_entity(UnknownEntity::Library)
+            .with_subcontext(None);
+        self.header.visit_unknowns(list_ctx, visitor);
+        for (index, item) in self.items.iter().enumerate() {
+            let item_ctx = list_ctx
+                .with_section(UnknownSection::CloudDeletionItem)
+                .with_subcontext(Some(UnknownSubcontext::CloudDeletion {
+                    index,
+                    cloud_saga_id: item.cloud_saga_id,
+                }));
+            item.visit_unknowns(item_ctx, visitor);
         }
     }
 }
@@ -73,10 +90,10 @@ pub struct CloudDeletionItem {
 }
 
 impl VisitUnknowns for CloudDeletionItem {
-    fn visit_unknowns<V: UnknownVisitor>(&self, _section: &str, visitor: &mut V) {
+    fn visit_unknowns<V: UnknownVisitor>(&self, ctx: UnknownContext, visitor: &mut V) {
         visit_unknowns!(
             visitor,
-            "dCma",
+            ctx.with_section(UnknownSection::CloudDeletionItem),
             [
                 (self.unk_17, 17),
                 (self.unk_18_20, 18),

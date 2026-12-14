@@ -10,7 +10,10 @@ use super::playlist::{
 };
 use super::remaining_stream_bytes;
 use super::track::{TrackNumerics, TrackPlaysSkips, VideoInfo};
-use super::unknown::{TailBytes, Unknown, UnknownVisitor, VisitUnknowns, visit_unknowns};
+use super::unknown::{
+    TailBytes, Unknown, UnknownContext, UnknownSection, UnknownSubcontext, UnknownVisitor,
+    VisitUnknowns, visit_unknowns,
+};
 use crate::error::MusicDbError;
 
 /// `boma` (Binary Object / Metadata Container) section.
@@ -31,35 +34,52 @@ pub struct BomaSection {
     pub payload: BomaPayload,
 }
 
-impl VisitUnknowns for BomaSection {
-    fn visit_unknowns<V: UnknownVisitor>(&self, section: &str, visitor: &mut V) {
-        let label: std::borrow::Cow<'_, str> = match section {
-            "" => std::borrow::Cow::Borrowed("boma"),
-            "plma" => std::borrow::Cow::Borrowed("plma::boma"),
-            "iama" => std::borrow::Cow::Borrowed("iama::boma"),
-            "iAma" => std::borrow::Cow::Borrowed("iAma::boma"),
-            "itma" => std::borrow::Cow::Borrowed("itma::boma"),
-            "lpma" => std::borrow::Cow::Borrowed("lpma::boma"),
-            "isma" => std::borrow::Cow::Borrowed("isma::boma"),
-            other => std::borrow::Cow::Owned(format!("{other}::boma")),
+pub(crate) fn visit_bomas<V: UnknownVisitor>(
+    bomas: &[BomaSection],
+    boma_section: UnknownSection,
+    parent_ctx: UnknownContext,
+    visitor: &mut V,
+) {
+    for (index, boma) in bomas.iter().enumerate() {
+        let subcontext = match &boma.payload {
+            BomaPayload::TrackNumerics(n) => UnknownSubcontext::TrackNumerics {
+                boma_index: index,
+                subrecord_kind: n.subrecord_kind,
+            },
+            _ => UnknownSubcontext::Boma {
+                index,
+                subtype: boma.subtype,
+            },
         };
-        visit_unknowns!(visitor, &label, [(tail: self.unk_16_end, 16)]);
+        boma.visit_unknowns(
+            parent_ctx
+                .with_section(boma_section)
+                .with_subcontext(Some(subcontext)),
+            visitor,
+        );
+    }
+}
+
+impl VisitUnknowns for BomaSection {
+    fn visit_unknowns<V: UnknownVisitor>(&self, ctx: UnknownContext, visitor: &mut V) {
+        let boma_ctx = ctx.with_section(ctx.section.boma_child());
+        visit_unknowns!(visitor, boma_ctx, [(tail: self.unk_16_end, 16)]);
         match &self.payload {
-            BomaPayload::TrackNumerics(n) => n.visit_unknowns("TrackNumerics", visitor),
-            BomaPayload::TrackPlaysSkips(p) => p.visit_unknowns("TrackPlaysSkips", visitor),
-            BomaPayload::VideoInfo(v) => v.visit_unknowns("VideoInfo", visitor),
-            BomaPayload::PlaylistItem(ipfa) => ipfa.visit_unknowns("ipfa", visitor),
-            BomaPayload::PlaylistItemCompact(ipfa) => ipfa.visit_unknowns("IPfa", visitor),
-            BomaPayload::SmartPlaylistOptions(opts) => {
-                opts.visit_unknowns("SmartPlaylistOptions", visitor);
+            BomaPayload::TrackNumerics(n) => n.visit_unknowns(boma_ctx, visitor),
+            BomaPayload::TrackPlaysSkips(p) => p.visit_unknowns(boma_ctx, visitor),
+            BomaPayload::VideoInfo(v) => v.visit_unknowns(boma_ctx, visitor),
+            BomaPayload::PlaylistItem(ipfa) => ipfa.visit_unknowns(boma_ctx, visitor),
+            BomaPayload::PlaylistItemCompact(ipfa) => ipfa.visit_unknowns(boma_ctx, visitor),
+            BomaPayload::SmartPlaylistOptions(opts) => opts.visit_unknowns(boma_ctx, visitor),
+            BomaPayload::SmartPlaylistRules(slst) => slst.visit_unknowns(boma_ctx, visitor),
+            BomaPayload::StringSection(s) => s.visit_unknowns(boma_ctx, visitor),
+            BomaPayload::Unknown { raw_bytes } => {
+                visitor.visit_unhandled_boma(boma_ctx, self.subtype, raw_bytes);
             }
-            BomaPayload::SmartPlaylistRules(slst) => slst.visit_unknowns("SLst", visitor),
-            BomaPayload::StringSection(s) => s.visit_unknowns("boma::str", visitor),
             BomaPayload::RawStringUtf8 { .. }
             | BomaPayload::RawStringUtf16Le { .. }
             | BomaPayload::Book { .. }
-            | BomaPayload::BinaryPlist { .. }
-            | BomaPayload::Unknown { .. } => {}
+            | BomaPayload::BinaryPlist { .. } => {}
         }
     }
 }
@@ -105,8 +125,12 @@ impl BomaStringSection {
 }
 
 impl VisitUnknowns for BomaStringSection {
-    fn visit_unknowns<V: UnknownVisitor>(&self, _section: &str, visitor: &mut V) {
-        visit_unknowns!(visitor, "boma::str", [(self.unk_12, 12)]);
+    fn visit_unknowns<V: UnknownVisitor>(&self, ctx: UnknownContext, visitor: &mut V) {
+        visit_unknowns!(
+            visitor,
+            ctx.with_section(UnknownSection::BomaString),
+            [(self.unk_12, 12)]
+        );
     }
 }
 

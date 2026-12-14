@@ -1,9 +1,13 @@
 use binrw::binrw;
 
-use super::boma::BomaSection;
+use super::boma::{BomaSection, visit_bomas};
 use super::timestamp::AppleTimestamp;
-use super::unknown::{Unknown, UnknownVisitor, VisitUnknowns, read_unknown_tail, visit_unknowns};
+use super::unknown::{
+    Unknown, UnknownContext, UnknownEntity, UnknownSection, UnknownVisitor, VisitUnknowns,
+    read_unknown_tail, visit_unknowns,
+};
 use super::{read_bounded_vec, read_item_bomas};
+use crate::PersistentId;
 
 /// Album list master header (`lama`, typically 48 bytes).
 #[binrw]
@@ -22,8 +26,12 @@ pub struct AlbumListHeader {
 }
 
 impl VisitUnknowns for AlbumListHeader {
-    fn visit_unknowns<V: UnknownVisitor>(&self, _section: &str, visitor: &mut V) {
-        visit_unknowns!(visitor, "lama", [(tail: self.unk_12_end, 12)]);
+    fn visit_unknowns<V: UnknownVisitor>(&self, ctx: UnknownContext, visitor: &mut V) {
+        visit_unknowns!(
+            visitor,
+            ctx.with_section(UnknownSection::AlbumList),
+            [(tail: self.unk_12_end, 12)]
+        );
     }
 }
 
@@ -42,10 +50,14 @@ pub struct AlbumListSection {
 }
 
 impl VisitUnknowns for AlbumListSection {
-    fn visit_unknowns<V: UnknownVisitor>(&self, _section: &str, visitor: &mut V) {
-        self.header.visit_unknowns("lama", visitor);
+    fn visit_unknowns<V: UnknownVisitor>(&self, ctx: UnknownContext, visitor: &mut V) {
+        let list_ctx = ctx
+            .with_section(UnknownSection::AlbumList)
+            .with_entity(UnknownEntity::Library)
+            .with_subcontext(None);
+        self.header.visit_unknowns(list_ctx, visitor);
         for album in &self.albums {
-            album.visit_unknowns("iama", visitor);
+            album.visit_unknowns(list_ctx, visitor);
         }
     }
 }
@@ -143,11 +155,11 @@ impl AlbumItemHeader {
 }
 
 impl VisitUnknowns for AlbumItemHeader {
-    fn visit_unknowns<V: UnknownVisitor>(&self, _section: &str, visitor: &mut V) {
+    fn visit_unknowns<V: UnknownVisitor>(&self, ctx: UnknownContext, visitor: &mut V) {
         let tail_start = usize::try_from(Self::tail_start_offset(self.header_size)).unwrap_or(104);
         visit_unknowns!(
             visitor,
-            "iama",
+            ctx.with_section(UnknownSection::AlbumItem),
             [
                 (self.unk_24, 24),
                 (self.unk_27, 27),
@@ -177,10 +189,14 @@ pub struct AlbumItem {
 }
 
 impl VisitUnknowns for AlbumItem {
-    fn visit_unknowns<V: UnknownVisitor>(&self, _section: &str, visitor: &mut V) {
-        self.header.visit_unknowns("iama", visitor);
-        for boma in &self.bomas {
-            boma.visit_unknowns("iama", visitor);
-        }
+    fn visit_unknowns<V: UnknownVisitor>(&self, ctx: UnknownContext, visitor: &mut V) {
+        let item_ctx = ctx
+            .with_section(UnknownSection::AlbumItem)
+            .with_entity(UnknownEntity::Album(PersistentId(
+                self.header.album_persistent_id,
+            )))
+            .with_subcontext(None);
+        self.header.visit_unknowns(item_ctx, visitor);
+        visit_bomas(&self.bomas, UnknownSection::IamaBoma, item_ctx, visitor);
     }
 }

@@ -207,7 +207,7 @@ fn print_slst(slst: &SlstSection, indent: usize) {
                 println!(
                     "{pad}      Raw({} bytes): {}",
                     bytes.len(),
-                    hex::encode(bytes)
+                    hex::encode(bytes.as_slice())
                 );
             }
             _ => {}

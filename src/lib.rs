@@ -696,7 +696,7 @@ mod tests {
                 wrap_hsma(1, HsmaChild::TrackList(track_list)),
                 wrap_hsma(8, HsmaChild::PendingCloudDeletions(cloud_deletions)),
             ],
-            trailing_bytes: Vec::new(),
+            trailing_bytes: Unknown::new(Vec::new()),
         };
 
         // Test full encrypt + compress -> decrypt + decompress -> parse round-trip
@@ -1081,11 +1081,12 @@ mod tests {
     impl crate::sections::unknown::UnknownVisitor for SpanInvariantChecker {
         fn visit_unknown<T: crate::sections::unknown::UnknownValue>(
             &mut self,
-            section: &str,
+            ctx: crate::sections::unknown::UnknownContext,
             field_name: &str,
             span: crate::sections::unknown::UnknownSpan,
             value: &Unknown<T>,
         ) {
+            let section = ctx.section;
             self.visited += 1;
             let start = span.start();
             assert!(
@@ -1112,10 +1113,12 @@ mod tests {
                     self.prev_end = end;
                 }
                 crate::sections::unknown::UnknownSpan::Tail { start, len } => {
-                    assert!(
-                        start > 0,
-                        "tail span start should be > 0 for {section}.{field_name}"
-                    );
+                    if section != crate::sections::unknown::UnknownSection::File {
+                        assert!(
+                            start > 0,
+                            "tail span start should be > 0 for {section}.{field_name}"
+                        );
+                    }
                     self.prev_end = start.saturating_add(len);
                 }
             }
@@ -1125,11 +1128,14 @@ mod tests {
 
     fn check_struct_spans<V: crate::sections::unknown::VisitUnknowns>(
         item: &V,
-        section: &str,
+        section: crate::sections::unknown::UnknownSection,
         magic_prefixed: bool,
     ) {
         let mut checker = SpanInvariantChecker::for_struct(magic_prefixed);
-        item.visit_unknowns(section, &mut checker);
+        item.visit_unknowns(
+            crate::sections::unknown::UnknownContext::for_section(section),
+            &mut checker,
+        );
         assert!(checker.visited > 0, "expected unknown fields in {section}");
     }
 
@@ -1339,7 +1345,7 @@ mod tests {
         RawLibraryFile {
             outer_header,
             sections,
-            trailing_bytes: Vec::new(),
+            trailing_bytes: Unknown::new(Vec::new()),
         }
     }
 
@@ -1348,13 +1354,22 @@ mod tests {
         use crate::sections::playlist::{
             SmartPlaylistOptions, SmartPlaylistRule, SmartPlaylistRuleArguments, SmartRuleChild,
         };
+        use crate::sections::unknown::UnknownSection;
 
-        check_struct_spans(&TrackNumerics::default(), "TrackNumerics", false);
-        check_struct_spans(&TrackPlaysSkips::default(), "TrackPlaysSkips", false);
-        check_struct_spans(&VideoInfo::default(), "VideoInfo", false);
+        check_struct_spans(
+            &TrackNumerics::default(),
+            UnknownSection::TrackNumerics,
+            false,
+        );
+        check_struct_spans(
+            &TrackPlaysSkips::default(),
+            UnknownSection::TrackPlaysSkips,
+            false,
+        );
+        check_struct_spans(&VideoInfo::default(), UnknownSection::VideoInfo, false);
         check_struct_spans(
             &SmartPlaylistOptions::default(),
-            "SmartPlaylistOptions",
+            UnknownSection::SmartPlaylistOptions,
             false,
         );
         check_struct_spans(
@@ -1365,7 +1380,7 @@ mod tests {
                 unk_12: Unknown::new(0),
                 raw_string_bytes: Vec::new(),
             },
-            "boma::str",
+            UnknownSection::BomaString,
             false,
         );
         check_struct_spans(
@@ -1377,20 +1392,19 @@ mod tests {
                 unk_44: Unknown::new(0),
                 unk_48: Unknown::new(0),
                 child_size: 0,
-                child: SmartRuleChild::Raw(Vec::new()),
+                child: SmartRuleChild::Raw(Unknown::new(Vec::new())),
             },
-            "SmartPlaylistRule",
+            UnknownSection::SmartPlaylistRule,
             false,
         );
         check_struct_spans(
             &SmartPlaylistRuleArguments::default(),
-            "SmartPlaylistRuleArguments",
+            UnknownSection::SmartPlaylistRuleArguments,
             false,
         );
     }
 
-    #[test]
-    fn test_unknown_span_invariants() {
+    fn check_header_spans(outer_header: &HfmaHeader) {
         use crate::sections::PaddingSection;
         use crate::sections::library_master::LibraryMasterHeader;
         use crate::sections::playlist::{
@@ -1398,14 +1412,11 @@ mod tests {
             SlstSection,
         };
         use crate::sections::social::{SocialProfileItemHeader, SocialProfileListHeader};
-        use crate::sections::unknown::VisitUnknowns;
+        use crate::sections::unknown::UnknownSection as Sec;
 
-        let raw = build_full_span_test_file();
-
-        // Check strict per-struct ordering and start >= 4 on magic-prefixed headers.
-        check_struct_spans(&raw.outer_header, "hfma", true);
-        check_struct_spans(&HsmaHeader::default(), "hsma", true);
-        check_struct_spans(&LibraryMasterHeader::default(), "plma", true);
+        check_struct_spans(outer_header, Sec::HfmaOuter, true);
+        check_struct_spans(&HsmaHeader::default(), Sec::Hsma, true);
+        check_struct_spans(&LibraryMasterHeader::default(), Sec::LibraryMaster, true);
         let plma_194 = LibraryMasterHeader {
             header_size: 194,
             unk_160_174: Some(Unknown::new([1; 14])),
@@ -1415,14 +1426,14 @@ mod tests {
             unk_tail: Unknown::new(vec![2; 8]),
             ..Default::default()
         };
-        check_struct_spans(&plma_194, "plma", true);
-        check_struct_spans(&AlbumListHeader::default(), "lama", true);
-        check_struct_spans(&AlbumItemHeader::default(), "iama", true);
-        check_struct_spans(&ArtistListHeader::default(), "lAma", true);
-        check_struct_spans(&ArtistItemHeader::default(), "iAma", true);
-        check_struct_spans(&TrackListHeader::default(), "ltma", true);
-        check_struct_spans(&TrackItemHeader::default(), "itma", true);
-        check_struct_spans(&PlaylistListHeader::default(), "lPma", true);
+        check_struct_spans(&plma_194, Sec::LibraryMaster, true);
+        check_struct_spans(&AlbumListHeader::default(), Sec::AlbumList, true);
+        check_struct_spans(&AlbumItemHeader::default(), Sec::AlbumItem, true);
+        check_struct_spans(&ArtistListHeader::default(), Sec::ArtistList, true);
+        check_struct_spans(&ArtistItemHeader::default(), Sec::ArtistItem, true);
+        check_struct_spans(&TrackListHeader::default(), Sec::TrackList, true);
+        check_struct_spans(&TrackItemHeader::default(), Sec::TrackItem, true);
+        check_struct_spans(&PlaylistListHeader::default(), Sec::PlaylistList, true);
         let lpma_368 = PlaylistItemHeader {
             header_size: 368,
             unk_328_340: Some(Unknown::new([1; 12])),
@@ -1430,24 +1441,47 @@ mod tests {
             unk_360_368: Some(Unknown::new(3)),
             ..Default::default()
         };
-        check_struct_spans(&lpma_368, "lpma", true);
-        check_struct_spans(&SocialProfileListHeader::default(), "Lsma", true);
-        check_struct_spans(&SocialProfileItemHeader::default(), "isma", true);
-        check_struct_spans(&PlaylistTrackItem::default(), "ipfa", true);
-        check_struct_spans(&CompactPlaylistTrackItem::default(), "IPfa", true);
+        check_struct_spans(&lpma_368, Sec::PlaylistItem, true);
+        check_struct_spans(
+            &SocialProfileListHeader::default(),
+            Sec::SocialProfileList,
+            true,
+        );
+        check_struct_spans(
+            &SocialProfileItemHeader::default(),
+            Sec::SocialProfileItem,
+            true,
+        );
+        check_struct_spans(&PlaylistTrackItem::default(), Sec::PlaylistTrack, true);
+        check_struct_spans(
+            &CompactPlaylistTrackItem::default(),
+            Sec::CompactPlaylistTrack,
+            true,
+        );
         check_struct_spans(
             &PaddingSection {
                 section_size: 8,
                 raw_bytes: Unknown::new(vec![0; 4]),
             },
-            "LPma",
+            Sec::Padding,
             true,
         );
-        check_struct_spans(&SlstSection::default(), "SLst", true);
+        check_struct_spans(&SlstSection::default(), Sec::Slst, true);
+    }
+
+    #[test]
+    fn test_unknown_span_invariants() {
+        use crate::sections::unknown::{UnknownContext, UnknownSection, VisitUnknowns};
+
+        let raw = build_full_span_test_file();
+        check_header_spans(&raw.outer_header);
         check_payload_spans();
 
         let mut tree_checker = SpanInvariantChecker::for_tree();
-        raw.visit_unknowns("", &mut tree_checker);
+        raw.visit_unknowns(
+            UnknownContext::for_section(UnknownSection::File),
+            &mut tree_checker,
+        );
         assert!(tree_checker.visited > 80);
     }
 
@@ -1461,14 +1495,15 @@ mod tests {
             SlstSection, SmartPlaylistRule, SmartPlaylistRuleArguments, SmartRuleChild,
         };
         use crate::sections::unknown::{
-            Unknown, UnknownSpan, UnknownValue, UnknownVisitor, VisitUnknowns,
+            Unknown, UnknownContext, UnknownSection, UnknownSpan, UnknownValue, UnknownVisitor,
+            VisitUnknowns,
         };
 
         struct CountVisitor(usize);
         impl UnknownVisitor for CountVisitor {
             fn visit_unknown<T: UnknownValue>(
                 &mut self,
-                _section: &str,
+                _ctx: UnknownContext,
                 _field_name: &str,
                 span: UnknownSpan,
                 _value: &Unknown<T>,
@@ -1515,7 +1550,10 @@ mod tests {
         let parsed = SlstSection::read_be(&mut Cursor::new(&buf)).expect("read_be SlstSection");
         assert_eq!(parsed, slst);
         let mut visitor = CountVisitor(0);
-        parsed.visit_unknowns("slst", &mut visitor);
+        parsed.visit_unknowns(
+            UnknownContext::for_section(UnknownSection::Slst),
+            &mut visitor,
+        );
         assert_eq!(visitor.0, 8);
     }
 
@@ -1553,5 +1591,154 @@ mod tests {
         let parsed = PlaylistItemHeader::read_le(&mut Cursor::new(&buf))
             .expect("read_le PlaylistItemHeader");
         assert_eq!(parsed, header);
+    }
+
+    #[test]
+    fn test_unknown_section_registry_and_span_helpers() {
+        use std::collections::HashSet;
+
+        use crate::sections::unknown::{UnknownSection, UnknownSpan};
+
+        let names: HashSet<&str> = UnknownSection::ALL.iter().map(|s| s.as_str()).collect();
+        assert_eq!(
+            names.len(),
+            UnknownSection::ALL.len(),
+            "UnknownSection::ALL canonical names must be unique"
+        );
+        for &sec in UnknownSection::ALL {
+            if let Some(parent) = sec.boma_parent() {
+                assert_eq!(parent.boma_child(), sec);
+            }
+        }
+        assert!(UnknownSpan::Tail { start: 16, len: 0 }.is_empty());
+        assert_eq!(UnknownSpan::Tail { start: 16, len: 4 }.len(), 4);
+        assert_eq!(UnknownSpan::Fixed { start: 20, end: 24 }.len(), 4);
+    }
+
+    #[derive(Default)]
+    struct ContextCapture(std::collections::HashSet<&'static str>);
+
+    impl crate::sections::unknown::UnknownVisitor for ContextCapture {
+        fn visit_unknown<T: crate::sections::unknown::UnknownValue>(
+            &mut self,
+            ctx: crate::sections::unknown::UnknownContext,
+            field_name: &str,
+            span: crate::sections::unknown::UnknownSpan,
+            _value: &Unknown<T>,
+        ) {
+            use crate::sections::unknown::{UnknownEntity, UnknownSection, UnknownSubcontext};
+            if ctx.section == UnknownSection::File
+                && field_name == "trailing_bytes"
+                && span.len() == 2
+            {
+                assert_eq!(ctx.entity, UnknownEntity::Library);
+                self.0.insert("trailing");
+            }
+            if ctx.section == UnknownSection::SmartPlaylistRule && field_name == "raw_child" {
+                self.0.insert("raw_rule");
+            }
+            if matches!(
+                ctx.subcontext,
+                Some(UnknownSubcontext::TrackNumerics { .. })
+            ) {
+                self.0.insert("track_numerics_subctx");
+            }
+        }
+
+        fn visit_unhandled_boma(
+            &mut self,
+            ctx: crate::sections::unknown::UnknownContext,
+            subtype: u32,
+            raw_bytes: &[u8],
+        ) {
+            if ctx.section == crate::sections::unknown::UnknownSection::PlmaBoma
+                && subtype == 0x01F6
+                && !raw_bytes.is_empty()
+            {
+                self.0.insert("unhandled_boma");
+            }
+        }
+
+        fn visit_unknown_hsma(
+            &mut self,
+            ctx: crate::sections::unknown::UnknownContext,
+            section_kind: u32,
+            kind: SectionKind,
+            signature: [u8; 4],
+            raw_bytes: &[u8],
+        ) {
+            if ctx.section == crate::sections::unknown::UnknownSection::Hsma
+                && section_kind == 10
+                && kind == SectionKind::Trailer
+                && signature == *b"TRLR"
+                && raw_bytes == [1, 2, 3, 4]
+            {
+                self.0.insert("unknown_hsma");
+            }
+        }
+    }
+
+    #[test]
+    fn test_visit_unknowns_context_and_opaque_payloads() {
+        use crate::sections::unknown::{UnknownContext, UnknownSection, VisitUnknowns};
+
+        let mut raw = build_full_span_test_file();
+        raw.trailing_bytes = Unknown::new(vec![0xDE, 0xAD]);
+        raw.sections.push(HsmaSection {
+            header: HsmaHeader {
+                header_size: 56,
+                total_size: 60,
+                section_kind: 10,
+                total_size_64: 0,
+                unk_24_end: Unknown::new(vec![0; 32]),
+            },
+            child: HsmaChild::Unknown {
+                kind: SectionKind::Trailer,
+                signature: *b"TRLR",
+                raw_bytes: vec![1, 2, 3, 4],
+            },
+        });
+
+        let mut cap = ContextCapture::default();
+        raw.visit_unknowns(UnknownContext::for_section(UnknownSection::File), &mut cap);
+
+        let raw_rule = SmartPlaylistRule {
+            field_id: 2,
+            comparison_method: 1,
+            is_nested_rule_group: 0,
+            unk_12_44: Unknown::new([0; 32]),
+            unk_44: Unknown::new(0),
+            unk_48: Unknown::new(0),
+            child_size: 3,
+            child: SmartRuleChild::Raw(Unknown::new(vec![0xAA, 0xBB, 0xCC])),
+        };
+        raw_rule.visit_unknowns(
+            UnknownContext::for_section(UnknownSection::SmartPlaylistRule),
+            &mut cap,
+        );
+
+        let unknown_boma = BomaSection {
+            header_size: 20,
+            total_size: 24,
+            subtype: 0x01F6,
+            unk_16_end: Unknown::new(TailBytes::from_vec(vec![0; 4])),
+            payload: BomaPayload::Unknown {
+                raw_bytes: vec![1, 2, 3, 4],
+            },
+        };
+        unknown_boma.visit_unknowns(
+            UnknownContext::for_section(UnknownSection::LibraryMaster),
+            &mut cap,
+        );
+
+        for tag in [
+            "trailing",
+            "raw_rule",
+            "track_numerics_subctx",
+            "unhandled_boma",
+            "unknown_hsma",
+        ] {
+            assert!(cap.0.contains(tag), "missing captured event: {tag}");
+        }
     }
 }

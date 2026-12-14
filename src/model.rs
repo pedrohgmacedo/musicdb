@@ -6889,7 +6889,7 @@ mod tests {
                 unk_44: crate::sections::Unknown::new(0),
                 unk_48: crate::sections::Unknown::new(0),
                 child_size: 0,
-                child: SmartRuleChild::Raw(Vec::new()),
+                child: SmartRuleChild::Raw(crate::sections::Unknown::new(Vec::new())),
             };
             let model_field = SmartField::from(id);
             assert_eq!(
@@ -6948,7 +6948,7 @@ mod tests {
                     unk_44: crate::sections::Unknown::new(0),
                     unk_48: crate::sections::Unknown::new(0),
                     child_size: 0,
-                    child: SmartRuleChild::Raw(Vec::new()),
+                    child: SmartRuleChild::Raw(crate::sections::Unknown::new(Vec::new())),
                 };
                 let is_known_model = !matches!(SmartOperator::from(raw), SmartOperator::Unknown(_));
                 let is_known_section = rule.comparison_description() != "unknown_comparison";

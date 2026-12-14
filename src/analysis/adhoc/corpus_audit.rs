@@ -171,7 +171,7 @@ fn inspect_envelope(
             "{}: {} bytes (hex={})",
             short_label(path),
             raw.trailing_bytes.len(),
-            hex::encode(&raw.trailing_bytes)
+            hex::encode(raw.trailing_bytes.as_slice())
         ));
     }
 }

@@ -8,8 +8,8 @@ use serde::Serialize;
 use musicdb::PersistentId;
 use musicdb::model::{Album, Artist, Library, Playlist, SocialProfile, Track};
 use musicdb::sections::{
-    BomaPayload, BomaSection, HsmaChild, RawLibraryFile, Unknown, UnknownSpan, UnknownValue,
-    UnknownVisitor, VisitUnknowns,
+    BomaPayload, BomaSection, HsmaChild, RawLibraryFile, Unknown, UnknownContext, UnknownSection,
+    UnknownSpan, UnknownValue, UnknownVisitor, VisitUnknowns,
 };
 
 #[expect(
@@ -1505,14 +1505,14 @@ struct ScopedVisitor<'c, 'a> {
 impl UnknownVisitor for ScopedVisitor<'_, '_> {
     fn visit_unknown<T: UnknownValue>(
         &mut self,
-        section: &str,
+        ctx: UnknownContext,
         field_name: &str,
         span: UnknownSpan,
         value: &Unknown<T>,
     ) {
         self.collector.record_field(
             FieldVisitMeta {
-                section,
+                section: ctx.section.as_str(),
                 field_name,
                 span,
                 entity_key: self.entity_key,
@@ -1526,10 +1526,12 @@ impl UnknownVisitor for ScopedVisitor<'_, '_> {
 
 fn walk_bomas(
     bomas: &[BomaSection],
-    parent_label: &str,
+    parent_section: UnknownSection,
     entity_key: EntityKey,
     collector: &mut Collector<'_>,
 ) {
+    let parent_label = parent_section.as_str();
+    let boma_section = parent_section.boma_child();
     for (i, boma) in bomas.iter().enumerate() {
         let subcontext = match &boma.payload {
             BomaPayload::TrackNumerics(n) => {
@@ -1546,7 +1548,7 @@ fn walk_bomas(
                 entity_key,
                 subcontext: Some(&subcontext),
             };
-            boma.visit_unknowns(parent_label, &mut visitor);
+            boma.visit_unknowns(UnknownContext::for_section(boma_section), &mut visitor);
         }
         if let BomaPayload::Unknown { raw_bytes, .. } = &boma.payload {
             collector.record_unhandled_boma(
@@ -1562,7 +1564,7 @@ fn walk_bomas(
 
 fn visit_header_with_key<T: VisitUnknowns>(
     item: &T,
-    label: &str,
+    section: UnknownSection,
     entity_key: EntityKey,
     subcontext: Option<&str>,
     collector: &mut Collector<'_>,
@@ -1572,7 +1574,7 @@ fn visit_header_with_key<T: VisitUnknowns>(
         entity_key,
         subcontext,
     };
-    item.visit_unknowns(label, &mut visitor);
+    item.visit_unknowns(UnknownContext::for_section(section), &mut visitor);
 }
 
 fn walk_album_list(
@@ -1581,7 +1583,13 @@ fn walk_album_list(
     collector: &mut Collector<'_>,
 ) {
     if lib_allowed {
-        visit_header_with_key(&lama.header, "lama", EntityKey::Library, None, collector);
+        visit_header_with_key(
+            &lama.header,
+            UnknownSection::AlbumList,
+            EntityKey::Library,
+            None,
+            collector,
+        );
     }
     for album in &lama.albums {
         let key = EntityKey::Album(PersistentId(album.header.album_persistent_id));
@@ -1591,8 +1599,14 @@ fn walk_album_list(
         {
             continue;
         }
-        visit_header_with_key(&album.header, "iama", key, None, collector);
-        walk_bomas(&album.bomas, "iama", key, collector);
+        visit_header_with_key(
+            &album.header,
+            UnknownSection::AlbumItem,
+            key,
+            None,
+            collector,
+        );
+        walk_bomas(&album.bomas, UnknownSection::AlbumItem, key, collector);
     }
 }
 
@@ -1602,7 +1616,13 @@ fn walk_artist_list(
     collector: &mut Collector<'_>,
 ) {
     if lib_allowed {
-        visit_header_with_key(&artists.header, "lAma", EntityKey::Library, None, collector);
+        visit_header_with_key(
+            &artists.header,
+            UnknownSection::ArtistList,
+            EntityKey::Library,
+            None,
+            collector,
+        );
     }
     for artist in &artists.artists {
         let key = EntityKey::Artist(PersistentId(artist.header.artist_persistent_id));
@@ -1612,8 +1632,14 @@ fn walk_artist_list(
         {
             continue;
         }
-        visit_header_with_key(&artist.header, "iAma", key, None, collector);
-        walk_bomas(&artist.bomas, "iAma", key, collector);
+        visit_header_with_key(
+            &artist.header,
+            UnknownSection::ArtistItem,
+            key,
+            None,
+            collector,
+        );
+        walk_bomas(&artist.bomas, UnknownSection::ArtistItem, key, collector);
     }
 }
 
@@ -1623,7 +1649,13 @@ fn walk_track_list(
     collector: &mut Collector<'_>,
 ) {
     if lib_allowed {
-        visit_header_with_key(&ltma.header, "ltma", EntityKey::Library, None, collector);
+        visit_header_with_key(
+            &ltma.header,
+            UnknownSection::TrackList,
+            EntityKey::Library,
+            None,
+            collector,
+        );
     }
     for track in &ltma.tracks {
         let key = EntityKey::Track(PersistentId(track.header.track_persistent_id));
@@ -1633,8 +1665,14 @@ fn walk_track_list(
         {
             continue;
         }
-        visit_header_with_key(&track.header, "itma", key, None, collector);
-        walk_bomas(&track.bomas, "itma", key, collector);
+        visit_header_with_key(
+            &track.header,
+            UnknownSection::TrackItem,
+            key,
+            None,
+            collector,
+        );
+        walk_bomas(&track.bomas, UnknownSection::TrackItem, key, collector);
     }
 }
 
@@ -1646,7 +1684,7 @@ fn walk_playlist_list(
     if lib_allowed {
         visit_header_with_key(
             &playlists.header,
-            "lPma",
+            UnknownSection::PlaylistList,
             EntityKey::Library,
             None,
             collector,
@@ -1666,7 +1704,7 @@ fn walk_playlist_list(
         {
             visit_header_with_key(
                 &playlist.header,
-                "lpma",
+                UnknownSection::PlaylistItem,
                 EntityKey::Playlist(pl_id),
                 None,
                 collector,
@@ -1693,7 +1731,13 @@ fn walk_playlist_list(
                 continue;
             }
             let subcontext = format!("boma[{i}] subtype={:#06x}", boma.subtype);
-            visit_header_with_key(boma, "lpma", key, Some(&subcontext), collector);
+            visit_header_with_key(
+                boma,
+                UnknownSection::LpmaBoma,
+                key,
+                Some(&subcontext),
+                collector,
+            );
             if let BomaPayload::Unknown { raw_bytes, .. } = &boma.payload {
                 collector.record_unhandled_boma("lpma", boma.subtype, key, &subcontext, raw_bytes);
             }
@@ -1707,7 +1751,13 @@ fn walk_social_profile_list(
     collector: &mut Collector<'_>,
 ) {
     if lib_allowed {
-        visit_header_with_key(&lsma.header, "Lsma", EntityKey::Library, None, collector);
+        visit_header_with_key(
+            &lsma.header,
+            UnknownSection::SocialProfileList,
+            EntityKey::Library,
+            None,
+            collector,
+        );
     }
     for profile in &lsma.profiles {
         let key = EntityKey::SocialProfile(PersistentId(profile.header.profile_persistent_id));
@@ -1717,8 +1767,19 @@ fn walk_social_profile_list(
         {
             continue;
         }
-        visit_header_with_key(&profile.header, "isma", key, None, collector);
-        walk_bomas(&profile.bomas, "isma", key, collector);
+        visit_header_with_key(
+            &profile.header,
+            UnknownSection::SocialProfileItem,
+            key,
+            None,
+            collector,
+        );
+        walk_bomas(
+            &profile.bomas,
+            UnknownSection::SocialProfileItem,
+            key,
+            collector,
+        );
     }
 }
 
@@ -1730,10 +1791,22 @@ fn walk_cloud_deletion_list(
     if !lib_allowed {
         return;
     }
-    visit_header_with_key(&dcma.header, "DCma", EntityKey::Library, None, collector);
+    visit_header_with_key(
+        &dcma.header,
+        UnknownSection::CloudDeletionList,
+        EntityKey::Library,
+        None,
+        collector,
+    );
     for (i, item) in dcma.items.iter().enumerate() {
         let sub = format!("dCma[{i}] saga_id={}", item.cloud_saga_id);
-        visit_header_with_key(item, "dCma", EntityKey::Library, Some(&sub), collector);
+        visit_header_with_key(
+            item,
+            UnknownSection::CloudDeletionItem,
+            EntityKey::Library,
+            Some(&sub),
+            collector,
+        );
     }
 }
 
@@ -1766,6 +1839,59 @@ fn walk_unknown_hsma_child(
     );
 }
 
+fn walk_hsma_library_child(
+    hsma: &musicdb::sections::HsmaSection,
+    hsma_idx: usize,
+    collector: &mut Collector<'_>,
+) {
+    match &hsma.child {
+        HsmaChild::InnerHfma(h) => visit_header_with_key(
+            h,
+            UnknownSection::HfmaInner,
+            EntityKey::Library,
+            Some("hfma(inner)"),
+            collector,
+        ),
+        HsmaChild::Padding(p) => {
+            visit_header_with_key(
+                p,
+                UnknownSection::Padding,
+                EntityKey::Library,
+                None,
+                collector,
+            );
+        }
+        HsmaChild::LibraryMaster(plma) => {
+            visit_header_with_key(
+                &plma.header,
+                UnknownSection::LibraryMaster,
+                EntityKey::Library,
+                None,
+                collector,
+            );
+            walk_bomas(
+                &plma.bomas,
+                UnknownSection::LibraryMaster,
+                EntityKey::Library,
+                collector,
+            );
+        }
+        HsmaChild::Unknown {
+            kind,
+            signature,
+            raw_bytes,
+        } => walk_unknown_hsma_child(
+            hsma_idx,
+            hsma.header.section_kind,
+            *kind,
+            *signature,
+            raw_bytes,
+            collector,
+        ),
+        _ => {}
+    }
+}
+
 fn walk_raw_library(raw: &RawLibraryFile, collector: &mut Collector<'_>) {
     let lib_allowed = collector
         .entity_filter
@@ -1774,7 +1900,7 @@ fn walk_raw_library(raw: &RawLibraryFile, collector: &mut Collector<'_>) {
     if lib_allowed {
         visit_header_with_key(
             &raw.outer_header,
-            "hfma(outer)",
+            UnknownSection::HfmaOuter,
             EntityKey::Library,
             None,
             collector,
@@ -1786,7 +1912,7 @@ fn walk_raw_library(raw: &RawLibraryFile, collector: &mut Collector<'_>) {
             let sub = format!("hsma[{hsma_idx}] subtype={}", hsma.header.kind());
             visit_header_with_key(
                 &hsma.header,
-                "hsma",
+                UnknownSection::Hsma,
                 EntityKey::Library,
                 Some(&sub),
                 collector,
@@ -1794,22 +1920,6 @@ fn walk_raw_library(raw: &RawLibraryFile, collector: &mut Collector<'_>) {
         }
 
         match &hsma.child {
-            HsmaChild::InnerHfma(h) if lib_allowed => {
-                visit_header_with_key(
-                    h,
-                    "hfma(inner)",
-                    EntityKey::Library,
-                    Some("hfma(inner)"),
-                    collector,
-                );
-            }
-            HsmaChild::Padding(p) if lib_allowed => {
-                visit_header_with_key(p, "LPma", EntityKey::Library, None, collector);
-            }
-            HsmaChild::LibraryMaster(plma) if lib_allowed => {
-                visit_header_with_key(&plma.header, "plma", EntityKey::Library, None, collector);
-                walk_bomas(&plma.bomas, "plma", EntityKey::Library, collector);
-            }
             HsmaChild::AlbumList(lama) => walk_album_list(lama, lib_allowed, collector),
             HsmaChild::ArtistList(artists) => walk_artist_list(artists, lib_allowed, collector),
             HsmaChild::TrackList(ltma) => walk_track_list(ltma, lib_allowed, collector),
@@ -1822,21 +1932,7 @@ fn walk_raw_library(raw: &RawLibraryFile, collector: &mut Collector<'_>) {
             HsmaChild::SocialProfileList(lsma) => {
                 walk_social_profile_list(lsma, lib_allowed, collector);
             }
-            HsmaChild::Unknown {
-                kind,
-                signature,
-                raw_bytes,
-            } if lib_allowed => {
-                walk_unknown_hsma_child(
-                    hsma_idx,
-                    hsma.header.section_kind,
-                    *kind,
-                    *signature,
-                    raw_bytes,
-                    collector,
-                );
-            }
-            // Filtered-out library-level sections, `HsmaChild::Skipped`, or future `#[non_exhaustive]` variants.
+            _ if lib_allowed => walk_hsma_library_child(hsma, hsma_idx, collector),
             _ => {}
         }
     }

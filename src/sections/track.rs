@@ -1,11 +1,13 @@
 use binrw::binrw;
 
-use super::boma::BomaSection;
+use super::boma::{BomaSection, visit_bomas};
 use super::timestamp::AppleTimestamp;
 use super::unknown::{
-    TailBytes, Unknown, UnknownVisitor, VisitUnknowns, read_unknown_tail, visit_unknowns,
+    TailBytes, Unknown, UnknownContext, UnknownEntity, UnknownSection, UnknownVisitor,
+    VisitUnknowns, read_unknown_tail, visit_unknowns,
 };
 use super::{read_bounded_vec, read_item_bomas};
+use crate::PersistentId;
 
 /// Track list master header (`ltma`, typically 92 bytes).
 #[binrw]
@@ -24,8 +26,12 @@ pub struct TrackListHeader {
 }
 
 impl VisitUnknowns for TrackListHeader {
-    fn visit_unknowns<V: UnknownVisitor>(&self, _section: &str, visitor: &mut V) {
-        visit_unknowns!(visitor, "ltma", [(tail: self.unk_12_end, 12)]);
+    fn visit_unknowns<V: UnknownVisitor>(&self, ctx: UnknownContext, visitor: &mut V) {
+        visit_unknowns!(
+            visitor,
+            ctx.with_section(UnknownSection::TrackList),
+            [(tail: self.unk_12_end, 12)]
+        );
     }
 }
 
@@ -44,10 +50,14 @@ pub struct TrackListSection {
 }
 
 impl VisitUnknowns for TrackListSection {
-    fn visit_unknowns<V: UnknownVisitor>(&self, _section: &str, visitor: &mut V) {
-        self.header.visit_unknowns("ltma", visitor);
+    fn visit_unknowns<V: UnknownVisitor>(&self, ctx: UnknownContext, visitor: &mut V) {
+        let list_ctx = ctx
+            .with_section(UnknownSection::TrackList)
+            .with_entity(UnknownEntity::Library)
+            .with_subcontext(None);
+        self.header.visit_unknowns(list_ctx, visitor);
         for track in &self.tracks {
-            track.visit_unknowns("itma", visitor);
+            track.visit_unknowns(list_ctx, visitor);
         }
     }
 }
@@ -243,10 +253,10 @@ pub struct TrackItemHeader {
 }
 
 impl VisitUnknowns for TrackItemHeader {
-    fn visit_unknowns<V: UnknownVisitor>(&self, _section: &str, visitor: &mut V) {
+    fn visit_unknowns<V: UnknownVisitor>(&self, ctx: UnknownContext, visitor: &mut V) {
         visit_unknowns!(
             visitor,
-            "itma",
+            ctx.with_section(UnknownSection::TrackItem),
             [
                 (self.unk_28_30, 28),
                 (self.unk_32, 32),
@@ -291,11 +301,15 @@ pub struct TrackItem {
 }
 
 impl VisitUnknowns for TrackItem {
-    fn visit_unknowns<V: UnknownVisitor>(&self, _section: &str, visitor: &mut V) {
-        self.header.visit_unknowns("itma", visitor);
-        for boma in &self.bomas {
-            boma.visit_unknowns("itma", visitor);
-        }
+    fn visit_unknowns<V: UnknownVisitor>(&self, ctx: UnknownContext, visitor: &mut V) {
+        let item_ctx = ctx
+            .with_section(UnknownSection::TrackItem)
+            .with_entity(UnknownEntity::Track(PersistentId(
+                self.header.track_persistent_id,
+            )))
+            .with_subcontext(None);
+        self.header.visit_unknowns(item_ctx, visitor);
+        visit_bomas(&self.bomas, UnknownSection::ItmaBoma, item_ctx, visitor);
     }
 }
 
@@ -463,10 +477,10 @@ pub struct TrackNumerics {
 }
 
 impl VisitUnknowns for TrackNumerics {
-    fn visit_unknowns<V: UnknownVisitor>(&self, _section: &str, visitor: &mut V) {
+    fn visit_unknowns<V: UnknownVisitor>(&self, ctx: UnknownContext, visitor: &mut V) {
         visit_unknowns!(
             visitor,
-            "TrackNumerics",
+            ctx.with_section(UnknownSection::TrackNumerics),
             [
                 (self.unk_16, 16),
                 (self.unk_21_24, 21),
@@ -554,10 +568,10 @@ pub struct TrackPlaysSkips {
 }
 
 impl VisitUnknowns for TrackPlaysSkips {
-    fn visit_unknowns<V: UnknownVisitor>(&self, _section: &str, visitor: &mut V) {
+    fn visit_unknowns<V: UnknownVisitor>(&self, ctx: UnknownContext, visitor: &mut V) {
         visit_unknowns!(
             visitor,
-            "TrackPlaysSkips",
+            ctx.with_section(UnknownSection::TrackPlaysSkips),
             [
                 (self.unk_40, 40),
                 (self.unk_44_52, 44),
@@ -619,10 +633,10 @@ impl VideoInfo {
 }
 
 impl VisitUnknowns for VideoInfo {
-    fn visit_unknowns<V: UnknownVisitor>(&self, _section: &str, visitor: &mut V) {
+    fn visit_unknowns<V: UnknownVisitor>(&self, ctx: UnknownContext, visitor: &mut V) {
         visit_unknowns!(
             visitor,
-            "VideoInfo",
+            ctx.with_section(UnknownSection::VideoInfo),
             [
                 (self.unk_8, 8),
                 (self.unk_16, 16),
