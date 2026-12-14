@@ -622,7 +622,6 @@ macro_rules! define_unknown_sections {
             $(#[$meta:meta])*
             $variant:ident => {
                 name: $name:literal,
-                aliases: [$($alias:literal),* $(,)?],
                 boma_parent: $parent:expr $(,)?
             }
         ),* $(,)?
@@ -652,14 +651,6 @@ macro_rules! define_unknown_sections {
                 }
             }
 
-            /// Returns the Rust struct and selector aliases for this section.
-            #[must_use]
-            pub const fn aliases(self) -> &'static [&'static str] {
-                match self {
-                    $(Self::$variant => &[$($alias),*],)*
-                }
-            }
-
             /// Returns the owning item section if this is a `<parent>::boma` container section.
             #[must_use]
             pub const fn boma_parent(self) -> Option<Self> {
@@ -673,75 +664,75 @@ macro_rules! define_unknown_sections {
 
 define_unknown_sections! {
     /// File-level trailing bytes after the last `hsma` section (`RawLibraryFile::trailing_bytes`).
-    File => { name: "file", aliases: ["RawLibraryFile"], boma_parent: None },
+    File => { name: "file", boma_parent: None },
     /// Outer uncompressed `hfma` envelope header.
-    HfmaOuter => { name: "hfma(outer)", aliases: ["HfmaHeader", "hfma"], boma_parent: None },
+    HfmaOuter => { name: "hfma(outer)", boma_parent: None },
     /// Inner decrypted `hfma` header (`hsma` subtype 3).
-    HfmaInner => { name: "hfma(inner)", aliases: ["HfmaHeader", "hfma"], boma_parent: None },
+    HfmaInner => { name: "hfma(inner)", boma_parent: None },
     /// Major `hsma` section boundary header.
-    Hsma => { name: "hsma", aliases: ["HsmaHeader"], boma_parent: None },
+    Hsma => { name: "hsma", boma_parent: None },
     /// Padding / footer section (`LPma`, `hsma` subtype 17).
-    Padding => { name: "LPma", aliases: ["PaddingSection"], boma_parent: None },
+    Padding => { name: "LPma", boma_parent: None },
     /// Library master header (`plma`, `hsma` subtype 6).
-    LibraryMaster => { name: "plma", aliases: ["LibraryMasterHeader", "LibraryMasterSection"], boma_parent: None },
+    LibraryMaster => { name: "plma", boma_parent: None },
     /// Album list header (`lama`, `hsma` subtype 4).
-    AlbumList => { name: "lama", aliases: ["AlbumListHeader"], boma_parent: None },
+    AlbumList => { name: "lama", boma_parent: None },
     /// Album item header (`iama`).
-    AlbumItem => { name: "iama", aliases: ["AlbumItemHeader", "AlbumItem"], boma_parent: None },
+    AlbumItem => { name: "iama", boma_parent: None },
     /// Artist list header (`lAma`, `hsma` subtype 5).
-    ArtistList => { name: "lAma", aliases: ["ArtistListHeader"], boma_parent: None },
+    ArtistList => { name: "lAma", boma_parent: None },
     /// Artist item header (`iAma`).
-    ArtistItem => { name: "iAma", aliases: ["ArtistItemHeader", "ArtistItem"], boma_parent: None },
+    ArtistItem => { name: "iAma", boma_parent: None },
     /// Track list header (`ltma`, `hsma` subtype 1).
-    TrackList => { name: "ltma", aliases: ["TrackListHeader"], boma_parent: None },
+    TrackList => { name: "ltma", boma_parent: None },
     /// Track item header (`itma`).
-    TrackItem => { name: "itma", aliases: ["TrackItemHeader", "TrackItem"], boma_parent: None },
+    TrackItem => { name: "itma", boma_parent: None },
     /// Track numeric properties payload (`boma` subtype `0x0001`).
-    TrackNumerics => { name: "TrackNumerics", aliases: ["TrackNumerics"], boma_parent: None },
+    TrackNumerics => { name: "TrackNumerics", boma_parent: None },
     /// Track play/skip statistics payload (`boma` subtype `0x0017`).
-    TrackPlaysSkips => { name: "TrackPlaysSkips", aliases: ["TrackPlaysSkips"], boma_parent: None },
+    TrackPlaysSkips => { name: "TrackPlaysSkips", boma_parent: None },
     /// Video resolution and codec info payload (`boma` subtype `0x0024`).
-    VideoInfo => { name: "VideoInfo", aliases: ["VideoInfo"], boma_parent: None },
+    VideoInfo => { name: "VideoInfo", boma_parent: None },
     /// Playlist list header (`lPma`, `hsma` subtype 2).
-    PlaylistList => { name: "lPma", aliases: ["PlaylistListHeader"], boma_parent: None },
+    PlaylistList => { name: "lPma", boma_parent: None },
     /// Playlist item header (`lpma`).
-    PlaylistItem => { name: "lpma", aliases: ["PlaylistItemHeader", "PlaylistItem"], boma_parent: None },
+    PlaylistItem => { name: "lpma", boma_parent: None },
     /// Playlist track reference (`ipfa`, `boma` subtype `0x00CE`).
-    PlaylistTrack => { name: "ipfa", aliases: ["PlaylistTrackItem"], boma_parent: None },
+    PlaylistTrack => { name: "ipfa", boma_parent: None },
     /// Compact playlist track reference (`IPfa`, `boma` subtype `0x00DA`).
-    CompactPlaylistTrack => { name: "IPfa", aliases: ["CompactPlaylistTrackItem"], boma_parent: None },
+    CompactPlaylistTrack => { name: "IPfa", boma_parent: None },
     /// Smart playlist options payload (`boma` subtype `0x00CA`).
-    SmartPlaylistOptions => { name: "SmartPlaylistOptions", aliases: ["SmartPlaylistOptions"], boma_parent: None },
+    SmartPlaylistOptions => { name: "SmartPlaylistOptions", boma_parent: None },
     /// Smart playlist rules container (`SLst`, `boma` subtype `0x00C9`).
-    Slst => { name: "SLst", aliases: ["SlstSection"], boma_parent: None },
+    Slst => { name: "SLst", boma_parent: None },
     /// Individual smart playlist rule inside `SLst`.
-    SmartPlaylistRule => { name: "SmartPlaylistRule", aliases: ["SmartPlaylistRule"], boma_parent: None },
+    SmartPlaylistRule => { name: "SmartPlaylistRule", boma_parent: None },
     /// 68-byte numeric/date arguments block inside a [`SmartPlaylistRule`](super::SmartPlaylistRule).
-    SmartPlaylistRuleArguments => { name: "SmartPlaylistRuleArguments", aliases: ["SmartPlaylistRuleArguments"], boma_parent: None },
+    SmartPlaylistRuleArguments => { name: "SmartPlaylistRuleArguments", boma_parent: None },
     /// Pending offline cloud deletion list header (`DCma`, `hsma` subtype 8).
-    CloudDeletionList => { name: "DCma", aliases: ["CloudDeletionListHeader", "CloudDeletionListSection"], boma_parent: None },
+    CloudDeletionList => { name: "DCma", boma_parent: None },
     /// Pending offline cloud deletion item (`dCma`).
-    CloudDeletionItem => { name: "dCma", aliases: ["CloudDeletionItem"], boma_parent: None },
+    CloudDeletionItem => { name: "dCma", boma_parent: None },
     /// Social profile list header (`Lsma`, `hsma` subtype 15).
-    SocialProfileList => { name: "Lsma", aliases: ["SocialProfileListHeader"], boma_parent: None },
+    SocialProfileList => { name: "Lsma", boma_parent: None },
     /// Social profile item header (`isma`).
-    SocialProfileItem => { name: "isma", aliases: ["SocialProfileItemHeader", "SocialProfileItem"], boma_parent: None },
+    SocialProfileItem => { name: "isma", boma_parent: None },
     /// Structured string payload inside a `boma` container.
-    BomaString => { name: "boma::str", aliases: ["BomaStringSection"], boma_parent: None },
+    BomaString => { name: "boma::str", boma_parent: None },
     /// Standalone `boma` container visited outside any parent section.
-    Boma => { name: "boma(standalone)", aliases: ["BomaSection", "boma"], boma_parent: None },
+    Boma => { name: "boma", boma_parent: None },
     /// Child `boma` container inside `plma`.
-    PlmaBoma => { name: "plma::boma", aliases: ["BomaSection", "boma"], boma_parent: Some(Self::LibraryMaster) },
+    PlmaBoma => { name: "plma::boma", boma_parent: Some(Self::LibraryMaster) },
     /// Child `boma` container inside `iama`.
-    IamaBoma => { name: "iama::boma", aliases: ["BomaSection", "boma"], boma_parent: Some(Self::AlbumItem) },
+    IamaBoma => { name: "iama::boma", boma_parent: Some(Self::AlbumItem) },
     /// Child `boma` container inside `iAma`.
-    IAmaBoma => { name: "iAma::boma", aliases: ["BomaSection", "boma"], boma_parent: Some(Self::ArtistItem) },
+    IAmaBoma => { name: "iAma::boma", boma_parent: Some(Self::ArtistItem) },
     /// Child `boma` container inside `itma`.
-    ItmaBoma => { name: "itma::boma", aliases: ["BomaSection", "boma"], boma_parent: Some(Self::TrackItem) },
+    ItmaBoma => { name: "itma::boma", boma_parent: Some(Self::TrackItem) },
     /// Child `boma` container inside `lpma`.
-    LpmaBoma => { name: "lpma::boma", aliases: ["BomaSection", "boma"], boma_parent: Some(Self::PlaylistItem) },
+    LpmaBoma => { name: "lpma::boma", boma_parent: Some(Self::PlaylistItem) },
     /// Child `boma` container inside `isma`.
-    IsmaBoma => { name: "isma::boma", aliases: ["BomaSection", "boma"], boma_parent: Some(Self::SocialProfileItem) },
+    IsmaBoma => { name: "isma::boma", boma_parent: Some(Self::SocialProfileItem) },
 }
 
 impl UnknownSection {

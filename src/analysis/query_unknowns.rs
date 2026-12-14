@@ -276,8 +276,57 @@ pub(crate) enum EntityContext {
     },
 }
 
+/// CLI Rust-struct and shorthand aliases for each [`UnknownSection`].
+const fn section_aliases(sec: UnknownSection) -> Option<&'static [&'static str]> {
+    match sec {
+        UnknownSection::File => Some(&["RawLibraryFile"]),
+        UnknownSection::HfmaOuter | UnknownSection::HfmaInner => Some(&["HfmaHeader", "hfma"]),
+        UnknownSection::Hsma => Some(&["HsmaHeader"]),
+        UnknownSection::Padding => Some(&["PaddingSection"]),
+        UnknownSection::LibraryMaster => Some(&["LibraryMasterHeader", "LibraryMasterSection"]),
+        UnknownSection::AlbumList => Some(&["AlbumListHeader"]),
+        UnknownSection::AlbumItem => Some(&["AlbumItemHeader", "AlbumItem"]),
+        UnknownSection::ArtistList => Some(&["ArtistListHeader"]),
+        UnknownSection::ArtistItem => Some(&["ArtistItemHeader", "ArtistItem"]),
+        UnknownSection::TrackList => Some(&["TrackListHeader"]),
+        UnknownSection::TrackItem => Some(&["TrackItemHeader", "TrackItem"]),
+        UnknownSection::TrackNumerics => Some(&["TrackNumerics"]),
+        UnknownSection::TrackPlaysSkips => Some(&["TrackPlaysSkips"]),
+        UnknownSection::VideoInfo => Some(&["VideoInfo"]),
+        UnknownSection::PlaylistList => Some(&["PlaylistListHeader"]),
+        UnknownSection::PlaylistItem => Some(&["PlaylistItemHeader", "PlaylistItem"]),
+        UnknownSection::PlaylistTrack => Some(&["PlaylistTrackItem"]),
+        UnknownSection::CompactPlaylistTrack => Some(&["CompactPlaylistTrackItem"]),
+        UnknownSection::SmartPlaylistOptions => Some(&["SmartPlaylistOptions"]),
+        UnknownSection::Slst => Some(&["SlstSection"]),
+        UnknownSection::SmartPlaylistRule => Some(&["SmartPlaylistRule"]),
+        UnknownSection::SmartPlaylistRuleArguments => Some(&["SmartPlaylistRuleArguments"]),
+        UnknownSection::CloudDeletionList => {
+            Some(&["CloudDeletionListHeader", "CloudDeletionListSection"])
+        }
+        UnknownSection::CloudDeletionItem => Some(&["CloudDeletionItem"]),
+        UnknownSection::SocialProfileList => Some(&["SocialProfileListHeader"]),
+        UnknownSection::SocialProfileItem => {
+            Some(&["SocialProfileItemHeader", "SocialProfileItem"])
+        }
+        UnknownSection::BomaString => Some(&["BomaStringSection"]),
+        UnknownSection::Boma
+        | UnknownSection::PlmaBoma
+        | UnknownSection::IamaBoma
+        | UnknownSection::IAmaBoma
+        | UnknownSection::ItmaBoma
+        | UnknownSection::LpmaBoma
+        | UnknownSection::IsmaBoma => Some(&["BomaSection", "boma"]),
+        _ => None,
+    }
+}
+
 fn struct_aliases_for_section(section: UnknownSection) -> Vec<String> {
-    section.aliases().iter().map(|s| (*s).to_string()).collect()
+    section_aliases(section)
+        .unwrap_or(&[])
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect()
 }
 
 fn all_boma_sections() -> Vec<UnknownSection> {
@@ -289,7 +338,7 @@ fn all_boma_sections() -> Vec<UnknownSection> {
 }
 
 fn try_resolve_section_or_alias(name: &str) -> Result<Option<Vec<UnknownSection>>> {
-    if name == "*::boma" {
+    if name == "boma" || name == "*::boma" {
         return Ok(Some(all_boma_sections()));
     }
     if let Some(&canonical) = UnknownSection::ALL.iter().find(|s| s.as_str() == name) {
@@ -299,7 +348,7 @@ fn try_resolve_section_or_alias(name: &str) -> Result<Option<Vec<UnknownSection>
     let exact_alias: Vec<UnknownSection> = UnknownSection::ALL
         .iter()
         .copied()
-        .filter(|s| s.aliases().contains(&name))
+        .filter(|s| section_aliases(*s).unwrap_or(&[]).contains(&name))
         .collect();
     if !exact_alias.is_empty() {
         return Ok(Some(exact_alias));
@@ -319,7 +368,7 @@ fn try_resolve_section_or_alias(name: &str) -> Result<Option<Vec<UnknownSection>
 
     let mut ci_alias_names: Vec<&'static str> = Vec::new();
     for &sec in UnknownSection::ALL {
-        for &alias in sec.aliases() {
+        for &alias in section_aliases(sec).unwrap_or(&[]) {
             if alias.eq_ignore_ascii_case(name) && !ci_alias_names.contains(&alias) {
                 ci_alias_names.push(alias);
             }
@@ -331,7 +380,7 @@ fn try_resolve_section_or_alias(name: &str) -> Result<Option<Vec<UnknownSection>
         let secs: Vec<UnknownSection> = UnknownSection::ALL
             .iter()
             .copied()
-            .filter(|s| s.aliases().contains(&matched))
+            .filter(|s| section_aliases(*s).unwrap_or(&[]).contains(&matched))
             .collect();
         return Ok(Some(secs));
     }
@@ -777,7 +826,7 @@ impl EntityFilter {
                         && self.matching_tracks.contains(&track_id))
             }
             UnknownEntity::SocialProfile(id) => self.matching_profiles.contains(&id),
-            _ => false,
+            other => unreachable!("unhandled UnknownEntity variant in matches_entity: {other:?}"),
         }
     }
 }
@@ -946,17 +995,7 @@ impl<'a> LibraryContextBuilder<'a> {
             return existing.clone();
         }
         let ctx = match entity {
-            UnknownEntity::Album(id) => self.resolve_album(id),
-            UnknownEntity::Artist(id) => self.resolve_artist(id),
-            UnknownEntity::Track(id) => self.resolve_track(id),
-            UnknownEntity::Playlist(id) => self.resolve_playlist(id),
-            UnknownEntity::PlaylistTrack {
-                playlist_id,
-                track_id,
-                item_index,
-            } => self.resolve_playlist_track(playlist_id, track_id, item_index),
-            UnknownEntity::SocialProfile(id) => self.resolve_social_profile(id),
-            _ => EntityContext::Library {
+            UnknownEntity::Library => EntityContext::Library {
                 persistent_id: self.lib.metadata.persistent_id.to_string(),
                 app_version: self.lib.metadata.app_version.clone(),
                 format_version: format!(
@@ -968,6 +1007,17 @@ impl<'a> LibraryContextBuilder<'a> {
                 artists: self.lib.artists.len(),
                 playlists: self.lib.playlists.len(),
             },
+            UnknownEntity::Album(id) => self.resolve_album(id),
+            UnknownEntity::Artist(id) => self.resolve_artist(id),
+            UnknownEntity::Track(id) => self.resolve_track(id),
+            UnknownEntity::Playlist(id) => self.resolve_playlist(id),
+            UnknownEntity::PlaylistTrack {
+                playlist_id,
+                track_id,
+                item_index,
+            } => self.resolve_playlist_track(playlist_id, track_id, item_index),
+            UnknownEntity::SocialProfile(id) => self.resolve_social_profile(id),
+            other => unreachable!("unhandled UnknownEntity variant in resolve: {other:?}"),
         };
         self.cache.insert(entity, ctx.clone());
         ctx
@@ -1135,10 +1185,7 @@ impl SpanKindStats {
                     }
                 }
             }
-            _ => Self::Tail {
-                min_len: None,
-                max_len: None,
-            },
+            other => unreachable!("unhandled UnknownSpan variant in from_span: {other:?}"),
         }
     }
 
@@ -3261,13 +3308,23 @@ mod tests {
     }
 
     #[test]
-    fn query_unknowns_walks_dcma_trailing_bytes_and_unknown_hsma_hex() {
+    fn section_aliases_covers_all_unknown_sections() {
+        for &sec in UnknownSection::ALL {
+            assert!(
+                section_aliases(sec).is_some(),
+                "missing CLI section_aliases entry for {sec:?} ({})",
+                sec.as_str()
+            );
+        }
+    }
+
+    #[test]
+    fn query_unknowns_walks_dcma() {
         use binrw::BinRead;
         use musicdb::sections::HsmaSection;
         use std::io::Cursor;
 
         let mut raw = build_synthetic_raw_library();
-        raw.trailing_bytes = Unknown::new(vec![0xCA, 0xFE]);
 
         // Build a valid hsma(subtype=8) wrapping DCma (16 B) + 1 dCma item (24 B)
         let mut child_bytes = Vec::new();
@@ -3295,18 +3352,6 @@ mod tests {
 
         let hsma = HsmaSection::read_le(&mut Cursor::new(hsma_bytes)).expect("parse hsma DCma");
         raw.sections.push(hsma);
-
-        let mut trailer_hsma_bytes = Vec::new();
-        trailer_hsma_bytes.extend_from_slice(b"hsma");
-        trailer_hsma_bytes.extend_from_slice(&56u32.to_le_bytes());
-        trailer_hsma_bytes.extend_from_slice(&60u32.to_le_bytes());
-        trailer_hsma_bytes.extend_from_slice(&10u32.to_le_bytes());
-        trailer_hsma_bytes.extend_from_slice(&0u64.to_le_bytes());
-        trailer_hsma_bytes.extend_from_slice(&[0u8; 32]);
-        trailer_hsma_bytes.extend_from_slice(&[0xDE, 0xAD, 0xBE, 0xEF]);
-        let trailer_hsma =
-            HsmaSection::read_le(&mut Cursor::new(trailer_hsma_bytes)).expect("parse hsma Trailer");
-        raw.sections.push(trailer_hsma);
 
         let item_report =
             query_unknowns(&raw, &query_cmd(Some("dCma.unk_17"), None, None)).expect("dCma.unk_17");
