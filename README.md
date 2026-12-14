@@ -127,6 +127,7 @@ musicdb unknowns "path/to/Apple Music Library.musiclibrary"
 # Query specific unknown fields by struct/section selector, entity, or value
 musicdb query-unknowns "path/to/Apple Music Library.musiclibrary" --list-fields
 musicdb query-unknowns "path/to/Apple Music Library.musiclibrary" -f iama.unk_28 --nonzero
+musicdb query-unknowns "path/to/Apple Music Library.musiclibrary" -f "iama.*" --only-zeros
 
 # Audit raw sections for enum fallthroughs, bitflag contradictions, timestamps, URLs, and referential integrity
 musicdb sanity-check "path/to/Apple Music Library.musiclibrary"

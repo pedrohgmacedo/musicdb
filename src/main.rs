@@ -12,9 +12,9 @@ use clap::{CommandFactory, Parser, Subcommand};
 use clap_complete::{Shell, generate};
 
 use crate::analysis::{
-    LibraryDiffReport, QueryUnknownsOptions, SanityCategory, SanityCheckOptions, UnknownsReport,
-    XmlComparisonReport, analyze_sanity, analyze_unknowns, compare_with_itunes_xml, diff_libraries,
-    query_unknowns,
+    FieldListFilter, LibraryDiffReport, Limit, OutputLayout, QueryCommand, SanityCategory,
+    SanityCheckOptions, UnknownsReport, ValuePredicate, XmlComparisonReport, analyze_sanity,
+    analyze_unknowns, compare_with_itunes_xml, diff_libraries, query_unknowns,
 };
 use crate::donate::{
     DEFAULT_DONATED_LIBRARY_ARCHIVE, DEFAULT_DONATED_PREVIOUS_LIBRARIES_ARCHIVE,
@@ -104,43 +104,7 @@ enum Commands {
     },
 
     /// Query raw unknown binary fields and unhandled boma subtypes with entity context
-    QueryUnknowns {
-        /// Path to Library.musicdb or .musiclibrary directory (defaults to user Music library if omitted)
-        path: Option<PathBuf>,
-        /// Field or section selector in code notation (e.g. `iama.unk_28`, `AlbumItemHeader.unk_28`, `TrackNumerics.unk_116`, `iama.*`, `boma:0x0042`)
-        #[arg(short, long, required_unless_present_any = ["entity", "list_fields"])]
-        field: Option<String>,
-        /// Filter by entity: `[album|artist|track|playlist|profile|library:]<persistent_id|substring>`
-        #[arg(short, long)]
-        entity: Option<String>,
-        /// Filter to instances matching a value (decimal/signed int, 0x... hex, byte-hex, or exact formatted value)
-        #[arg(short, long)]
-        value: Option<String>,
-        /// Exclude zero / all-zero values
-        #[arg(long, conflicts_with = "include_zero")]
-        nonzero: bool,
-        /// Include zero values even in multi-field or entity-only queries
-        #[arg(long, conflicts_with = "nonzero")]
-        include_zero: bool,
-        /// Maximum examples per distinct value bucket (default: 5 grouped, 50 --flat)
-        #[arg(long)]
-        examples: Option<usize>,
-        /// Show all matching entity examples and remove sample-track cap
-        #[arg(long)]
-        all: bool,
-        /// Maximum sample tracks included in Album / Artist / Playlist entity context
-        #[arg(long, default_value_t = 5)]
-        tracks: usize,
-        /// Print matching occurrences flat without grouping by distinct value
-        #[arg(long)]
-        flat: bool,
-        /// List all unknown field selectors and unhandled boma subtypes present in the file, then exit
-        #[arg(long)]
-        list_fields: bool,
-        /// Emit structured JSON
-        #[arg(long)]
-        json: bool,
-    },
+    QueryUnknowns(QueryUnknownsArgs),
 
     /// Diff two .musicdb snapshots (e.g. 2024 vs 2025 vs 2026) by Persistent ID and raw byte offsets
     Diff {
@@ -286,6 +250,148 @@ enum Commands {
     },
 }
 
+#[derive(clap::Args)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "clap CLI flag definition converted immediately into typed QueryCommand"
+)]
+struct QueryUnknownsArgs {
+    /// Path to Library.musicdb or .musiclibrary directory (defaults to user Music library if omitted)
+    path: Option<PathBuf>,
+
+    /// Field or section selector in code notation (e.g. `iama.unk_28`, `AlbumItemHeader.unk_28`, `TrackNumerics.unk_116`, `iama.*`, `boma:0x0042`)
+    #[arg(
+        short,
+        long,
+        help_heading = "Selection Filters",
+        required_unless_present_any = ["entity", "list_fields"]
+    )]
+    field: Option<String>,
+    /// Filter by entity: `[album|artist|track|playlist|profile|library:]<persistent_id|substring>`
+    #[arg(short, long, help_heading = "Selection Filters")]
+    entity: Option<String>,
+    /// Exclude zeros (query: non-zero occurrences; --list-fields: fields with >= 1 non-zero value)
+    #[arg(
+        long,
+        help_heading = "Selection Filters",
+        conflicts_with_all = ["include_zero", "only_zeros", "value"]
+    )]
+    nonzero: bool,
+    /// Only zeros (query: zero / all-zero occurrences; --list-fields: fields where all observed instances are zero)
+    #[arg(
+        long,
+        help_heading = "Selection Filters",
+        conflicts_with_all = ["nonzero", "include_zero", "value"]
+    )]
+    only_zeros: bool,
+
+    /// Filter to instances matching a value (decimal/signed int, 0x... hex, byte-hex, or exact formatted value)
+    #[arg(
+        short,
+        long,
+        help_heading = "Query Modifiers",
+        conflicts_with_all = ["list_fields", "nonzero", "include_zero", "only_zeros"]
+    )]
+    value: Option<String>,
+    /// Include zero occurrences even in multi-field or entity-only queries
+    #[arg(
+        long,
+        help_heading = "Query Modifiers",
+        conflicts_with_all = ["list_fields", "nonzero", "only_zeros", "value"]
+    )]
+    include_zero: bool,
+    /// Print matching occurrences flat without grouping by distinct value
+    #[arg(long, help_heading = "Query Modifiers", conflicts_with = "list_fields")]
+    flat: bool,
+    /// Maximum examples per distinct value bucket (default: 5 grouped, 50 --flat)
+    #[arg(
+        long,
+        help_heading = "Query Modifiers",
+        conflicts_with_all = ["all", "list_fields"]
+    )]
+    examples: Option<usize>,
+    /// Maximum sample tracks included in Album / Artist / Playlist entity context (default: 5)
+    #[arg(
+        long,
+        help_heading = "Query Modifiers",
+        conflicts_with_all = ["all", "list_fields"]
+    )]
+    tracks: Option<usize>,
+    /// Show all matching entity examples and remove sample-track cap
+    #[arg(
+        long,
+        help_heading = "Query Modifiers",
+        conflicts_with_all = ["examples", "tracks", "list_fields"]
+    )]
+    all: bool,
+
+    /// List unknown field selectors and unhandled boma subtypes present in the file, then exit
+    #[arg(
+        long,
+        help_heading = "Mode & Output",
+        conflicts_with_all = ["value", "include_zero", "flat", "examples", "tracks", "all"]
+    )]
+    list_fields: bool,
+    /// Emit structured JSON
+    #[arg(long, help_heading = "Mode & Output")]
+    json: bool,
+}
+
+impl QueryUnknownsArgs {
+    fn into_command(self) -> (Option<PathBuf>, QueryCommand, bool) {
+        let cmd = if self.list_fields {
+            let zero_filter = if self.nonzero {
+                FieldListFilter::NonZero
+            } else if self.only_zeros {
+                FieldListFilter::OnlyZeros
+            } else {
+                FieldListFilter::All
+            };
+            QueryCommand::ListFields {
+                field: self.field,
+                entity: self.entity,
+                zero_filter,
+            }
+        } else {
+            let value_filter = if let Some(val) = self.value {
+                Some(ValuePredicate::Exact(val))
+            } else if self.nonzero {
+                Some(ValuePredicate::NonZero)
+            } else if self.include_zero {
+                Some(ValuePredicate::IncludeZero)
+            } else if self.only_zeros {
+                Some(ValuePredicate::OnlyZeros)
+            } else {
+                None
+            };
+            let layout = if self.flat {
+                OutputLayout::Flat
+            } else {
+                OutputLayout::Grouped
+            };
+            let examples = if self.all {
+                Some(Limit::Unlimited)
+            } else {
+                self.examples.map(Limit::Capped)
+            };
+            let tracks = if self.all {
+                Limit::Unlimited
+            } else {
+                Limit::Capped(self.tracks.unwrap_or(5))
+            };
+            QueryCommand::Query {
+                field: self.field,
+                entity: self.entity,
+                value_filter,
+                layout,
+                examples,
+                tracks,
+            }
+        };
+        (self.path, cmd, self.json)
+    }
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
     if let Err(err) = dispatch_command(cli.command) {
@@ -300,10 +406,6 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "flat 1-to-1 CLI subcommand dispatch table"
-)]
 fn dispatch_command(command: Commands) -> Result<()> {
     match command {
         Commands::Info { path } => run_info(path),
@@ -317,35 +419,10 @@ fn dispatch_command(command: Commands) -> Result<()> {
             all,
             json,
         } => run_sanity_check(path, include_info, category, now, examples, all, json),
-        Commands::QueryUnknowns {
-            path,
-            field,
-            entity,
-            value,
-            nonzero,
-            include_zero,
-            examples,
-            all,
-            tracks,
-            flat,
-            list_fields,
-            json,
-        } => run_query_unknowns(
-            path,
-            &QueryUnknownsOptions {
-                field,
-                entity,
-                value,
-                nonzero,
-                include_zero,
-                examples,
-                all,
-                tracks_limit: tracks,
-                flat,
-                list_fields,
-            },
-            json,
-        ),
+        Commands::QueryUnknowns(args) => {
+            let (path, cmd, json) = args.into_command();
+            run_query_unknowns(path, &cmd, json)
+        }
         Commands::Diff {
             path_a,
             path_b,
@@ -657,14 +734,10 @@ fn run_sanity_check(
     Ok(())
 }
 
-fn run_query_unknowns(
-    path: Option<PathBuf>,
-    options: &QueryUnknownsOptions,
-    json: bool,
-) -> Result<()> {
+fn run_query_unknowns(path: Option<PathBuf>, command: &QueryCommand, json: bool) -> Result<()> {
     let path = resolve_path(path)?;
     let raw = RawLibraryFile::open(&path)?;
-    let report = query_unknowns(&raw, options)?;
+    let report = query_unknowns(&raw, command)?;
     if json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
@@ -1368,9 +1441,7 @@ mod tests {
             "query-unknowns",
             "-f",
             "iama.unk_28",
-            "-v",
-            "2",
-            "--nonzero",
+            "--only-zeros",
             "--examples",
             "10",
             "--tracks",
@@ -1379,32 +1450,20 @@ mod tests {
         ])
         .unwrap();
         match cli.command {
-            Commands::QueryUnknowns {
-                path,
-                field,
-                entity,
-                value,
-                nonzero,
-                include_zero,
-                examples,
-                all,
-                tracks,
-                flat,
-                list_fields,
-                json,
-            } => {
-                assert!(path.is_none());
-                assert_eq!(field.as_deref(), Some("iama.unk_28"));
-                assert!(entity.is_none());
-                assert_eq!(value.as_deref(), Some("2"));
-                assert!(nonzero);
-                assert!(!include_zero);
-                assert_eq!(examples, Some(10));
-                assert!(!all);
-                assert_eq!(tracks, 3);
-                assert!(!flat);
-                assert!(!list_fields);
-                assert!(json);
+            Commands::QueryUnknowns(args) => {
+                assert!(args.path.is_none());
+                assert_eq!(args.field.as_deref(), Some("iama.unk_28"));
+                assert!(args.entity.is_none());
+                assert!(args.value.is_none());
+                assert!(!args.nonzero);
+                assert!(!args.include_zero);
+                assert!(args.only_zeros);
+                assert_eq!(args.examples, Some(10));
+                assert!(!args.all);
+                assert_eq!(args.tracks, Some(3));
+                assert!(!args.flat);
+                assert!(!args.list_fields);
+                assert!(args.json);
             }
             _ => panic!("expected QueryUnknowns"),
         }
@@ -1422,37 +1481,89 @@ mod tests {
         .unwrap();
         assert!(matches!(
             cli_entity.command,
-            Commands::QueryUnknowns {
+            Commands::QueryUnknowns(QueryUnknownsArgs {
                 path: Some(_),
                 entity: Some(_),
                 ..
-            }
+            })
         ));
 
-        let cli_list = Cli::try_parse_from(["musicdb", "query-unknowns", "--list-fields"]).unwrap();
+        let cli_list = Cli::try_parse_from([
+            "musicdb",
+            "query-unknowns",
+            "--list-fields",
+            "-f",
+            "iama.*",
+            "--only-zeros",
+        ])
+        .unwrap();
         assert!(matches!(
             cli_list.command,
-            Commands::QueryUnknowns {
+            Commands::QueryUnknowns(QueryUnknownsArgs {
                 list_fields: true,
+                only_zeros: true,
+                field: Some(_),
                 ..
-            }
+            })
         ));
 
-        assert!(
-            Cli::try_parse_from(["musicdb", "query-unknowns"]).is_err(),
-            "bare query-unknowns without -f/-e/--list-fields must fail"
-        );
-        assert!(
-            Cli::try_parse_from([
-                "musicdb",
-                "query-unknowns",
-                "-f",
-                "iama.unk_28",
-                "--nonzero",
-                "--include-zero"
-            ])
-            .is_err(),
-            "--nonzero and --include-zero must conflict"
-        );
+        assert!(Cli::try_parse_from(["musicdb", "query-unknowns"]).is_err());
+    }
+
+    #[test]
+    fn cli_query_unknowns_flag_conflicts() {
+        let bad_flag_combos: &[(&str, &[&str])] = &[
+            (
+                "--nonzero + --include-zero",
+                &["-f", "iama.unk_28", "--nonzero", "--include-zero"],
+            ),
+            (
+                "--nonzero + --only-zeros",
+                &["-f", "iama.unk_28", "--nonzero", "--only-zeros"],
+            ),
+            (
+                "--include-zero + --only-zeros",
+                &["-f", "iama.unk_28", "--include-zero", "--only-zeros"],
+            ),
+            (
+                "--value + --only-zeros",
+                &["-f", "iama.unk_28", "-v", "0", "--only-zeros"],
+            ),
+            (
+                "--value + --nonzero",
+                &["-f", "iama.unk_28", "-v", "2", "--nonzero"],
+            ),
+            (
+                "--examples + --all",
+                &["-f", "iama.unk_28", "--examples", "5", "--all"],
+            ),
+            (
+                "--tracks + --all",
+                &["-f", "iama.unk_28", "--tracks", "5", "--all"],
+            ),
+            ("--list-fields + --value", &["--list-fields", "-v", "2"]),
+            (
+                "--list-fields + --include-zero",
+                &["--list-fields", "--include-zero"],
+            ),
+            ("--list-fields + --flat", &["--list-fields", "--flat"]),
+            (
+                "--list-fields + --examples",
+                &["--list-fields", "--examples", "5"],
+            ),
+            (
+                "--list-fields + --tracks",
+                &["--list-fields", "--tracks", "5"],
+            ),
+            ("--list-fields + --all", &["--list-fields", "--all"]),
+        ];
+        for (desc, extra) in bad_flag_combos {
+            let mut argv = vec!["musicdb", "query-unknowns"];
+            argv.extend_from_slice(extra);
+            assert!(
+                Cli::try_parse_from(argv).is_err(),
+                "{desc} must be rejected by clap"
+            );
+        }
     }
 }
