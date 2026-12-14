@@ -99,7 +99,7 @@ Run **all four** gates (1–4) once when `git log -1` before your work is a bare
   - Split partially-decoded byte arrays cleanly into named fields + `Unknown<T>`.
   - Promote verified fields out of `Unknown<T>` instead of dereferencing `*h.unk_*` in `model.rs` or `sqlite.rs`.
   - Use `AppleTimestamp` for 32-bit Apple timestamps and `SectionKind` for `hsma` dispatch. Call `.and_then(AppleTimestamp::to_utc)` before `.or()` fallbacks so `Some(AppleTimestamp(0))` never shadows the fallback.
-  - Keep `VisitUnknowns`/`UnknownVisitor`/`UnknownSection`/`UnknownContext` in `src/sections/` and `analysis` reports in the CLI; drive CLI unknown scanners from `RawLibraryFile::visit_unknowns` and `UnknownSection::ALL` instead of parallel walkers or string tables.
+  - Keep `VisitUnknowns`/`UnknownVisitor`/`UnknownSection`/`UnknownContext` in `src/sections/`, and keep CLI-only selector syntax, aliases, and `analysis` reports in the CLI — drive CLI unknown scanners from `RawLibraryFile::visit_unknowns` and parity-test CLI tables against `UnknownSection::ALL` rather than maintaining parallel walkers or leaking CLI helpers into `src/sections/`.
 - **Clean public surface:** keep internal helpers, serde `with` modules, research utilities, and test helpers `pub(crate)`.
 - **Minimal dependency bleed:** ask before putting third-party types (`plist::Value`) in public domain signatures or adding new public dependency error wrappers (existing `0.x` `binrw`/`plist`/`rusqlite` variants in `MusicDbError` are fine).
 - **Strong, idiomatic Rust types:**
@@ -131,6 +131,7 @@ Run **all four** gates (1–4) once when `git log -1` before your work is a bare
 - Prefer `#[derive(Default)]` + `..Default::default()` over hand-initializing large structs.
 - Always list explicit column names in SQL `INSERT` statements.
 - Keep format registries flat, declarative, and single-sourced (`define_boma_subtypes!`, `define_unknown_sections!`, smart-playlist tables — no macro control flow) or parity-tested; dispatch on typed owner/subtype enums, not raw hex literals or `_ => {}`.
+- Where `#[non_exhaustive]` forces a `_ =>` arm in CLI/binary code, never lump a real variant into `_ =>`; fail loudly (`unreachable!`/`debug_assert!`) or guard with a parity test over `::ALL`.
 - Atomic file writes: write to sibling `.{name}.{pid}.{seq}.tmp`, finish encoders explicitly (`GzEncoder::finish()`), then `rename`.
 - **Unified export & SQLite schema parity:** keep `src/export.rs` rows flat (no `#[serde(flatten)]`, exhaustive Layer 2 destructuring) with paired wire enums (`<name>_raw` + `<name>`). `docs/sqlite-schema.sql` is the canonical DDL executed by `src/sqlite.rs` and parity-checked by `tests/sqlite_schema.rs`; bump `EXPORT_SCHEMA_VERSION` and `PRAGMA user_version` together on breaking changes.
 
@@ -139,7 +140,7 @@ Run **all four** gates (1–4) once when `git log -1` before your work is a bare
 - Keep `main` lean (parse + dispatch to one focused `run_*` fn per subcommand).
 - Enforce mutually exclusive flags in `clap` (`conflicts_with`/`conflicts_with_all`) and lower multi-mode flags into typed command/filter enums.
 - Format human output via `Display` on report types (not `println!` chains).
-- `anyhow` + `.context("…")` and explained `unwrap`/`expect` are fine in CLI code.
+- `anyhow` + `.context("…")` is preferred in CLI code; `expect` (with `#[expect(clippy::expect_used, reason = "...")]`) is fine only for non-input invariants, never on parsed library data.
 - Keep RE/analysis/donation tools CLI-only rather than in the library's public API.
 - Put one-off RE probes in `src/analysis/adhoc/` behind `--features adhoc` (**one file per probe**, shared helpers in `helpers.rs`, wired under `musicdb adhoc <probe>`).
 - **CRITICAL — NEVER PARSE `.musicdb` LIBRARY FILES WITH PYTHON (STRICTLY FORBIDDEN):** **ALWAYS** use the Rust `musicdb` CLI or `--features adhoc` Rust probes (`RawLibraryFile` / `Library`). Writing a Python `.musicdb` parser is **FORBIDDEN** — a prior format-`23.1` `hsma` loop bug in Python caused an unbounded OOM that froze the user's machine and forced a hard reboot.
