@@ -4,7 +4,7 @@ mod analysis;
 mod donate;
 
 use std::fs::{self, OpenOptions};
-use std::io::{self, BufReader, Write};
+use std::io::{self, BufReader, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -29,34 +29,61 @@ use musicdb::{
     discover_default_library_path, load_raw_musicdb,
 };
 
-struct EmbeddedDoc {
-    name: &'static str,
-    description: &'static str,
-    contents: &'static str,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Subcommand)]
+enum EmbeddedDoc {
+    /// jq script that annotates `dump-raw` JSON using `--symbols`
+    #[command(name = "enrich-raw.jq")]
+    EnrichRawJq,
+    /// Python 3 (`uv`) script that annotates `dump-raw` JSON using `--symbols`
+    #[command(name = "enrich-raw.py")]
+    EnrichRawPy,
+    /// [EXPERIMENTAL] Python 3 (`uv`) script that rewrites the Library Persistent ID in `dump-raw` JSON
+    #[command(name = "modify-persistent-id.py")]
+    ModifyPersistentIdPy,
+    /// Canonical SQLite DDL executed by `export-sqlite`
+    #[command(name = "sqlite-schema.sql")]
+    SqliteSchemaSql,
 }
 
-const EMBEDDED_DOCS: &[EmbeddedDoc] = &[
-    EmbeddedDoc {
-        name: "enrich-raw.jq",
-        description: "jq script that annotates `dump-raw` JSON using `--symbols`",
-        contents: include_str!("../docs/enrich-raw.jq"),
-    },
-    EmbeddedDoc {
-        name: "enrich-raw.py",
-        description: "Python 3 (`uv`) script that annotates `dump-raw` JSON using `--symbols`",
-        contents: include_str!("../docs/enrich-raw.py"),
-    },
-    EmbeddedDoc {
-        name: "modify-persistent-id.py",
-        description: "[EXPERIMENTAL] Python 3 (`uv`) script that rewrites the Library Persistent ID in `dump-raw` JSON",
-        contents: include_str!("../docs/modify-persistent-id.py"),
-    },
-    EmbeddedDoc {
-        name: "sqlite-schema.sql",
-        description: "Canonical SQLite DDL executed by `export-sqlite`",
-        contents: include_str!("../docs/sqlite-schema.sql"),
-    },
-];
+impl EmbeddedDoc {
+    const ALL: &[Self] = &[
+        Self::EnrichRawJq,
+        Self::EnrichRawPy,
+        Self::ModifyPersistentIdPy,
+        Self::SqliteSchemaSql,
+    ];
+
+    const fn name(self) -> &'static str {
+        match self {
+            Self::EnrichRawJq => "enrich-raw.jq",
+            Self::EnrichRawPy => "enrich-raw.py",
+            Self::ModifyPersistentIdPy => "modify-persistent-id.py",
+            Self::SqliteSchemaSql => "sqlite-schema.sql",
+        }
+    }
+
+    const fn description(self) -> &'static str {
+        match self {
+            Self::EnrichRawJq => "jq script that annotates `dump-raw` JSON using `--symbols`",
+            Self::EnrichRawPy => {
+                "Python 3 (`uv`) script that annotates `dump-raw` JSON using `--symbols`"
+            }
+            Self::ModifyPersistentIdPy => {
+                "[EXPERIMENTAL] Python 3 (`uv`) script that rewrites the Library Persistent ID in `dump-raw` JSON"
+            }
+            Self::SqliteSchemaSql => "Canonical SQLite DDL executed by `export-sqlite`",
+        }
+    }
+
+    const fn contents(self) -> &'static str {
+        match self {
+            Self::EnrichRawJq => include_str!("../docs/enrich-raw.jq"),
+            Self::EnrichRawPy => include_str!("../docs/enrich-raw.py"),
+            Self::ModifyPersistentIdPy => include_str!("../docs/modify-persistent-id.py"),
+            Self::SqliteSchemaSql => include_str!("../docs/sqlite-schema.sql"),
+        }
+    }
+}
 
 fn write_stdout_or_exit(args: std::fmt::Arguments<'_>) {
     if let Err(err) = io::stdout().write_fmt(args) {
@@ -212,9 +239,12 @@ enum Commands {
         /// Path to Library.musicdb or .musiclibrary directory
         #[arg(required_unless_present = "symbols")]
         input: Option<PathBuf>,
-        /// Optional output file path (prints to stdout if omitted; refuses to overwrite existing files)
-        #[arg(short, long)]
+        /// Optional output file path (refuses to overwrite existing files; when omitted, streams to pipes or requires `--stdout` on a terminal)
+        #[arg(short, long, conflicts_with = "stdout")]
         output: Option<PathBuf>,
+        /// Allow writing large raw AST JSON directly to an interactive terminal
+        #[arg(long, conflicts_with = "output")]
+        stdout: bool,
         /// Emit compact single-line JSON instead of pretty-printed JSON
         #[arg(long)]
         compact: bool,
@@ -227,15 +257,14 @@ enum Commands {
     IngestRaw(IngestRawArgs),
 
     /// List or extract embedded documentation files and helper scripts from `docs/`
+    #[command(disable_help_subcommand = true)]
     Docs {
-        /// Embedded filename to extract (omit to list available files)
-        filename: Option<String>,
-        /// Write the embedded file to disk (refuses to overwrite existing files)
-        #[arg(short, long, requires = "filename", conflicts_with = "stdout")]
+        /// Embedded filename to print to stdout or extract with `-o` (omit to list available files)
+        #[command(subcommand)]
+        filename: Option<EmbeddedDoc>,
+        /// Write the embedded file to disk instead of stdout (refuses to overwrite existing files)
+        #[arg(short, long, global = true)]
         output: Option<PathBuf>,
-        /// Print the embedded file contents to stdout (for pipes or command substitution)
-        #[arg(long, requires = "filename", conflicts_with = "output")]
-        stdout: bool,
     },
 
     /// Query a specific playlist by name or Persistent ID, or list all playlists when query is omitted
@@ -548,6 +577,7 @@ fn dispatch_command(command: Commands) -> Result<()> {
         Commands::DumpRaw {
             input,
             output,
+            stdout,
             compact,
             symbols,
         } => {
@@ -555,18 +585,14 @@ fn dispatch_command(command: Commands) -> Result<()> {
                 run_dump_raw_symbols(output.as_deref(), compact)
             } else {
                 let input = input.context("missing input path for dump-raw")?;
-                run_dump_raw(&input, output.as_deref(), compact)
+                run_dump_raw(&input, output.as_deref(), stdout, compact)
             }
         }
         Commands::IngestRaw(args) => {
             let (input, output, encrypt, no_validate) = args.into_parts()?;
             run_ingest_raw(&input, &output, encrypt, no_validate)
         }
-        Commands::Docs {
-            filename,
-            output,
-            stdout,
-        } => run_docs(filename.as_deref(), output.as_deref(), stdout),
+        Commands::Docs { filename, output } => run_docs(filename, output.as_deref()),
         Commands::QueryPlaylist { input, query, json } => {
             run_query_playlist(&input, query.as_deref(), json)
         }
@@ -1216,28 +1242,27 @@ fn run_ingest_raw(
     Ok(())
 }
 
-fn run_docs(filename: Option<&str>, output: Option<&Path>, stdout: bool) -> Result<()> {
-    let Some(name) = filename else {
-        println!("Embedded docs files (extract with `-o <FILE>` or `--stdout`):");
-        for doc in EMBEDDED_DOCS {
-            println!("  {:<26} {}", doc.name, doc.description);
+fn run_docs(filename: Option<EmbeddedDoc>, output: Option<&Path>) -> Result<()> {
+    let Some(doc) = filename else {
+        if output.is_some() {
+            bail!("`-o/--output` requires an embedded filename (run `musicdb docs` to list files)");
+        }
+        println!("Embedded docs files (prints to stdout by default, or pass `-o <FILE>`):");
+        for doc in EmbeddedDoc::ALL {
+            println!("  {:<26} {}", doc.name(), doc.description());
         }
         return Ok(());
     };
-    let Some(doc) = EMBEDDED_DOCS.iter().find(|d| d.name == name) else {
-        let available: Vec<&str> = EMBEDDED_DOCS.iter().map(|d| d.name).collect();
-        bail!("unknown embedded doc {name:?}; available files: {}", available.join(", "));
-    };
     if let Some(out_path) = output {
-        write_file_atomic_no_clobber(out_path, doc.contents.as_bytes())?;
-        println!("Wrote {} ({} bytes) to {}", doc.name, doc.contents.len(), out_path.display());
-    } else if stdout {
-        print!("{}", doc.contents);
-    } else {
-        bail!(
-            "missing output destination for `{}`: pass `-o/--output <FILE>` or `--stdout`",
-            doc.name
+        write_file_atomic_no_clobber(out_path, doc.contents().as_bytes())?;
+        println!(
+            "Wrote {} ({} bytes) to {}",
+            doc.name(),
+            doc.contents().len(),
+            out_path.display()
         );
+    } else {
+        print!("{}", doc.contents());
     }
     Ok(())
 }
@@ -1304,10 +1329,28 @@ fn run_dump_raw_symbols(output: Option<&Path>, compact: bool) -> Result<()> {
     Ok(())
 }
 
-fn run_dump_raw(input: &Path, output: Option<&Path>, compact: bool) -> Result<()> {
+fn check_dump_raw_destination(
+    output: Option<&Path>,
+    allow_tty_stdout: bool,
+    stdout_is_terminal: bool,
+) -> Result<()> {
     if let Some(out_path) = output {
         ensure_output_not_exists(out_path)?;
+    } else if !allow_tty_stdout && stdout_is_terminal {
+        bail!(
+            "refusing to write large raw Layer-1 JSON to an interactive terminal: pass `-o/--output <FILE>`, pipe stdout, or pass `--stdout`"
+        );
     }
+    Ok(())
+}
+
+fn run_dump_raw(
+    input: &Path,
+    output: Option<&Path>,
+    allow_tty_stdout: bool,
+    compact: bool,
+) -> Result<()> {
+    check_dump_raw_destination(output, allow_tty_stdout, io::stdout().is_terminal())?;
     let raw = RawLibraryFile::open(input)?;
     let json_str = if compact {
         raw.to_json_compact()?
@@ -1763,16 +1806,41 @@ mod tests {
             .collect();
         disk_files.sort();
 
-        let mut embedded: Vec<String> = EMBEDDED_DOCS.iter().map(|d| d.name.to_owned()).collect();
+        let mut embedded: Vec<String> =
+            EmbeddedDoc::ALL.iter().map(|d| d.name().to_owned()).collect();
         embedded.sort();
         assert_eq!(
             embedded, disk_files,
-            "EMBEDDED_DOCS in src/main.rs must match every file in docs/ 1:1"
+            "EmbeddedDoc::ALL in src/main.rs must match every file in docs/ 1:1"
+        );
+
+        let cli_cmd = Cli::command();
+        let docs_cmd = cli_cmd.find_subcommand("docs").expect("docs subcommand");
+        let mut clap_subcommands: Vec<String> =
+            docs_cmd.get_subcommands().map(|c| c.get_name().to_owned()).collect();
+        clap_subcommands.sort();
+        assert_eq!(
+            clap_subcommands, embedded,
+            "clap `docs` subcommands must match EmbeddedDoc::ALL 1:1"
         );
     }
 
     #[test]
-    fn cli_ingest_encrypt_decrypt_and_docs_flag_validation() {
+    fn dump_raw_destination_guards_interactive_terminal() {
+        let dir = tempfile::tempdir().unwrap();
+        let existing = dir.path().join("exists.json");
+        fs::write(&existing, b"{}").unwrap();
+        let fresh = dir.path().join("fresh.json");
+
+        assert!(check_dump_raw_destination(None, false, true).is_err());
+        assert!(check_dump_raw_destination(None, true, true).is_ok());
+        assert!(check_dump_raw_destination(None, false, false).is_ok());
+        assert!(check_dump_raw_destination(Some(&fresh), false, true).is_ok());
+        assert!(check_dump_raw_destination(Some(&existing), false, false).is_err());
+    }
+
+    #[test]
+    fn cli_ingest_encrypt_decrypt_dump_raw_and_docs_flag_validation() {
         // Valid forms
         assert!(
             Cli::try_parse_from(["musicdb", "decrypt", "-i", "in.musicdb", "-o", "out.bin"])
@@ -1806,9 +1874,10 @@ mod tests {
             ])
             .is_ok()
         );
+        assert!(Cli::try_parse_from(["musicdb", "dump-raw", "in.musicdb", "--stdout"]).is_ok());
         assert!(Cli::try_parse_from(["musicdb", "docs"]).is_ok());
+        assert!(Cli::try_parse_from(["musicdb", "docs", "enrich-raw.jq"]).is_ok());
         assert!(Cli::try_parse_from(["musicdb", "docs", "enrich-raw.py", "-o", "out.py"]).is_ok());
-        assert!(Cli::try_parse_from(["musicdb", "docs", "enrich-raw.jq", "--stdout"]).is_ok());
 
         // Rejected invalid combinations
         let invalid: &[(&str, &[&str])] = &[
@@ -1820,17 +1889,21 @@ mod tests {
                 "ingest-raw both -i and --stdin",
                 &["ingest-raw", "-i", "raw.json", "--stdin", "-o", "out.bin"],
             ),
-            ("docs -o without filename", &["docs", "-o", "out.py"]),
-            ("docs --stdout without filename", &["docs", "--stdout"]),
             (
-                "docs both -o and --stdout",
-                &["docs", "enrich-raw.py", "-o", "out.py", "--stdout"],
+                "dump-raw both -o and --stdout",
+                &["dump-raw", "in.musicdb", "-o", "out.json", "--stdout"],
             ),
+            ("docs unknown filename", &["docs", "nope.txt"]),
+            ("docs removed --stdout flag", &["docs", "enrich-raw.jq", "--stdout"]),
         ];
         for (desc, args) in invalid {
             let mut argv = vec!["musicdb"];
             argv.extend_from_slice(args);
             assert!(Cli::try_parse_from(argv).is_err(), "{desc} must be rejected by clap");
         }
+        assert!(
+            run_docs(None, Some(Path::new("out.py"))).is_err(),
+            "docs -o without filename must be rejected"
+        );
     }
 }

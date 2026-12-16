@@ -11,7 +11,7 @@
 #   # Or without a repo checkout (script embedded in the binary via `musicdb docs`):
 #   musicdb dump-raw Library.musicdb \
 #     | jq --argjson sym "$(musicdb dump-raw --symbols)" \
-#          "$(musicdb docs enrich-raw.jq --stdout)"
+#          "$(musicdb docs enrich-raw.jq)"
 #
 #   # Also accepts --slurpfile sym symbols.json (or <(musicdb dump-raw --symbols)).
 

@@ -148,14 +148,15 @@ musicdb encrypt -i raw_library.bin -o Library.rebuilt.musicdb
 # Dump the lossless Layer-1 binary AST (RawLibraryFile) as JSON for format research (unstable schema)
 musicdb dump-raw "path/to/Apple Music Library.musiclibrary" -o raw_ast.json
 
-# List or extract embedded docs/ files (`sqlite-schema.sql`, `enrich-raw.jq`, `enrich-raw.py`, `modify-persistent-id.py`)
+# List or print/extract embedded docs/ files (`sqlite-schema.sql`, `enrich-raw.jq`, `enrich-raw.py`, `modify-persistent-id.py`)
 musicdb docs
+musicdb docs sqlite-schema.sql
 musicdb docs enrich-raw.py -o enrich-raw.py
 
 # Annotate raw AST JSON with known boma subtypes, section kinds, enums, and bitflags (non-destructive)
 # Using jq:
 musicdb dump-raw "path/to/Apple Music Library.musiclibrary" \
-  | jq --argjson sym "$(musicdb dump-raw --symbols)" "$(musicdb docs enrich-raw.jq --stdout)"
+  | jq --argjson sym "$(musicdb dump-raw --symbols)" "$(musicdb docs enrich-raw.jq)"
 
 # Same non-destructive enrichment using Python via uv:
 musicdb dump-raw "path/to/Apple Music Library.musiclibrary" \

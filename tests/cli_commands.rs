@@ -475,6 +475,9 @@ fn cli_export_json_and_sqlite_end_to_end() {
     assert_eq!(dump_compact_text.lines().count(), 1);
     assert_eq!(serde_json::from_str::<Value>(&dump_compact_text).unwrap(), dump_val);
 
+    let dump_stdout_flag = run_musicdb(&["dump-raw", db_str, "--stdout"]);
+    assert_eq!(String::from_utf8(dump_stdout_flag.stdout).unwrap(), dump_text);
+
     let raw_json_file = dir.path().join("rush_raw.json");
     run_musicdb(&["dump-raw", db_str, "-o", raw_json_file.to_str().unwrap()]);
     let raw_file_text = std::fs::read_to_string(&raw_json_file).unwrap();
@@ -726,9 +729,9 @@ fn cli_dump_raw_symbols_and_enrichment_scripts_end_to_end() {
     );
 
     // Verify embedded scripts match checked-in docs/ files byte-for-byte via `musicdb docs`
-    let jq_out = run_musicdb(&["docs", "enrich-raw.jq", "--stdout"]);
+    let jq_out = run_musicdb(&["docs", "enrich-raw.jq"]);
     assert_eq!(String::from_utf8(jq_out.stdout).unwrap(), include_str!("../docs/enrich-raw.jq"));
-    let py_out = run_musicdb(&["docs", "enrich-raw.py", "--stdout"]);
+    let py_out = run_musicdb(&["docs", "enrich-raw.py"]);
     assert_eq!(String::from_utf8(py_out.stdout).unwrap(), include_str!("../docs/enrich-raw.py"));
 
     let raw_file = dir.path().join("rush_raw.json");
@@ -1083,7 +1086,7 @@ fn cli_docs_subcommand_lists_extracts_and_refuses_clobber() {
         ("sqlite-schema.sql", include_str!("../docs/sqlite-schema.sql")),
     ];
     for (name, contents) in expected_docs {
-        let out = run_musicdb(&["docs", name, "--stdout"]);
+        let out = run_musicdb(&["docs", name]);
         assert_eq!(String::from_utf8(out.stdout).unwrap(), *contents, "stdout mismatch for {name}");
     }
 
@@ -1108,13 +1111,21 @@ fn cli_docs_subcommand_lists_extracts_and_refuses_clobber() {
     ]);
     assert!(!clobber.status.success(), "docs -o must refuse to overwrite existing file");
 
-    // Standalone filename without -o or --stdout fails cleanly
-    let missing_dest = run_musicdb_raw(&["docs", "sqlite-schema.sql"]);
-    assert!(!missing_dest.status.success(), "docs <name> must require -o or --stdout");
-
     // Unknown doc fails cleanly
-    let unknown = run_musicdb_raw(&["docs", "nope.txt", "--stdout"]);
+    let unknown = run_musicdb_raw(&["docs", "nope.txt"]);
     assert!(!unknown.status.success(), "unknown doc must fail");
+
+    // Generated shell completions advertise every embedded doc filename for tab-completion
+    for shell in ["bash", "zsh", "fish", "powershell"] {
+        let comp = run_musicdb(&["completions", shell]);
+        let script = String::from_utf8(comp.stdout).unwrap();
+        for (name, _) in expected_docs {
+            assert!(
+                script.contains(name),
+                "`musicdb completions {shell}` missing embedded doc {name:?}"
+            );
+        }
+    }
 }
 
 #[test]
