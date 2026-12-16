@@ -28,9 +28,27 @@ jobs:
           GITHUB_BEFORE: ${{ github.event.before }}
         run: python3 .github/scripts/check_release.py --target crates
 
+  docsrs:
+    name: Check docs.rs Build
+    needs: check
+    if: needs.check.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.check.outputs.release_sha }}
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: docsrs-nightly
+      - name: Build docs.rs documentation
+        env:
+          RUSTDOCFLAGS: --cfg docsrs
+        run: cargo doc --no-deps --all-features --locked
+
   publish:
     name: Test & Publish
-    needs: check
+    needs: [check, docsrs]
     if: needs.check.outputs.should_release == 'true'
     runs-on: ubuntu-latest
     permissions:
