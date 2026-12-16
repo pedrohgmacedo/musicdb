@@ -44,12 +44,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - target: aarch64-apple-darwin
-            os: macos-latest
-            bin: musicdb
-          - target: x86_64-apple-darwin
-            os: macos-latest
-            bin: musicdb
           - target: x86_64-pc-windows-msvc
             os: windows-latest
             bin: musicdb.exe
@@ -93,9 +87,43 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  build-macos:
+    name: Test & Build (macOS)
+    needs: check
+    if: needs.check.outputs.should_release == 'true'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.check.outputs.release_sha }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-macos
+      - name: Run macOS tests
+        run: cargo test --all-features --locked
+      - name: Build release binary (aarch64-apple-darwin)
+        run: cargo build --release --locked --target aarch64-apple-darwin
+      - name: Build release binary (x86_64-apple-darwin)
+        run: cargo build --release --locked --target x86_64-apple-darwin
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bin-aarch64-apple-darwin
+          path: target/aarch64-apple-darwin/release/musicdb
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bin-x86_64-apple-darwin
+          path: target/x86_64-apple-darwin/release/musicdb
+          if-no-files-found: error
+          retention-days: 1
+
   publish:
     name: Publish GitHub Release
-    needs: [check, build]
+    needs: [check, build, build-macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
