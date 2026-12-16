@@ -3,13 +3,14 @@
 mod analysis;
 mod donate;
 
-use std::fs;
-use std::io::{self, Write};
+use std::fs::{self, OpenOptions};
+use std::io::{self, BufReader, Write};
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::{CommandFactory, Parser, Subcommand};
 use clap_complete::{Shell, generate};
+use serde::Deserialize;
 
 use crate::analysis::{
     FieldListFilter, LibraryDiffReport, Limit, OutputLayout, QueryCommand, SanityCategory,
@@ -23,7 +24,39 @@ use crate::donate::{
     package_donated_library, package_donated_previous_libraries,
 };
 use musicdb::sections::{HsmaChild, HsmaSection};
-use musicdb::{Library, Playlist, RawLibraryFile, discover_default_library_path, load_raw_musicdb};
+use musicdb::{
+    DEFAULT_MUSICDB_KEY, Library, Playlist, RawLibraryFile, compress_and_encrypt_bytes,
+    discover_default_library_path, load_raw_musicdb,
+};
+
+struct EmbeddedDoc {
+    name: &'static str,
+    description: &'static str,
+    contents: &'static str,
+}
+
+const EMBEDDED_DOCS: &[EmbeddedDoc] = &[
+    EmbeddedDoc {
+        name: "enrich-raw.jq",
+        description: "jq script that annotates `dump-raw` JSON using `--symbols`",
+        contents: include_str!("../docs/enrich-raw.jq"),
+    },
+    EmbeddedDoc {
+        name: "enrich-raw.py",
+        description: "Python 3 (`uv`) script that annotates `dump-raw` JSON using `--symbols`",
+        contents: include_str!("../docs/enrich-raw.py"),
+    },
+    EmbeddedDoc {
+        name: "modify-persistent-id.py",
+        description: "[EXPERIMENTAL] Python 3 (`uv`) script that rewrites the Library Persistent ID in `dump-raw` JSON",
+        contents: include_str!("../docs/modify-persistent-id.py"),
+    },
+    EmbeddedDoc {
+        name: "sqlite-schema.sql",
+        description: "Canonical SQLite DDL executed by `export-sqlite`",
+        contents: include_str!("../docs/sqlite-schema.sql"),
+    },
+];
 
 fn write_stdout_or_exit(args: std::fmt::Arguments<'_>) {
     if let Err(err) = io::stdout().write_fmt(args) {
@@ -130,10 +163,25 @@ enum Commands {
 
     /// Decrypt and decompress a .musicdb file into raw binary bytes
     Decrypt {
-        /// Input .musicdb file
+        /// Input .musicdb file or .musiclibrary directory
+        #[arg(short, long)]
         input: PathBuf,
-        /// Output raw binary file
+        /// Output raw binary file (refuses to overwrite existing files)
+        #[arg(short, long)]
         output: PathBuf,
+    },
+
+    /// [EXPERIMENTAL] Compress and encrypt raw decrypted .musicdb bytes back into .musicdb format
+    Encrypt {
+        /// Input raw decrypted binary file
+        #[arg(short, long)]
+        input: PathBuf,
+        /// Output encrypted .musicdb file (refuses to overwrite existing files)
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Skip `RawLibraryFile` parse and framing validation before encrypting
+        #[arg(long)]
+        no_validate: bool,
     },
 
     /// Export the Apple Music Library as normalized relational JSON matching the SQLite schema.
@@ -141,7 +189,7 @@ enum Commands {
     ExportJson {
         /// Path to Library.musicdb or .musiclibrary directory
         input: PathBuf,
-        /// Optional output JSON file path (prints to stdout if omitted)
+        /// Optional output JSON file path (prints to stdout if omitted; refuses to overwrite existing files)
         #[arg(short, long)]
         output: Option<PathBuf>,
         /// Emit compact single-line JSON instead of pretty-printed JSON
@@ -154,7 +202,7 @@ enum Commands {
     ExportSqlite {
         /// Path to Library.musicdb or .musiclibrary directory
         input: PathBuf,
-        /// Output SQLite file path
+        /// Output SQLite file path (refuses to overwrite existing files)
         output: PathBuf,
     },
 
@@ -162,23 +210,32 @@ enum Commands {
     /// Note: The Layer-1 JSON schema is unstable and mirrors internal wire structures; includes personal metadata from Library.musicdb.
     DumpRaw {
         /// Path to Library.musicdb or .musiclibrary directory
-        #[arg(required_unless_present_any = ["symbols", "jq_enrichment_script", "python_enrichment_script"])]
+        #[arg(required_unless_present = "symbols")]
         input: Option<PathBuf>,
-        /// Optional output file path (prints to stdout if omitted)
+        /// Optional output file path (prints to stdout if omitted; refuses to overwrite existing files)
         #[arg(short, long)]
         output: Option<PathBuf>,
         /// Emit compact single-line JSON instead of pretty-printed JSON
         #[arg(long)]
         compact: bool,
         /// Emit machine-readable JSON catalog of known wire subtypes, section kinds, enums, and bitflags
-        #[arg(long, conflicts_with_all = ["input", "jq_enrichment_script", "python_enrichment_script"])]
+        #[arg(long, conflicts_with = "input")]
         symbols: bool,
-        /// Emit the embedded `jq` script (`docs/enrich-raw.jq`) that annotates `dump-raw` JSON using `--symbols`
-        #[arg(long, conflicts_with_all = ["input", "compact", "symbols", "python_enrichment_script"])]
-        jq_enrichment_script: bool,
-        /// Emit the embedded Python 3 script (`docs/enrich-raw.py`) that annotates `dump-raw` JSON using `--symbols`
-        #[arg(long, conflicts_with_all = ["input", "compact", "symbols", "jq_enrichment_script"])]
-        python_enrichment_script: bool,
+    },
+
+    /// [EXPERIMENTAL] Rebuild raw binary bytes (or an encrypted .musicdb with --encrypt) from unmodified `dump-raw` JSON
+    IngestRaw(IngestRawArgs),
+
+    /// List or extract embedded documentation files and helper scripts from `docs/`
+    Docs {
+        /// Embedded filename to extract (omit to list available files)
+        filename: Option<String>,
+        /// Write the embedded file to disk (refuses to overwrite existing files)
+        #[arg(short, long, requires = "filename", conflicts_with = "stdout")]
+        output: Option<PathBuf>,
+        /// Print the embedded file contents to stdout (for pipes or command substitution)
+        #[arg(long, requires = "filename", conflicts_with = "output")]
+        stdout: bool,
     },
 
     /// Query a specific playlist by name or Persistent ID, or list all playlists when query is omitted
@@ -248,6 +305,49 @@ enum Commands {
         #[command(subcommand)]
         command: crate::analysis::adhoc::AdhocCommand,
     },
+}
+
+#[derive(clap::Args)]
+struct IngestRawArgs {
+    /// Input unmodified `dump-raw` JSON file
+    #[arg(
+        short,
+        long,
+        required_unless_present = "stdin",
+        conflicts_with = "stdin"
+    )]
+    input: Option<PathBuf>,
+    /// Read unmodified `dump-raw` JSON from stdin (for pipes)
+    #[arg(long, conflicts_with = "input")]
+    stdin: bool,
+    /// Output binary file path (raw binary by default, or encrypted .musicdb with --encrypt; refuses to overwrite existing files)
+    #[arg(short, long)]
+    output: PathBuf,
+    /// Compress and encrypt the serialized bytes into .musicdb disk format
+    #[arg(long)]
+    encrypt: bool,
+    /// Skip framing and binary re-parse validation before writing
+    #[arg(long)]
+    no_validate: bool,
+}
+
+enum IngestInput {
+    File(PathBuf),
+    Stdin,
+}
+
+impl IngestRawArgs {
+    fn into_parts(self) -> Result<(IngestInput, PathBuf, bool, bool)> {
+        let input = if self.stdin {
+            IngestInput::Stdin
+        } else {
+            let path = self
+                .input
+                .context("missing input source: pass `-i/--input <FILE>` or `--stdin`")?;
+            IngestInput::File(path)
+        };
+        Ok((input, self.output, self.encrypt, self.no_validate))
+    }
 }
 
 #[derive(clap::Args)]
@@ -434,6 +534,11 @@ fn dispatch_command(command: Commands) -> Result<()> {
             json,
         } => run_xml_check(&musicdb_path, &xml_path, json),
         Commands::Decrypt { input, output } => run_decrypt(&input, &output),
+        Commands::Encrypt {
+            input,
+            output,
+            no_validate,
+        } => run_encrypt(&input, &output, no_validate),
         Commands::ExportJson {
             input,
             output,
@@ -445,28 +550,23 @@ fn dispatch_command(command: Commands) -> Result<()> {
             output,
             compact,
             symbols,
-            jq_enrichment_script,
-            python_enrichment_script,
         } => {
             if symbols {
                 run_dump_raw_symbols(output.as_deref(), compact)
-            } else if jq_enrichment_script {
-                run_dump_raw_script(
-                    output.as_deref(),
-                    analysis::JQ_ENRICHMENT_SCRIPT,
-                    "jq enrichment script",
-                )
-            } else if python_enrichment_script {
-                run_dump_raw_script(
-                    output.as_deref(),
-                    analysis::PYTHON_ENRICHMENT_SCRIPT,
-                    "Python enrichment script",
-                )
             } else {
                 let input = input.context("missing input path for dump-raw")?;
                 run_dump_raw(&input, output.as_deref(), compact)
             }
         }
+        Commands::IngestRaw(args) => {
+            let (input, output, encrypt, no_validate) = args.into_parts()?;
+            run_ingest_raw(&input, &output, encrypt, no_validate)
+        }
+        Commands::Docs {
+            filename,
+            output,
+            stdout,
+        } => run_docs(filename.as_deref(), output.as_deref(), stdout),
         Commands::QueryPlaylist { input, query, json } => {
             run_query_playlist(&input, query.as_deref(), json)
         }
@@ -507,8 +607,20 @@ fn resolve_path(path: Option<PathBuf>) -> Result<PathBuf> {
     }
 }
 
-fn write_file_atomic(output_path: &Path, bytes: &[u8]) -> Result<()> {
+fn ensure_output_not_exists(output_path: &Path) -> Result<()> {
+    let exists = output_path
+        .try_exists()
+        .with_context(|| format!("failed to inspect output path {}", output_path.display()))?
+        || fs::symlink_metadata(output_path).is_ok();
+    if exists {
+        bail!("refusing to overwrite existing path: {}", output_path.display());
+    }
+    Ok(())
+}
+
+fn write_file_atomic_no_clobber(output_path: &Path, bytes: &[u8]) -> Result<()> {
     static TEMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    ensure_output_not_exists(output_path)?;
     let parent = output_path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -519,15 +631,46 @@ fn write_file_atomic(output_path: &Path, bytes: &[u8]) -> Result<()> {
         .unwrap_or("musicdb.out");
     let seq = TEMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let temp_path = parent.join(format!(".{file_name}.{}.{seq}.tmp", std::process::id()));
-    if let Err(err) = fs::write(&temp_path, bytes) {
+    let write_res = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp_path)
+        .and_then(|mut f| f.write_all(bytes));
+    if let Err(err) = write_res {
         let _ = fs::remove_file(&temp_path);
-        return Err(err.into());
+        return Err(err)
+            .with_context(|| format!("failed to write temporary file {}", temp_path.display()));
     }
-    if let Err(err) = fs::rename(&temp_path, output_path) {
-        let _ = fs::remove_file(&temp_path);
-        return Err(err.into());
+    match fs::hard_link(&temp_path, output_path) {
+        Ok(()) => {
+            let _ = fs::remove_file(&temp_path);
+            Ok(())
+        }
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+            let _ = fs::remove_file(&temp_path);
+            bail!("refusing to overwrite existing path: {}", output_path.display());
+        }
+        Err(err) if err.kind() == io::ErrorKind::Unsupported => {
+            let _ = fs::remove_file(&temp_path);
+            let mut file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(output_path)
+                .with_context(|| {
+                    format!("refusing to overwrite or open output path {}", output_path.display())
+                })?;
+            file.write_all(bytes).with_context(|| {
+                format!("failed to write output path {}", output_path.display())
+            })?;
+            Ok(())
+        }
+        Err(err) => {
+            let _ = fs::remove_file(&temp_path);
+            Err(err).with_context(|| {
+                format!("failed to place output file at {}", output_path.display())
+            })
+        }
     }
-    Ok(())
 }
 
 const fn yes_no(opt: Option<u64>) -> &'static str {
@@ -962,9 +1105,30 @@ fn print_xml_check_report(musicdb_path: &Path, xml_path: &Path, report: &XmlComp
     }
 }
 
+fn check_framing_issues(raw: &RawLibraryFile) -> Result<()> {
+    let issues = raw.validate_framing();
+    if issues.is_empty() {
+        return Ok(());
+    }
+    let mut detail = String::new();
+    for issue in issues.iter().take(10) {
+        use std::fmt::Write as _;
+        let _ = writeln!(detail, "  - {issue}");
+    }
+    if issues.len() > 10 {
+        use std::fmt::Write as _;
+        let _ = writeln!(detail, "  ... and {} more", issues.len() - 10);
+    }
+    bail!(
+        "validation failed with {} framing issue(s) (pass --no-validate to bypass):\n{detail}",
+        issues.len()
+    );
+}
+
 fn run_decrypt(input: &Path, output: &Path) -> Result<()> {
+    ensure_output_not_exists(output)?;
     let raw_bytes = load_raw_musicdb(input)?;
-    write_file_atomic(output, &raw_bytes)?;
+    write_file_atomic_no_clobber(output, &raw_bytes)?;
     println!(
         "Wrote {} raw decrypted/decompressed bytes to {}",
         raw_bytes.len(),
@@ -973,7 +1137,115 @@ fn run_decrypt(input: &Path, output: &Path) -> Result<()> {
     Ok(())
 }
 
+fn run_encrypt(input: &Path, output: &Path, no_validate: bool) -> Result<()> {
+    ensure_output_not_exists(output)?;
+    eprintln!(
+        "Warning: `encrypt` is experimental. Always work on a backup before opening modified .musicdb files in Apple Music."
+    );
+    if no_validate {
+        eprintln!("Warning: --no-validate set; skipping parse and framing checks.");
+    }
+    let raw_bytes =
+        fs::read(input).with_context(|| format!("failed to read raw file {}", input.display()))?;
+    if !no_validate {
+        let parsed = RawLibraryFile::from_raw_bytes(&raw_bytes).context(
+            "input raw bytes failed RawLibraryFile parse validation (pass --no-validate to bypass)",
+        )?;
+        check_framing_issues(&parsed)?;
+    }
+    let encrypted = compress_and_encrypt_bytes(&raw_bytes, DEFAULT_MUSICDB_KEY)?;
+    write_file_atomic_no_clobber(output, &encrypted)?;
+    println!("Wrote {} encrypted .musicdb bytes to {}", encrypted.len(), output.display());
+    Ok(())
+}
+
+fn read_raw_library_json(input: &IngestInput) -> Result<RawLibraryFile> {
+    const DESER_HINT: &str = "failed to deserialize RawLibraryFile JSON (note: enriched dump-raw JSON from enrich-raw.py/jq cannot be ingested; pass unmodified dump-raw JSON)";
+    match input {
+        IngestInput::File(path) => {
+            let file = fs::File::open(path)
+                .with_context(|| format!("failed to open JSON input {}", path.display()))?;
+            let mut de = serde_json::Deserializer::from_reader(BufReader::new(file));
+            let raw = RawLibraryFile::deserialize(&mut de).context(DESER_HINT)?;
+            de.end()
+                .context("unexpected trailing data after RawLibraryFile JSON")?;
+            Ok(raw)
+        }
+        IngestInput::Stdin => {
+            let stdin = io::stdin();
+            let mut de = serde_json::Deserializer::from_reader(BufReader::new(stdin.lock()));
+            let raw = RawLibraryFile::deserialize(&mut de).context(DESER_HINT)?;
+            de.end()
+                .context("unexpected trailing data after RawLibraryFile JSON")?;
+            Ok(raw)
+        }
+    }
+}
+
+fn run_ingest_raw(
+    input: &IngestInput,
+    output: &Path,
+    encrypt: bool,
+    no_validate: bool,
+) -> Result<()> {
+    ensure_output_not_exists(output)?;
+    eprintln!(
+        "Warning: `ingest-raw` is experimental. Always work on a backup before opening modified .musicdb files in Apple Music (and keep Library Preferences.musicdb in sync)."
+    );
+    if no_validate {
+        eprintln!("Warning: --no-validate set; skipping framing and binary re-parse checks.");
+    }
+    let raw = read_raw_library_json(input)?;
+    if !no_validate {
+        check_framing_issues(&raw)?;
+    }
+    let raw_bytes = raw.to_raw_bytes()?;
+    if !no_validate {
+        RawLibraryFile::from_raw_bytes(&raw_bytes).context(
+            "serialized bytes failed structural re-parse verification (pass --no-validate to bypass)",
+        )?;
+    }
+    if encrypt {
+        let encrypted = compress_and_encrypt_bytes(&raw_bytes, DEFAULT_MUSICDB_KEY)?;
+        write_file_atomic_no_clobber(output, &encrypted)?;
+        println!("Wrote {} encrypted .musicdb bytes to {}", encrypted.len(), output.display());
+    } else {
+        write_file_atomic_no_clobber(output, &raw_bytes)?;
+        println!("Wrote {} raw binary bytes to {}", raw_bytes.len(), output.display());
+    }
+    Ok(())
+}
+
+fn run_docs(filename: Option<&str>, output: Option<&Path>, stdout: bool) -> Result<()> {
+    let Some(name) = filename else {
+        println!("Embedded docs files (extract with `-o <FILE>` or `--stdout`):");
+        for doc in EMBEDDED_DOCS {
+            println!("  {:<26} {}", doc.name, doc.description);
+        }
+        return Ok(());
+    };
+    let Some(doc) = EMBEDDED_DOCS.iter().find(|d| d.name == name) else {
+        let available: Vec<&str> = EMBEDDED_DOCS.iter().map(|d| d.name).collect();
+        bail!("unknown embedded doc {name:?}; available files: {}", available.join(", "));
+    };
+    if let Some(out_path) = output {
+        write_file_atomic_no_clobber(out_path, doc.contents.as_bytes())?;
+        println!("Wrote {} ({} bytes) to {}", doc.name, doc.contents.len(), out_path.display());
+    } else if stdout {
+        print!("{}", doc.contents);
+    } else {
+        bail!(
+            "missing output destination for `{}`: pass `-o/--output <FILE>` or `--stdout`",
+            doc.name
+        );
+    }
+    Ok(())
+}
+
 fn run_export_json(input: &Path, output: Option<&Path>, compact: bool) -> Result<()> {
+    if let Some(out_path) = output {
+        ensure_output_not_exists(out_path)?;
+    }
     let lib = Library::open(input)?;
     let json_str = if compact {
         lib.to_export_json_compact()?
@@ -985,7 +1257,7 @@ fn run_export_json(input: &Path, output: Option<&Path>, compact: bool) -> Result
             "Note: Exporting library data to {} (includes account IDs and purchaser metadata from Library.musicdb).",
             out_path.display()
         );
-        write_file_atomic(out_path, json_str.as_bytes())?;
+        write_file_atomic_no_clobber(out_path, json_str.as_bytes())?;
         println!("Exported library JSON to {}", out_path.display());
     } else {
         println!("{json_str}");
@@ -994,6 +1266,7 @@ fn run_export_json(input: &Path, output: Option<&Path>, compact: bool) -> Result
 }
 
 fn run_export_sqlite(input: &Path, output: &Path) -> Result<()> {
+    ensure_output_not_exists(output)?;
     let lib = Library::open(input)?;
     eprintln!(
         "Note: Exporting library data to {} (includes account IDs and purchaser metadata from Library.musicdb).",
@@ -1013,6 +1286,9 @@ fn run_export_sqlite(input: &Path, output: &Path) -> Result<()> {
 }
 
 fn run_dump_raw_symbols(output: Option<&Path>, compact: bool) -> Result<()> {
+    if let Some(out_path) = output {
+        ensure_output_not_exists(out_path)?;
+    }
     let symbols = analysis::build_wire_symbols();
     let json_str = if compact {
         serde_json::to_string(&symbols)?
@@ -1020,7 +1296,7 @@ fn run_dump_raw_symbols(output: Option<&Path>, compact: bool) -> Result<()> {
         serde_json::to_string_pretty(&symbols)?
     };
     if let Some(out_path) = output {
-        write_file_atomic(out_path, json_str.as_bytes())?;
+        write_file_atomic_no_clobber(out_path, json_str.as_bytes())?;
         println!("Wrote wire symbol catalog JSON to {}", out_path.display());
     } else {
         println!("{json_str}");
@@ -1028,17 +1304,10 @@ fn run_dump_raw_symbols(output: Option<&Path>, compact: bool) -> Result<()> {
     Ok(())
 }
 
-fn run_dump_raw_script(output: Option<&Path>, script: &str, label: &str) -> Result<()> {
-    if let Some(out_path) = output {
-        write_file_atomic(out_path, script.as_bytes())?;
-        println!("Wrote {label} to {}", out_path.display());
-    } else {
-        print!("{script}");
-    }
-    Ok(())
-}
-
 fn run_dump_raw(input: &Path, output: Option<&Path>, compact: bool) -> Result<()> {
+    if let Some(out_path) = output {
+        ensure_output_not_exists(out_path)?;
+    }
     let raw = RawLibraryFile::open(input)?;
     let json_str = if compact {
         raw.to_json_compact()?
@@ -1050,7 +1319,7 @@ fn run_dump_raw(input: &Path, output: Option<&Path>, compact: bool) -> Result<()
             "Note: Dumping raw Layer-1 library AST to {} (includes account IDs and purchaser metadata from Library.musicdb).",
             out_path.display()
         );
-        write_file_atomic(out_path, json_str.as_bytes())?;
+        write_file_atomic_no_clobber(out_path, json_str.as_bytes())?;
         println!("Dumped raw Layer-1 library JSON to {}", out_path.display());
     } else {
         println!("{json_str}");
@@ -1209,6 +1478,7 @@ fn run_plist(path: &Path) -> Result<()> {
 }
 
 fn run_donate_library(path: Option<&Path>, output: &Path, yes: bool) -> Result<()> {
+    ensure_output_not_exists(output)?;
     let bundle_dir = if let Some(user_path) = path {
         find_musiclibrary_bundle(user_path).ok_or_else(|| {
             anyhow::anyhow!(
@@ -1279,6 +1549,7 @@ fn offer_previous_libraries_donation(bundle_dir: &Path, output: &Path, yes: bool
     };
 
     if should_donate_prev {
+        ensure_output_not_exists(&prev_output)?;
         let prev_report = package_donated_previous_libraries(&prev_dir, &prev_output)?;
         println!(
             "Created {} ({} bytes, {} bundles, {} files):",
@@ -1295,6 +1566,7 @@ fn offer_previous_libraries_donation(bundle_dir: &Path, output: &Path, yes: bool
 }
 
 fn run_donate_previous_libraries(path: Option<&Path>, output: &Path, yes: bool) -> Result<()> {
+    ensure_output_not_exists(output)?;
     let prev_dir = if let Some(user_path) = path {
         find_previous_libraries_dir(user_path).ok_or_else(|| {
             anyhow::anyhow!(
@@ -1472,6 +1744,92 @@ mod tests {
         for (desc, extra) in bad_flag_combos {
             let mut argv = vec!["musicdb", "query-unknowns"];
             argv.extend_from_slice(extra);
+            assert!(Cli::try_parse_from(argv).is_err(), "{desc} must be rejected by clap");
+        }
+    }
+
+    #[test]
+    fn embedded_docs_cover_every_file_in_docs_dir() {
+        let docs_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs");
+        let mut disk_files: Vec<String> = fs::read_dir(&docs_dir)
+            .expect("read docs/")
+            .map(|entry| {
+                entry
+                    .expect("docs entry")
+                    .file_name()
+                    .into_string()
+                    .expect("utf-8 filename")
+            })
+            .collect();
+        disk_files.sort();
+
+        let mut embedded: Vec<String> = EMBEDDED_DOCS.iter().map(|d| d.name.to_owned()).collect();
+        embedded.sort();
+        assert_eq!(
+            embedded, disk_files,
+            "EMBEDDED_DOCS in src/main.rs must match every file in docs/ 1:1"
+        );
+    }
+
+    #[test]
+    fn cli_ingest_encrypt_decrypt_and_docs_flag_validation() {
+        // Valid forms
+        assert!(
+            Cli::try_parse_from(["musicdb", "decrypt", "-i", "in.musicdb", "-o", "out.bin"])
+                .is_ok()
+        );
+        assert!(
+            Cli::try_parse_from([
+                "musicdb",
+                "encrypt",
+                "-i",
+                "in.bin",
+                "-o",
+                "out.musicdb",
+                "--no-validate",
+            ])
+            .is_ok()
+        );
+        assert!(
+            Cli::try_parse_from(["musicdb", "ingest-raw", "-i", "raw.json", "-o", "out.bin"])
+                .is_ok()
+        );
+        assert!(
+            Cli::try_parse_from([
+                "musicdb",
+                "ingest-raw",
+                "--stdin",
+                "--encrypt",
+                "--no-validate",
+                "-o",
+                "out.musicdb",
+            ])
+            .is_ok()
+        );
+        assert!(Cli::try_parse_from(["musicdb", "docs"]).is_ok());
+        assert!(Cli::try_parse_from(["musicdb", "docs", "enrich-raw.py", "-o", "out.py"]).is_ok());
+        assert!(Cli::try_parse_from(["musicdb", "docs", "enrich-raw.jq", "--stdout"]).is_ok());
+
+        // Rejected invalid combinations
+        let invalid: &[(&str, &[&str])] = &[
+            ("decrypt positional args", &["decrypt", "in.musicdb", "out.bin"]),
+            ("encrypt missing -o", &["encrypt", "-i", "in.bin"]),
+            ("ingest-raw missing input", &["ingest-raw", "-o", "out.bin"]),
+            ("ingest-raw missing -o", &["ingest-raw", "-i", "raw.json"]),
+            (
+                "ingest-raw both -i and --stdin",
+                &["ingest-raw", "-i", "raw.json", "--stdin", "-o", "out.bin"],
+            ),
+            ("docs -o without filename", &["docs", "-o", "out.py"]),
+            ("docs --stdout without filename", &["docs", "--stdout"]),
+            (
+                "docs both -o and --stdout",
+                &["docs", "enrich-raw.py", "-o", "out.py", "--stdout"],
+            ),
+        ];
+        for (desc, args) in invalid {
+            let mut argv = vec!["musicdb"];
+            argv.extend_from_slice(args);
             assert!(Cli::try_parse_from(argv).is_err(), "{desc} must be rejected by clap");
         }
     }

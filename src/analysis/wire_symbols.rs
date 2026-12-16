@@ -17,12 +17,6 @@ use musicdb::{
 };
 use serde::Serialize;
 
-/// Embedded `jq` script that enriches `musicdb dump-raw` JSON using `--symbols`.
-pub(crate) const JQ_ENRICHMENT_SCRIPT: &str = include_str!("../../docs/enrich-raw.jq");
-
-/// Embedded Python script that enriches `musicdb dump-raw` JSON using `--symbols`.
-pub(crate) const PYTHON_ENRICHMENT_SCRIPT: &str = include_str!("../../docs/enrich-raw.py");
-
 /// Schema version for [`WireSymbols`] JSON output.
 pub(crate) const WIRE_SYMBOLS_SCHEMA_VERSION: u32 = 1;
 

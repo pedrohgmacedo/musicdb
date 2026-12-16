@@ -20,7 +20,7 @@ pub(crate) use query_unknowns::{
 };
 pub(crate) use sanity::{SanityCategory, SanityCheckOptions, analyze_sanity};
 pub(crate) use unknowns::{UnknownsReport, analyze_unknowns};
-pub(crate) use wire_symbols::{JQ_ENRICHMENT_SCRIPT, PYTHON_ENRICHMENT_SCRIPT, build_wire_symbols};
+pub(crate) use wire_symbols::build_wire_symbols;
 pub(crate) use xml_check::{XmlComparisonReport, compare_with_itunes_xml};
 
 /// Serializes any little-endian `binrw` structure to bytes for diffing or inspection.

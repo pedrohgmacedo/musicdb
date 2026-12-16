@@ -139,22 +139,33 @@ musicdb diff before/Library.musicdb after/Library.musicdb
 # Cross-check parsed fields against an exported iTunes Music Library.xml
 musicdb xml-check path/to/Library.musicdb "path/to/iTunes Music Library.xml"
 
-# Decrypt and decompress Library.musicdb to raw bytes
-musicdb decrypt path/to/Library.musicdb raw_library.bin
+# Decrypt and decompress Library.musicdb to raw bytes (refuses to overwrite existing output)
+musicdb decrypt -i path/to/Library.musicdb -o raw_library.bin
+
+# [EXPERIMENTAL] Re-compress and encrypt raw bytes back into .musicdb format (validates by default)
+musicdb encrypt -i raw_library.bin -o Library.rebuilt.musicdb
 
 # Dump the lossless Layer-1 binary AST (RawLibraryFile) as JSON for format research (unstable schema)
 musicdb dump-raw "path/to/Apple Music Library.musiclibrary" -o raw_ast.json
 
-# Annotate raw AST JSON with known boma subtypes, section kinds, enums, and bitflags (non-destructive)
-# Using jq (script lives in docs/enrich-raw.jq and is also embedded in the binary):
-musicdb dump-raw "path/to/Apple Music Library.musiclibrary" \
-  | jq --argjson sym "$(musicdb dump-raw --symbols)" "$(musicdb dump-raw --jq-enrichment-script)"
+# List or extract embedded docs/ files (`sqlite-schema.sql`, `enrich-raw.jq`, `enrich-raw.py`, `modify-persistent-id.py`)
+musicdb docs
+musicdb docs enrich-raw.py -o enrich-raw.py
 
-# Same non-destructive enrichment using Python via uv (docs/enrich-raw.py, also embedded):
+# Annotate raw AST JSON with known boma subtypes, section kinds, enums, and bitflags (non-destructive)
+# Using jq:
 musicdb dump-raw "path/to/Apple Music Library.musiclibrary" \
-  | uv run docs/enrich-raw.py --symbols <(musicdb dump-raw --symbols)
-# Or extract the embedded script without a repo checkout:
-musicdb dump-raw --python-enrichment-script -o enrich-raw.py
+  | jq --argjson sym "$(musicdb dump-raw --symbols)" "$(musicdb docs enrich-raw.jq --stdout)"
+
+# Same non-destructive enrichment using Python via uv:
+musicdb dump-raw "path/to/Apple Music Library.musiclibrary" \
+  | uv run docs/enrich-raw.py --symbols <(musicdb dump-raw --symbols) --stdin --stdout
+
+# [EXPERIMENTAL] Rebuild raw binary (or encrypted .musicdb with --encrypt) from unmodified dump-raw JSON
+# Example: rewrite the Library Persistent ID across all mirrors (work on a backup; update Library Preferences.musicdb too)
+musicdb dump-raw path/to/Library.musicdb \
+  | uv run docs/modify-persistent-id.py --id 0123456789ABCDEF --stdin --stdout \
+  | musicdb ingest-raw --stdin --encrypt -o Library.modified.musicdb
 
 # Package .musiclibrary metadata (without audio or artwork files) for format research
 musicdb donate-library

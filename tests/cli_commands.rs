@@ -309,12 +309,52 @@ fn cli_info_decrypt_and_sanity_check_end_to_end() {
     assert!(info_text.contains("Cloud Library State   : NeverSynced"));
     assert!(info_text.contains("Accounts Present      : active=no, cloud=no, store=no"));
 
-    // `musicdb decrypt`
+    // `musicdb decrypt` and `musicdb encrypt` with `-i` / `-o` and no-clobber
     let raw_out_path = dir.path().join("decrypted.bin");
-    run_musicdb(&["decrypt", db_str, raw_out_path.to_str().unwrap()]);
+    run_musicdb(&[
+        "decrypt",
+        "-i",
+        db_str,
+        "-o",
+        raw_out_path.to_str().unwrap(),
+    ]);
     let decrypted = std::fs::read(&raw_out_path).unwrap();
     assert!(decrypted.starts_with(b"hfma"));
     assert_eq!(decrypted, load_raw_musicdb(&db_path).unwrap());
+
+    let clobber_decrypt = run_musicdb_raw(&[
+        "decrypt",
+        "-i",
+        db_str,
+        "-o",
+        raw_out_path.to_str().unwrap(),
+    ]);
+    assert!(
+        !clobber_decrypt.status.success(),
+        "decrypt must refuse to overwrite existing file"
+    );
+
+    let reencrypted_path = dir.path().join("reencrypted.musicdb");
+    run_musicdb(&[
+        "encrypt",
+        "-i",
+        raw_out_path.to_str().unwrap(),
+        "-o",
+        reencrypted_path.to_str().unwrap(),
+    ]);
+    assert_eq!(std::fs::read(&reencrypted_path).unwrap(), std::fs::read(&db_path).unwrap());
+
+    let clobber_encrypt = run_musicdb_raw(&[
+        "encrypt",
+        "-i",
+        raw_out_path.to_str().unwrap(),
+        "-o",
+        reencrypted_path.to_str().unwrap(),
+    ]);
+    assert!(
+        !clobber_encrypt.status.success(),
+        "encrypt must refuse to overwrite existing file"
+    );
 
     // `musicdb sanity-check` (text + JSON + category filter)
     let sanity_text_out = run_musicdb(&["sanity-check", db_str, "--now", "2026-11-22T00:00:00Z"]);
@@ -522,15 +562,15 @@ fn run_enrichment_smoke_checks(
 
     let jq_script_file = dir.join("enrich-raw.jq");
     run_musicdb(&[
-        "dump-raw",
-        "--jq-enrichment-script",
+        "docs",
+        "enrich-raw.jq",
         "-o",
         jq_script_file.to_str().unwrap(),
     ]);
     let py_script_file = dir.join("enrich-raw.py");
     run_musicdb(&[
-        "dump-raw",
-        "--python-enrichment-script",
+        "docs",
+        "enrich-raw.py",
         "-o",
         py_script_file.to_str().unwrap(),
     ]);
@@ -562,36 +602,93 @@ fn run_enrichment_smoke_checks(
     });
 
     if tool_available("uv") {
-        let out_file = dir.join("enriched.json");
-        let py_s = py_script_file.to_str().unwrap();
-        run_checked_output(
-            "uv",
-            &[
-                "run",
-                py_s,
-                "--symbols",
-                sym_s,
-                raw_s,
-                "-o",
-                out_file.to_str().unwrap(),
-            ],
+        run_python_enrichment_checks(
+            dir,
+            sym_s,
+            raw_file,
+            &py_script_file,
+            &raw_val,
+            rule_fields,
+            jq_enriched,
         );
-        let py_text = std::fs::read_to_string(&out_file).unwrap();
-        let py_val: Value = serde_json::from_str(&py_text).unwrap();
-        assert_non_destructive_enrichment(&raw_val, &py_val, rule_fields, "$");
-        assert_enriched_rush_assertions(&py_val);
-        if let Some((jq_text, jq_val)) = jq_enriched {
-            assert_eq!(py_val, jq_val, "jq and python enrichment outputs diverged");
-            assert_eq!(py_text, jq_text, "jq and python key ordering/formatting diverged");
-        }
+    }
+}
 
-        // Refuses to overwrite the input file in place
+fn run_python_enrichment_checks(
+    dir: &std::path::Path,
+    sym_s: &str,
+    raw_file: &std::path::Path,
+    py_script_file: &std::path::Path,
+    raw_val: &Value,
+    rule_fields: &std::collections::HashSet<&str>,
+    jq_enriched: Option<(String, Value)>,
+) {
+    let raw_s = raw_file.to_str().unwrap();
+    let out_file = dir.join("enriched.json");
+    let py_s = py_script_file.to_str().unwrap();
+    run_checked_output(
+        "uv",
+        &[
+            "run",
+            py_s,
+            "--symbols",
+            sym_s,
+            "-i",
+            raw_s,
+            "-o",
+            out_file.to_str().unwrap(),
+        ],
+    );
+    let py_text = std::fs::read_to_string(&out_file).unwrap();
+    let py_val: Value = serde_json::from_str(&py_text).unwrap();
+    assert_non_destructive_enrichment(raw_val, &py_val, rule_fields, "$");
+    assert_enriched_rush_assertions(&py_val);
+    if let Some((jq_text, jq_val)) = jq_enriched {
+        assert_eq!(py_val, jq_val, "jq and python enrichment outputs diverged");
+        assert_eq!(py_text, jq_text, "jq and python key ordering/formatting diverged");
+    }
+
+    // Refuses to clobber any existing output file (input or previously created output)
+    for existing in [raw_s, out_file.to_str().unwrap()] {
         let overwrite = Command::new("uv")
-            .args(["run", py_s, "--symbols", sym_s, raw_s, "-o", raw_s])
+            .args(["run", py_s, "--symbols", sym_s, "-i", raw_s, "-o", existing])
             .output()
             .expect("run uv overwrite guard");
-        assert!(!overwrite.status.success(), "must refuse overwriting input");
+        assert!(!overwrite.status.success(), "must refuse overwriting {existing}");
     }
+
+    // Requires explicit --stdout / -o (no implicit stdout when standalone)
+    let missing_out = Command::new("uv")
+        .args(["run", py_s, "--symbols", sym_s, "-i", raw_s])
+        .output()
+        .expect("run uv missing output");
+    assert!(!missing_out.status.success(), "must require -o or --stdout");
+
+    // Pipe mode via --stdin --stdout
+    let raw_bytes = std::fs::read(raw_file).unwrap();
+    let piped = run_cmd_with_stdin(
+        "uv",
+        &["run", py_s, "--symbols", sym_s, "--stdin", "--stdout"],
+        &raw_bytes,
+    );
+    assert!(
+        piped.status.success(),
+        "uv pipe mode failed: {}",
+        String::from_utf8_lossy(&piped.stderr)
+    );
+    assert_eq!(String::from_utf8(piped.stdout).unwrap(), py_text);
+
+    // `musicdb ingest-raw` must reject enriched JSON cleanly
+    let bad_ingest_out = dir.join("should-not-exist.bin");
+    let ingest_enriched = run_musicdb_raw(&[
+        "ingest-raw",
+        "-i",
+        out_file.to_str().unwrap(),
+        "-o",
+        bad_ingest_out.to_str().unwrap(),
+    ]);
+    assert!(!ingest_enriched.status.success(), "ingest-raw must reject enriched JSON");
+    assert!(!bad_ingest_out.exists(), "failed ingest-raw must not create output file");
 }
 
 #[test]
@@ -628,10 +725,10 @@ fn cli_dump_raw_symbols_and_enrichment_scripts_end_to_end() {
         sym_val
     );
 
-    // Verify embedded scripts match checked-in docs/ files byte-for-byte
-    let jq_out = run_musicdb(&["dump-raw", "--jq-enrichment-script"]);
+    // Verify embedded scripts match checked-in docs/ files byte-for-byte via `musicdb docs`
+    let jq_out = run_musicdb(&["docs", "enrich-raw.jq", "--stdout"]);
     assert_eq!(String::from_utf8(jq_out.stdout).unwrap(), include_str!("../docs/enrich-raw.jq"));
-    let py_out = run_musicdb(&["dump-raw", "--python-enrichment-script"]);
+    let py_out = run_musicdb(&["docs", "enrich-raw.py", "--stdout"]);
     assert_eq!(String::from_utf8(py_out.stdout).unwrap(), include_str!("../docs/enrich-raw.py"));
 
     let raw_file = dir.path().join("rush_raw.json");
@@ -869,5 +966,510 @@ fn cli_malformed_and_missing_inputs_return_nonzero_without_panicking() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(!stderr.trim().is_empty(), "empty stderr for args {args:?}");
         assert!(!stderr.contains("panicked at"), "CLI panicked for args {args:?}: {stderr}");
+    }
+}
+
+fn run_cmd_with_stdin(program: &str, args: &[&str], stdin_bytes: &[u8]) -> std::process::Output {
+    use std::io::Write as _;
+    use std::process::Stdio;
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|e| panic!("spawn {program} {args:?}: {e}"));
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(stdin_bytes)
+        .expect("write stdin");
+    child.wait_with_output().expect("wait child")
+}
+
+fn build_rush_musicdb_with_pid_mirrors(include_secondary: bool) -> Vec<u8> {
+    let tracks = baseline_tracks();
+    let mut hfma = vec![0u8; 160];
+    hfma[0..4].copy_from_slice(b"hfma");
+    put_u32(&mut hfma, 4, 160);
+    put_u16(&mut hfma, 12, 23);
+    put_u16(&mut hfma, 14, 1);
+    hfma[16..25].copy_from_slice(b"1.7.0.156");
+    put_u64(&mut hfma, 48, LIB_PID);
+    put_u32(&mut hfma, 56, 6); // hsma_count (InnerHfma + plma + lama + lAma + ltma + lPma)
+    put_u32(&mut hfma, 60, 20);
+    put_u32(&mut hfma, 68, u32::try_from(tracks.len()).unwrap());
+    put_u32(&mut hfma, 72, 1);
+    put_u32(&mut hfma, 76, 1);
+    put_u32(&mut hfma, 80, 1);
+    put_u32(&mut hfma, 84, 102_400);
+    put_i32(&mut hfma, 88, -10_800);
+    put_u32(&mut hfma, 100, TS_2026_OCT);
+    if include_secondary {
+        put_u64(&mut hfma, 108, LIB_PID);
+    }
+
+    let mut inner_hfma = vec![0u8; 160];
+    inner_hfma[0..4].copy_from_slice(b"hfma");
+    put_u32(&mut inner_hfma, 4, 160);
+    put_u16(&mut inner_hfma, 12, 23);
+    put_u16(&mut inner_hfma, 14, 1);
+    inner_hfma[16..25].copy_from_slice(b"1.7.0.156");
+    put_u64(&mut inner_hfma, 48, LIB_PID);
+    put_i32(&mut inner_hfma, 88, -10_800);
+    put_u32(&mut inner_hfma, 100, TS_2026_OCT);
+    if include_secondary {
+        put_u64(&mut inner_hfma, 108, LIB_PID);
+    }
+
+    let mut boma_01ff_payload = vec![0u8; 44];
+    put_u32(&mut boma_01ff_payload, 0, 1);
+    put_u64(&mut boma_01ff_payload, 8, LIB_PID);
+    if include_secondary {
+        put_u64(&mut boma_01ff_payload, 16, LIB_PID);
+    }
+    let boma_01ff = make_boma(0x01FF, &boma_01ff_payload);
+
+    let mut plma = vec![0u8; 160];
+    plma[0..4].copy_from_slice(b"plma");
+    put_u32(&mut plma, 4, 160);
+    put_u32(&mut plma, 8, 1); // boma_count
+    put_u64(&mut plma, 58, LIB_PID);
+    if include_secondary {
+        put_u64(&mut plma, 92, LIB_PID);
+    }
+    plma.extend_from_slice(&boma_01ff);
+
+    let mut track_list = vec![0u8; 92];
+    track_list[0..4].copy_from_slice(b"ltma");
+    put_u32(&mut track_list, 4, 92);
+    put_u32(&mut track_list, 8, u32::try_from(tracks.len()).unwrap());
+    let mut track_pids = Vec::with_capacity(tracks.len());
+    for spec in &tracks {
+        track_list.extend_from_slice(&make_track_item(spec));
+        track_pids.push(spec.pid);
+    }
+
+    let mut raw = hfma;
+    raw.extend_from_slice(&wrap_hsma(3, &inner_hfma));
+    raw.extend_from_slice(&wrap_hsma(6, &plma));
+    raw.extend_from_slice(&wrap_hsma(4, &make_album_list()));
+    raw.extend_from_slice(&wrap_hsma(5, &make_artist_list()));
+    raw.extend_from_slice(&wrap_hsma(1, &track_list));
+    raw.extend_from_slice(&wrap_hsma(2, &make_playlist_list(&track_pids)));
+    compress_and_encrypt_bytes(&raw, DEFAULT_MUSICDB_KEY).expect("encrypt synthetic Rush musicdb")
+}
+
+#[test]
+fn cli_docs_subcommand_lists_extracts_and_refuses_clobber() {
+    let dir = tempfile::tempdir().unwrap();
+
+    let list_out = run_musicdb(&["docs"]);
+    let list_text = String::from_utf8(list_out.stdout).unwrap();
+    for expected in [
+        "enrich-raw.jq",
+        "enrich-raw.py",
+        "modify-persistent-id.py",
+        "sqlite-schema.sql",
+    ] {
+        assert!(list_text.contains(expected), "docs list missing {expected}: {list_text}");
+    }
+
+    let expected_docs: &[(&str, &str)] = &[
+        ("enrich-raw.jq", include_str!("../docs/enrich-raw.jq")),
+        ("enrich-raw.py", include_str!("../docs/enrich-raw.py")),
+        ("modify-persistent-id.py", include_str!("../docs/modify-persistent-id.py")),
+        ("sqlite-schema.sql", include_str!("../docs/sqlite-schema.sql")),
+    ];
+    for (name, contents) in expected_docs {
+        let out = run_musicdb(&["docs", name, "--stdout"]);
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), *contents, "stdout mismatch for {name}");
+    }
+
+    let extracted = dir.path().join("sqlite-schema.sql");
+    run_musicdb(&[
+        "docs",
+        "sqlite-schema.sql",
+        "-o",
+        extracted.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        std::fs::read_to_string(&extracted).unwrap(),
+        include_str!("../docs/sqlite-schema.sql")
+    );
+
+    // Refuses to clobber existing output
+    let clobber = run_musicdb_raw(&[
+        "docs",
+        "sqlite-schema.sql",
+        "-o",
+        extracted.to_str().unwrap(),
+    ]);
+    assert!(!clobber.status.success(), "docs -o must refuse to overwrite existing file");
+
+    // Standalone filename without -o or --stdout fails cleanly
+    let missing_dest = run_musicdb_raw(&["docs", "sqlite-schema.sql"]);
+    assert!(!missing_dest.status.success(), "docs <name> must require -o or --stdout");
+
+    // Unknown doc fails cleanly
+    let unknown = run_musicdb_raw(&["docs", "nope.txt", "--stdout"]);
+    assert!(!unknown.status.success(), "unknown doc must fail");
+}
+
+#[test]
+fn cli_ingest_raw_roundtrip_and_no_clobber() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("Library.musicdb");
+    let orig_encrypted = build_rush_musicdb(&baseline_tracks());
+    std::fs::write(&db_path, &orig_encrypted).unwrap();
+    let orig_raw = load_raw_musicdb(&db_path).unwrap();
+    let db_str = db_path.to_str().unwrap();
+
+    // `dump-raw | ingest-raw --stdin -o out.bin` produces byte-identical raw bytes
+    let dumped = run_musicdb(&["dump-raw", db_str]);
+    let raw_out = dir.path().join("rebuilt.bin");
+    let ingest_stdin = run_cmd_with_stdin(
+        env!("CARGO_BIN_EXE_musicdb"),
+        &["ingest-raw", "--stdin", "-o", raw_out.to_str().unwrap()],
+        &dumped.stdout,
+    );
+    assert!(
+        ingest_stdin.status.success(),
+        "ingest-raw --stdin failed: {}",
+        String::from_utf8_lossy(&ingest_stdin.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&ingest_stdin.stderr).contains("experimental"),
+        "expected experimental warning on stderr"
+    );
+    assert_eq!(std::fs::read(&raw_out).unwrap(), orig_raw);
+
+    // `dump-raw -o raw.json` -> `ingest-raw -i raw.json --encrypt -o rebuilt.musicdb`
+    let json_path = dir.path().join("raw.json");
+    run_musicdb(&["dump-raw", db_str, "-o", json_path.to_str().unwrap()]);
+    let enc_out = dir.path().join("rebuilt.musicdb");
+    run_musicdb(&[
+        "ingest-raw",
+        "-i",
+        json_path.to_str().unwrap(),
+        "--encrypt",
+        "-o",
+        enc_out.to_str().unwrap(),
+    ]);
+    assert_eq!(std::fs::read(&enc_out).unwrap(), orig_encrypted);
+
+    // Refuses to clobber existing output on ingest-raw, dump-raw -o, export-json -o, export-sqlite
+    assert!(
+        !run_musicdb_raw(&[
+            "ingest-raw",
+            "-i",
+            json_path.to_str().unwrap(),
+            "-o",
+            raw_out.to_str().unwrap(),
+        ])
+        .status
+        .success()
+    );
+    assert!(
+        !run_musicdb_raw(&["dump-raw", db_str, "-o", json_path.to_str().unwrap()])
+            .status
+            .success()
+    );
+    let export_json_path = dir.path().join("export.json");
+    run_musicdb(&[
+        "export-json",
+        db_str,
+        "-o",
+        export_json_path.to_str().unwrap(),
+    ]);
+    assert!(
+        !run_musicdb_raw(&[
+            "export-json",
+            db_str,
+            "-o",
+            export_json_path.to_str().unwrap()
+        ])
+        .status
+        .success()
+    );
+    let sqlite_path = dir.path().join("export.sqlite");
+    run_musicdb(&["export-sqlite", db_str, sqlite_path.to_str().unwrap()]);
+    assert!(
+        !run_musicdb_raw(&["export-sqlite", db_str, sqlite_path.to_str().unwrap()])
+            .status
+            .success()
+    );
+}
+
+#[test]
+fn cli_ingest_raw_and_encrypt_validation_and_escape_hatch() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("Library.musicdb");
+    std::fs::write(&db_path, build_rush_musicdb(&baseline_tracks())).unwrap();
+    let dumped = run_musicdb(&["dump-raw", db_path.to_str().unwrap()]);
+
+    // Rejects enriched JSON (stringified enum field) without writing output
+    let mut enriched_val: Value = serde_json::from_slice(&dumped.stdout).unwrap();
+    enriched_val["sections"][0]["header"]["section_kind"] =
+        serde_json::json!("0x06 LibraryMaster [6]");
+    let enriched_path = dir.path().join("enriched_fake.json");
+    std::fs::write(&enriched_path, serde_json::to_vec(&enriched_val).unwrap()).unwrap();
+    let rejected_out = dir.path().join("rejected_enriched.bin");
+    let enriched_res = run_musicdb_raw(&[
+        "ingest-raw",
+        "-i",
+        enriched_path.to_str().unwrap(),
+        "-o",
+        rejected_out.to_str().unwrap(),
+    ]);
+    assert!(!enriched_res.status.success(), "must reject enriched JSON");
+    assert!(String::from_utf8_lossy(&enriched_res.stderr).contains("enriched"));
+    assert!(!rejected_out.exists());
+
+    // Rejects trailing garbage after valid JSON
+    let mut trailing = dumped.stdout.clone();
+    trailing.extend_from_slice(b" garbage");
+    let trailing_out = dir.path().join("trailing.bin");
+    let trailing_res = run_cmd_with_stdin(
+        env!("CARGO_BIN_EXE_musicdb"),
+        &[
+            "ingest-raw",
+            "--stdin",
+            "-o",
+            trailing_out.to_str().unwrap(),
+        ],
+        &trailing,
+    );
+    assert!(!trailing_res.status.success(), "must reject trailing data");
+    assert!(!trailing_out.exists());
+
+    // Rejects framing mismatch by default, allows with --no-validate
+    let mut bad_framing: Value = serde_json::from_slice(&dumped.stdout).unwrap();
+    bad_framing["outer_header"]["hsma_count"] = serde_json::json!(99);
+    let bad_framing_path = dir.path().join("bad_framing.json");
+    std::fs::write(&bad_framing_path, serde_json::to_vec(&bad_framing).unwrap()).unwrap();
+    let bad_out = dir.path().join("bad_framing.bin");
+    let bad_res = run_musicdb_raw(&[
+        "ingest-raw",
+        "-i",
+        bad_framing_path.to_str().unwrap(),
+        "-o",
+        bad_out.to_str().unwrap(),
+    ]);
+    assert!(!bad_res.status.success(), "must reject invalid framing by default");
+    assert!(String::from_utf8_lossy(&bad_res.stderr).contains("hsma_count"));
+    assert!(!bad_out.exists());
+
+    run_musicdb(&[
+        "ingest-raw",
+        "-i",
+        bad_framing_path.to_str().unwrap(),
+        "--no-validate",
+        "-o",
+        bad_out.to_str().unwrap(),
+    ]);
+    assert!(bad_out.exists());
+
+    // `musicdb encrypt` rejects bad framing by default, allows with --no-validate
+    let bad_enc = dir.path().join("bad_framing.musicdb");
+    let bad_enc_res = run_musicdb_raw(&[
+        "encrypt",
+        "-i",
+        bad_out.to_str().unwrap(),
+        "-o",
+        bad_enc.to_str().unwrap(),
+    ]);
+    assert!(!bad_enc_res.status.success(), "encrypt must reject invalid framing by default");
+    assert!(!bad_enc.exists());
+
+    run_musicdb(&[
+        "encrypt",
+        "-i",
+        bad_out.to_str().unwrap(),
+        "--no-validate",
+        "-o",
+        bad_enc.to_str().unwrap(),
+    ]);
+    assert!(bad_enc.exists());
+}
+
+fn assert_pid_mirrors(
+    raw: &musicdb::RawLibraryFile,
+    expected_primary: u64,
+    expected_secondary: u64,
+) {
+    assert_eq!(raw.validate_framing(), Vec::new());
+    assert_eq!(raw.outer_header.library_persistent_id, expected_primary);
+    assert_eq!(raw.outer_header.itunes_library_persistent_id, expected_secondary);
+    for sec in &raw.sections {
+        match &sec.child {
+            musicdb::sections::HsmaChild::InnerHfma(inner) => {
+                assert_eq!(inner.library_persistent_id, expected_primary);
+                assert_eq!(inner.itunes_library_persistent_id, expected_secondary);
+            }
+            musicdb::sections::HsmaChild::LibraryMaster(plma) => {
+                assert_eq!(plma.header.library_persistent_id, expected_primary);
+                assert_eq!(plma.header.library_persistent_id_2, expected_secondary);
+                let boma_01ff = plma.bomas.iter().find(|b| b.subtype == 0x01FF).unwrap();
+                let musicdb::sections::BomaPayload::Unknown { raw_bytes } = &boma_01ff.payload
+                else {
+                    panic!("expected Unknown payload for 0x01FF");
+                };
+                assert_eq!(&raw_bytes[8..16], &expected_primary.to_le_bytes());
+                assert_eq!(&raw_bytes[16..24], &expected_secondary.to_le_bytes());
+            }
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn cli_modify_persistent_id_migrated_pipe_end_to_end() {
+    if !tool_available("uv") {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let script_path = dir.path().join("modify-persistent-id.py");
+    run_musicdb(&[
+        "docs",
+        "modify-persistent-id.py",
+        "-o",
+        script_path.to_str().unwrap(),
+    ]);
+
+    let migrated_db = dir.path().join("Migrated.musicdb");
+    std::fs::write(&migrated_db, build_rush_musicdb_with_pid_mirrors(true)).unwrap();
+    let dumped = run_musicdb(&["dump-raw", migrated_db.to_str().unwrap()]);
+
+    let new_pid_hex = "FEDCBA9876543210";
+    let new_pid: u64 = 0xFEDC_BA98_7654_3210;
+    let modified_json = run_cmd_with_stdin(
+        "uv",
+        &[
+            "run",
+            script_path.to_str().unwrap(),
+            "--id",
+            new_pid_hex,
+            "--stdin",
+            "--stdout",
+        ],
+        &dumped.stdout,
+    );
+    assert!(
+        modified_json.status.success(),
+        "modify-persistent-id.py pipe failed: {}",
+        String::from_utf8_lossy(&modified_json.stderr)
+    );
+
+    let modified_db = dir.path().join("Migrated.modified.musicdb");
+    let ingested = run_cmd_with_stdin(
+        env!("CARGO_BIN_EXE_musicdb"),
+        &[
+            "ingest-raw",
+            "--stdin",
+            "--encrypt",
+            "-o",
+            modified_db.to_str().unwrap(),
+        ],
+        &modified_json.stdout,
+    );
+    assert!(
+        ingested.status.success(),
+        "ingest-raw failed: {}",
+        String::from_utf8_lossy(&ingested.stderr)
+    );
+
+    let parsed = musicdb::RawLibraryFile::open(&modified_db).unwrap();
+    assert_pid_mirrors(&parsed, new_pid, new_pid);
+
+    let sanity = run_musicdb(&[
+        "sanity-check",
+        modified_db.to_str().unwrap(),
+        "--now",
+        "2026-11-22T00:00:00Z",
+        "--json",
+    ]);
+    let sanity_val: Value = serde_json::from_slice(&sanity.stdout).unwrap();
+    assert_eq!(sanity_val["total_warnings"], 0);
+}
+
+#[test]
+fn cli_modify_persistent_id_fresh_file_and_guardrails() {
+    if !tool_available("uv") {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let script_path = dir.path().join("modify-persistent-id.py");
+    run_musicdb(&[
+        "docs",
+        "modify-persistent-id.py",
+        "-o",
+        script_path.to_str().unwrap(),
+    ]);
+    let script_s = script_path.to_str().unwrap();
+
+    // Fresh library (itunes_id == 0, library_persistent_id_2 == 0, 0x01FF[16..24] == 0)
+    let fresh_db = dir.path().join("Fresh.musicdb");
+    std::fs::write(&fresh_db, build_rush_musicdb_with_pid_mirrors(false)).unwrap();
+    let fresh_json = dir.path().join("fresh.json");
+    let fresh_mod_json = dir.path().join("fresh.mod.json");
+    let fresh_mod_db = dir.path().join("Fresh.modified.musicdb");
+    let fresh_s = fresh_json.to_str().unwrap();
+    let mod_s = fresh_mod_json.to_str().unwrap();
+    let fresh_mod_db_s = fresh_mod_db.to_str().unwrap();
+    run_musicdb(&["dump-raw", fresh_db.to_str().unwrap(), "-o", fresh_s]);
+    run_checked_output(
+        "uv",
+        &[
+            "run",
+            script_s,
+            "--id",
+            "0x0123456789ABCDEF",
+            "-i",
+            fresh_s,
+            "-o",
+            mod_s,
+        ],
+    );
+    run_musicdb(&["ingest-raw", "-i", mod_s, "--encrypt", "-o", fresh_mod_db_s]);
+    let fresh_parsed = musicdb::RawLibraryFile::open(&fresh_mod_db).unwrap();
+    assert_pid_mirrors(&fresh_parsed, 0x0123_4567_89AB_CDEF, 0);
+
+    // Guardrails: refuse to clobber, require -i/--stdin & -o/--stdout, reject id=0 & enriched JSON
+    let mut enriched: Value =
+        serde_json::from_str(&std::fs::read_to_string(&fresh_json).unwrap()).unwrap();
+    enriched["sections"][0]["header"]["section_kind"] = serde_json::json!("0x03 InnerHfma [3]");
+    let enriched_path = dir.path().join("enriched.json");
+    std::fs::write(&enriched_path, serde_json::to_vec(&enriched).unwrap()).unwrap();
+
+    let enr_s = enriched_path.to_str().unwrap();
+    for bad_args in [
+        vec![
+            "run",
+            script_s,
+            "--id",
+            "FEDCBA9876543210",
+            "-i",
+            fresh_s,
+            "-o",
+            mod_s,
+        ],
+        vec!["run", script_s, "--id", "FEDCBA9876543210", "-i", fresh_s],
+        vec!["run", script_s, "--id", "FEDCBA9876543210", "--stdout"],
+        vec!["run", script_s, "--id", "0", "-i", fresh_s, "--stdout"],
+        vec!["run", script_s, "--id", "NOTHEX", "-i", fresh_s, "--stdout"],
+        vec![
+            "run",
+            script_s,
+            "--id",
+            "FEDCBA9876543210",
+            "-i",
+            enr_s,
+            "--stdout",
+        ],
+    ] {
+        let res = Command::new("uv").args(&bad_args).output().expect("run uv guardrail");
+        assert!(!res.status.success(), "expected failure for uv {bad_args:?}");
     }
 }

@@ -6,20 +6,22 @@
 
 Generic, data-driven walker: every field name and lookup table comes from
 `--symbols`, and every untouched field (`raw_bytes`, `raw_string_bytes`,
-`unk_*`, etc.) passes through unchanged. Writes to stdout by default or to a
-separate `-o/--output` path (refuses to overwrite the input file).
+`unk_*`, etc.) passes through unchanged. Requires explicit `-i/--input` or
+`--stdin` and explicit `-o/--output` or `--stdout`, and refuses to overwrite
+any existing output file.
 
 Usage:
+  # Piped:
   musicdb dump-raw Library.musicdb \
-    | uv run docs/enrich-raw.py --symbols <(musicdb dump-raw --symbols)
+    | uv run docs/enrich-raw.py --symbols <(musicdb dump-raw --symbols) --stdin --stdout
 
-  # File to stdout or a new output file (never overwrites input):
-  uv run docs/enrich-raw.py --symbols symbols.json raw.json -o raw_enriched.json
+  # Standalone files (refuses to clobber existing output):
+  uv run docs/enrich-raw.py --symbols symbols.json -i raw.json -o raw_enriched.json
 
-  # Without a repo checkout (script embedded in the binary):
-  musicdb dump-raw --python-enrichment-script -o enrich-raw.py
+  # Without a repo checkout (script embedded in the binary via `musicdb docs`):
+  musicdb docs enrich-raw.py -o enrich-raw.py
   musicdb dump-raw Library.musicdb \
-    | uv run enrich-raw.py --symbols <(musicdb dump-raw --symbols)
+    | uv run enrich-raw.py --symbols <(musicdb dump-raw --symbols) --stdin --stdout
 """
 
 from __future__ import annotations
@@ -122,18 +124,32 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "--symbols-json",
         help="Inline JSON string emitted by `musicdb dump-raw --symbols`",
     )
-    parser.add_argument(
-        "input",
-        nargs="?",
+    in_group = parser.add_mutually_exclusive_group(required=True)
+    in_group.add_argument(
+        "-i",
+        "--input",
         type=Path,
-        help="Path to `musicdb dump-raw` JSON (reads stdin if omitted)",
+        help="Path to `musicdb dump-raw` JSON file",
     )
-    parser.add_argument(
+    in_group.add_argument(
+        "--stdin",
+        action="store_true",
+        help="Read `musicdb dump-raw` JSON from stdin (for pipes)",
+    )
+
+    out_group = parser.add_mutually_exclusive_group(required=True)
+    out_group.add_argument(
         "-o",
         "--output",
         type=Path,
-        help="Write enriched JSON to a separate file instead of stdout (never overwrites input)",
+        help="Write enriched JSON to a new file (refuses to overwrite existing files)",
     )
+    out_group.add_argument(
+        "--stdout",
+        action="store_true",
+        help="Write enriched JSON to stdout (for pipes)",
+    )
+
     parser.add_argument(
         "--compact",
         action="store_true",
@@ -144,13 +160,12 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(sys.argv[1:] if argv is None else argv)
-    if args.input is not None and args.output is not None:
-        if args.input.resolve() == args.output.resolve():
-            print(
-                "error: refusing to overwrite input file in place; pick a different --output path",
-                file=sys.stderr,
-            )
-            return 2
+    if args.output is not None and (args.output.exists() or args.output.is_symlink()):
+        print(
+            f"error: refusing to overwrite existing path: {args.output}",
+            file=sys.stderr,
+        )
+        return 2
 
     if args.symbols is not None:
         sym = json.loads(args.symbols.read_text(encoding="utf-8"))
@@ -169,7 +184,15 @@ def main(argv: list[str] | None = None) -> int:
         rendered = json.dumps(enriched, indent=2, ensure_ascii=False)
 
     if args.output is not None:
-        args.output.write_text(rendered + "\n", encoding="utf-8")
+        try:
+            with args.output.open("x", encoding="utf-8") as fh:
+                fh.write(rendered + "\n")
+        except FileExistsError:
+            print(
+                f"error: refusing to overwrite existing path: {args.output}",
+                file=sys.stderr,
+            )
+            return 2
     else:
         sys.stdout.write(rendered + "\n")
     return 0

@@ -497,8 +497,8 @@ fn test_representative_corpus_dump_raw_enrichment_scripts() {
     let py_s = py_file.to_str().unwrap();
 
     run_corpus_cmd_stdout(bin, &["dump-raw", "--symbols", "-o", sym_s]);
-    run_corpus_cmd_stdout(bin, &["dump-raw", "--jq-enrichment-script", "-o", jq_s]);
-    run_corpus_cmd_stdout(bin, &["dump-raw", "--python-enrichment-script", "-o", py_s]);
+    run_corpus_cmd_stdout(bin, &["docs", "enrich-raw.jq", "-o", jq_s]);
+    run_corpus_cmd_stdout(bin, &["docs", "enrich-raw.py", "-o", py_s]);
     run_corpus_cmd_stdout(bin, &["dump-raw", path.to_str().unwrap(), "--compact", "-o", raw_s]);
 
     let sym_val: serde_json::Value =
@@ -516,9 +516,52 @@ fn test_representative_corpus_dump_raw_enrichment_scripts() {
     let jq_val: serde_json::Value = serde_json::from_slice(&jq_stdout).unwrap();
     assert_corpus_raw_preserved(&raw_val, &jq_val, &rule_fields, "$");
 
-    let py_stdout = run_corpus_cmd_stdout("uv", &["run", py_s, "--symbols", sym_s, raw_s]);
+    let py_stdout =
+        run_corpus_cmd_stdout("uv", &["run", py_s, "--symbols", sym_s, "-i", raw_s, "--stdout"]);
     let py_val: serde_json::Value = serde_json::from_slice(&py_stdout).unwrap();
     assert_corpus_raw_preserved(&raw_val, &py_val, &rule_fields, "$");
     assert_eq!(py_val, jq_val, "jq and python corpus outputs diverged");
     assert_eq!(py_stdout, jq_stdout, "jq and python corpus key order/formatting diverged");
+
+    // Verify `dump-raw` -> `ingest-raw` reproduces exact decrypted raw bytes and valid encrypted .musicdb
+    let ingested_raw = dir.path().join("ingested.bin");
+    run_corpus_cmd_stdout(
+        bin,
+        &[
+            "ingest-raw",
+            "-i",
+            raw_s,
+            "-o",
+            ingested_raw.to_str().unwrap(),
+        ],
+    );
+    let orig_raw = musicdb::load_raw_musicdb(&path).expect("load_raw_musicdb");
+    assert_eq!(
+        std::fs::read(&ingested_raw).unwrap(),
+        orig_raw,
+        "ingest-raw raw bytes diverged from original decrypted bytes"
+    );
+
+    let ingested_enc = dir.path().join("ingested.musicdb");
+    run_corpus_cmd_stdout(
+        bin,
+        &[
+            "ingest-raw",
+            "-i",
+            raw_s,
+            "--encrypt",
+            "-o",
+            ingested_enc.to_str().unwrap(),
+        ],
+    );
+    let decrypted_enc =
+        musicdb::load_raw_musicdb(&ingested_enc).expect("decrypt ingested .musicdb");
+    let header_size =
+        usize::try_from(musicdb::RawLibraryFile::open(&path).unwrap().outer_header.header_size)
+            .unwrap();
+    assert_eq!(
+        decrypted_enc[header_size..],
+        orig_raw[header_size..],
+        "ingest-raw --encrypt inner sections diverged from original"
+    );
 }
