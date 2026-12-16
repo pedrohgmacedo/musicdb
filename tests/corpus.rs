@@ -497,8 +497,8 @@ fn test_representative_corpus_dump_raw_enrichment_scripts() {
     let py_s = py_file.to_str().unwrap();
 
     run_corpus_cmd_stdout(bin, &["dump-raw", "--symbols", "-o", sym_s]);
-    run_corpus_cmd_stdout(bin, &["docs", "enrich-raw.jq", "-o", jq_s]);
-    run_corpus_cmd_stdout(bin, &["docs", "enrich-raw.py", "-o", py_s]);
+    run_corpus_cmd_stdout(bin, &["scripts", "enrich-raw.jq", "-o", jq_s]);
+    run_corpus_cmd_stdout(bin, &["scripts", "enrich-raw.py", "-o", py_s]);
     run_corpus_cmd_stdout(bin, &["dump-raw", path.to_str().unwrap(), "--compact", "-o", raw_s]);
 
     let sym_val: serde_json::Value =

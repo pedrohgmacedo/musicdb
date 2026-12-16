@@ -30,7 +30,7 @@ use musicdb::{
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Subcommand)]
-enum EmbeddedDoc {
+enum EmbeddedScript {
     /// jq script that annotates `dump-raw` JSON using `--symbols`
     #[command(name = "enrich-raw.jq")]
     EnrichRawJq,
@@ -45,7 +45,7 @@ enum EmbeddedDoc {
     SqliteSchemaSql,
 }
 
-impl EmbeddedDoc {
+impl EmbeddedScript {
     const ALL: &[Self] = &[
         Self::EnrichRawJq,
         Self::EnrichRawPy,
@@ -77,10 +77,10 @@ impl EmbeddedDoc {
 
     const fn contents(self) -> &'static str {
         match self {
-            Self::EnrichRawJq => include_str!("../docs/enrich-raw.jq"),
-            Self::EnrichRawPy => include_str!("../docs/enrich-raw.py"),
-            Self::ModifyPersistentIdPy => include_str!("../docs/modify-persistent-id.py"),
-            Self::SqliteSchemaSql => include_str!("../docs/sqlite-schema.sql"),
+            Self::EnrichRawJq => include_str!("../scripts/enrich-raw.jq"),
+            Self::EnrichRawPy => include_str!("../scripts/enrich-raw.py"),
+            Self::ModifyPersistentIdPy => include_str!("../scripts/modify-persistent-id.py"),
+            Self::SqliteSchemaSql => include_str!("../scripts/sqlite-schema.sql"),
         }
     }
 }
@@ -256,12 +256,12 @@ enum Commands {
     /// [EXPERIMENTAL] Rebuild raw binary bytes (or an encrypted .musicdb with --encrypt) from unmodified `dump-raw` JSON
     IngestRaw(IngestRawArgs),
 
-    /// List or extract embedded documentation files and helper scripts from `docs/`
-    #[command(disable_help_subcommand = true)]
-    Docs {
+    /// List or extract embedded helper scripts and SQL schema files from `scripts/`
+    #[command(visible_alias = "docs", disable_help_subcommand = true)]
+    Scripts {
         /// Embedded filename to print to stdout or extract with `-o` (omit to list available files)
         #[command(subcommand)]
-        filename: Option<EmbeddedDoc>,
+        filename: Option<EmbeddedScript>,
         /// Write the embedded file to disk instead of stdout (refuses to overwrite existing files)
         #[arg(short, long, global = true)]
         output: Option<PathBuf>,
@@ -592,7 +592,7 @@ fn dispatch_command(command: Commands) -> Result<()> {
             let (input, output, encrypt, no_validate) = args.into_parts()?;
             run_ingest_raw(&input, &output, encrypt, no_validate)
         }
-        Commands::Docs { filename, output } => run_docs(filename, output.as_deref()),
+        Commands::Scripts { filename, output } => run_scripts(filename, output.as_deref()),
         Commands::QueryPlaylist { input, query, json } => {
             run_query_playlist(&input, query.as_deref(), json)
         }
@@ -1242,27 +1242,29 @@ fn run_ingest_raw(
     Ok(())
 }
 
-fn run_docs(filename: Option<EmbeddedDoc>, output: Option<&Path>) -> Result<()> {
-    let Some(doc) = filename else {
+fn run_scripts(filename: Option<EmbeddedScript>, output: Option<&Path>) -> Result<()> {
+    let Some(script) = filename else {
         if output.is_some() {
-            bail!("`-o/--output` requires an embedded filename (run `musicdb docs` to list files)");
+            bail!(
+                "`-o/--output` requires an embedded filename (run `musicdb scripts` to list files)"
+            );
         }
-        println!("Embedded docs files (prints to stdout by default, or pass `-o <FILE>`):");
-        for doc in EmbeddedDoc::ALL {
-            println!("  {:<26} {}", doc.name(), doc.description());
+        println!("Embedded scripts (prints to stdout by default, or pass `-o <FILE>`):");
+        for script in EmbeddedScript::ALL {
+            println!("  {:<26} {}", script.name(), script.description());
         }
         return Ok(());
     };
     if let Some(out_path) = output {
-        write_file_atomic_no_clobber(out_path, doc.contents().as_bytes())?;
+        write_file_atomic_no_clobber(out_path, script.contents().as_bytes())?;
         println!(
             "Wrote {} ({} bytes) to {}",
-            doc.name(),
-            doc.contents().len(),
+            script.name(),
+            script.contents().len(),
             out_path.display()
         );
     } else {
-        print!("{}", doc.contents());
+        print!("{}", script.contents());
     }
     Ok(())
 }
@@ -1792,13 +1794,13 @@ mod tests {
     }
 
     #[test]
-    fn embedded_docs_cover_every_file_in_docs_dir() {
-        let docs_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs");
-        let mut disk_files: Vec<String> = fs::read_dir(&docs_dir)
-            .expect("read docs/")
+    fn embedded_scripts_cover_every_file_in_scripts_dir() {
+        let scripts_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts");
+        let mut disk_files: Vec<String> = fs::read_dir(&scripts_dir)
+            .expect("read scripts/")
             .map(|entry| {
                 entry
-                    .expect("docs entry")
+                    .expect("scripts entry")
                     .file_name()
                     .into_string()
                     .expect("utf-8 filename")
@@ -1807,21 +1809,23 @@ mod tests {
         disk_files.sort();
 
         let mut embedded: Vec<String> =
-            EmbeddedDoc::ALL.iter().map(|d| d.name().to_owned()).collect();
+            EmbeddedScript::ALL.iter().map(|s| s.name().to_owned()).collect();
         embedded.sort();
         assert_eq!(
             embedded, disk_files,
-            "EmbeddedDoc::ALL in src/main.rs must match every file in docs/ 1:1"
+            "EmbeddedScript::ALL in src/main.rs must match every file in scripts/ 1:1"
         );
 
         let cli_cmd = Cli::command();
-        let docs_cmd = cli_cmd.find_subcommand("docs").expect("docs subcommand");
-        let mut clap_subcommands: Vec<String> =
-            docs_cmd.get_subcommands().map(|c| c.get_name().to_owned()).collect();
+        let scripts_cmd = cli_cmd.find_subcommand("scripts").expect("scripts subcommand");
+        let mut clap_subcommands: Vec<String> = scripts_cmd
+            .get_subcommands()
+            .map(|c| c.get_name().to_owned())
+            .collect();
         clap_subcommands.sort();
         assert_eq!(
             clap_subcommands, embedded,
-            "clap `docs` subcommands must match EmbeddedDoc::ALL 1:1"
+            "clap `scripts` subcommands must match EmbeddedScript::ALL 1:1"
         );
     }
 
@@ -1840,7 +1844,7 @@ mod tests {
     }
 
     #[test]
-    fn cli_ingest_encrypt_decrypt_dump_raw_and_docs_flag_validation() {
+    fn cli_ingest_encrypt_decrypt_dump_raw_and_scripts_flag_validation() {
         // Valid forms
         assert!(
             Cli::try_parse_from(["musicdb", "decrypt", "-i", "in.musicdb", "-o", "out.bin"])
@@ -1875,6 +1879,12 @@ mod tests {
             .is_ok()
         );
         assert!(Cli::try_parse_from(["musicdb", "dump-raw", "in.musicdb", "--stdout"]).is_ok());
+        assert!(Cli::try_parse_from(["musicdb", "scripts"]).is_ok());
+        assert!(Cli::try_parse_from(["musicdb", "scripts", "enrich-raw.jq"]).is_ok());
+        assert!(
+            Cli::try_parse_from(["musicdb", "scripts", "enrich-raw.py", "-o", "out.py"]).is_ok()
+        );
+        // `docs` alias
         assert!(Cli::try_parse_from(["musicdb", "docs"]).is_ok());
         assert!(Cli::try_parse_from(["musicdb", "docs", "enrich-raw.jq"]).is_ok());
         assert!(Cli::try_parse_from(["musicdb", "docs", "enrich-raw.py", "-o", "out.py"]).is_ok());
@@ -1893,8 +1903,9 @@ mod tests {
                 "dump-raw both -o and --stdout",
                 &["dump-raw", "in.musicdb", "-o", "out.json", "--stdout"],
             ),
-            ("docs unknown filename", &["docs", "nope.txt"]),
-            ("docs removed --stdout flag", &["docs", "enrich-raw.jq", "--stdout"]),
+            ("scripts unknown filename", &["scripts", "nope.txt"]),
+            ("scripts removed --stdout flag", &["scripts", "enrich-raw.jq", "--stdout"]),
+            ("docs alias unknown filename", &["docs", "nope.txt"]),
         ];
         for (desc, args) in invalid {
             let mut argv = vec!["musicdb"];
@@ -1902,8 +1913,8 @@ mod tests {
             assert!(Cli::try_parse_from(argv).is_err(), "{desc} must be rejected by clap");
         }
         assert!(
-            run_docs(None, Some(Path::new("out.py"))).is_err(),
-            "docs -o without filename must be rejected"
+            run_scripts(None, Some(Path::new("out.py"))).is_err(),
+            "scripts -o without filename must be rejected"
         );
     }
 }

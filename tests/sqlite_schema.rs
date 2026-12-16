@@ -203,7 +203,7 @@ fn assert_row_matches_ddl<R: Serialize>(conn: &Connection, table: &str, row: &R)
         .collect();
     assert_eq!(
         ddl_cols, rust_cols,
-        "column name/order mismatch between docs/sqlite-schema.sql and `{table}` row struct"
+        "column name/order mismatch between scripts/sqlite-schema.sql and `{table}` row struct"
     );
 
     let json_val = serde_json::to_value(row)
@@ -268,10 +268,10 @@ fn assert_structural_invariants(
 
 #[test]
 fn sqlite_schema_ddl_matches_row_structs_and_invariants() {
-    let schema_sql = include_str!("../docs/sqlite-schema.sql");
+    let schema_sql = include_str!("../scripts/sqlite-schema.sql");
     assert!(
         schema_sql.contains("\n-- Indexes"),
-        "docs/sqlite-schema.sql must contain the `\\n-- Indexes` split marker"
+        "scripts/sqlite-schema.sql must contain the `\\n-- Indexes` split marker"
     );
     assert_eq!(
         DistinguishedPlaylistKind::HiddenCloudPlaylistOnlyTracks.raw(),

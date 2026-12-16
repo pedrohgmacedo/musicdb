@@ -13,13 +13,13 @@ any existing output file.
 Usage:
   # Piped:
   musicdb dump-raw Library.musicdb \
-    | uv run docs/enrich-raw.py --symbols <(musicdb dump-raw --symbols) --stdin --stdout
+    | uv run scripts/enrich-raw.py --symbols <(musicdb dump-raw --symbols) --stdin --stdout
 
   # Standalone files (refuses to clobber existing output):
-  uv run docs/enrich-raw.py --symbols symbols.json -i raw.json -o raw_enriched.json
+  uv run scripts/enrich-raw.py --symbols symbols.json -i raw.json -o raw_enriched.json
 
-  # Without a repo checkout (script embedded in the binary via `musicdb docs`):
-  musicdb docs enrich-raw.py -o enrich-raw.py
+  # Without a repo checkout (script embedded in the binary via `musicdb scripts`):
+  musicdb scripts enrich-raw.py -o enrich-raw.py
   musicdb dump-raw Library.musicdb \
     | uv run enrich-raw.py --symbols <(musicdb dump-raw --symbols) --stdin --stdout
 """

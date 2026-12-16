@@ -68,7 +68,7 @@ pub(crate) fn write_file_atomic(target: &Path, bytes: &[u8], default_name: &str)
     Ok(())
 }
 
-/// Complete relational export of a [`Library`], mirroring `docs/sqlite-schema.sql` 1:1.
+/// Complete relational export of a [`Library`], mirroring `scripts/sqlite-schema.sql` 1:1.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct LibraryExport<'a> {

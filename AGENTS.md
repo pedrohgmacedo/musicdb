@@ -133,7 +133,7 @@ Run **all four** gates (1–4) once when `git log -1` before your work is a bare
 - Keep format registries flat, declarative, and single-sourced (`define_boma_subtypes!`, `define_unknown_sections!`, smart-playlist tables — no macro control flow) or parity-tested; dispatch on typed owner/subtype enums, not raw hex literals or `_ => {}`.
 - Where `#[non_exhaustive]` forces a `_ =>` arm in CLI/binary code, never lump a real variant into `_ =>`; fail loudly (`unreachable!`/`debug_assert!`) or guard with a parity test over `::ALL`.
 - Atomic file writes: write to sibling `.{name}.{pid}.{seq}.tmp`, finish encoders explicitly (`GzEncoder::finish()`), then `rename`.
-- **Unified export & SQLite schema parity:** keep `src/export.rs` rows flat (no `#[serde(flatten)]`, exhaustive Layer 2 destructuring) with paired wire enums (`<name>_raw` + `<name>`). `docs/sqlite-schema.sql` is the canonical DDL executed by `src/sqlite.rs` and parity-checked by `tests/sqlite_schema.rs`; bump `EXPORT_SCHEMA_VERSION` and `PRAGMA user_version` together on breaking changes.
+- **Unified export & SQLite schema parity:** keep `src/export.rs` rows flat (no `#[serde(flatten)]`, exhaustive Layer 2 destructuring) with paired wire enums (`<name>_raw` + `<name>`). `scripts/sqlite-schema.sql` is the canonical DDL executed by `src/sqlite.rs` and parity-checked by `tests/sqlite_schema.rs`; bump `EXPORT_SCHEMA_VERSION` and `PRAGMA user_version` together on breaking changes.
 
 ## CLI & reverse-engineering tools (`src/main.rs` and CLI-only modules)
 

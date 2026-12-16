@@ -1,6 +1,6 @@
 //! Normalized SQLite database exporter (`Library::export_sqlite`).
 //!
-//! Executes the canonical hand-written DDL in `docs/sqlite-schema.sql` directly and populates
+//! Executes the canonical hand-written DDL in `scripts/sqlite-schema.sql` directly and populates
 //! every table from [`crate::export::LibraryExport`] via `serde_rusqlite::to_params_named`.
 
 use std::fs;
@@ -13,7 +13,7 @@ use crate::error::{MusicDbError, Result};
 use crate::export::temp_sibling_path;
 use crate::model::Library;
 
-const SCHEMA_SQL: &str = include_str!("../docs/sqlite-schema.sql");
+const SCHEMA_SQL: &str = include_str!("../scripts/sqlite-schema.sql");
 const INDEXES_MARKER: &str = "\n-- Indexes";
 
 fn split_schema_sql() -> (&'static str, &'static str) {
@@ -60,7 +60,7 @@ fn insert_rows<R: Serialize>(tx: &Transaction<'_>, table: &str, rows: &[R]) -> R
 impl Library {
     /// Exports the entire [`Library`] domain model into a normalized, indexed SQLite database file at `path`.
     ///
-    /// Executes the canonical DDL in `docs/sqlite-schema.sql` (`PRAGMA user_version = 4`,
+    /// Executes the canonical DDL in `scripts/sqlite-schema.sql` (`PRAGMA user_version = 4`,
     /// [`crate::EXPORT_SCHEMA_VERSION`]) and inserts every table from [`Self::to_export`], keeping
     /// the SQLite and JSON exports 1:1.
     ///

@@ -14,7 +14,7 @@ categories = [
   "command-line-utilities",
 ]
 repository = "https://github.com/pedrohgmacedo/musicdb"
-include = ["src/**/*", "examples/**/*", "docs/sqlite-schema.sql", "docs/enrich-raw.jq", "docs/enrich-raw.py", "docs/modify-persistent-id.py", "Cargo.toml", "LICENSE", "NOTICE", "README.md"]
+include = ["src/**/*", "examples/**/*", "scripts/sqlite-schema.sql", "scripts/enrich-raw.jq", "scripts/enrich-raw.py", "scripts/modify-persistent-id.py", "Cargo.toml", "LICENSE", "NOTICE", "README.md"]
 
 [package.metadata.docs.rs]
 all-features = true

@@ -22,11 +22,11 @@ if modifying a `.musiclibrary` bundle.
 
 Usage:
   # Standalone files (refuses to clobber existing output):
-  uv run docs/modify-persistent-id.py --id 0123456789ABCDEF -i raw.json -o modified.json
+  uv run scripts/modify-persistent-id.py --id 0123456789ABCDEF -i raw.json -o modified.json
 
   # Piped with `musicdb dump-raw` and `musicdb ingest-raw`:
   musicdb dump-raw Library.musicdb \
-    | uv run docs/modify-persistent-id.py --id 0123456789ABCDEF --stdin --stdout \
+    | uv run scripts/modify-persistent-id.py --id 0123456789ABCDEF --stdin --stdout \
     | musicdb ingest-raw --stdin --encrypt -o Library.modified.musicdb
 """
 

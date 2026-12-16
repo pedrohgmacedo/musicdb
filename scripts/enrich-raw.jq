@@ -6,12 +6,12 @@
 #
 # Usage:
 #   musicdb dump-raw Library.musicdb \
-#     | jq --argjson sym "$(musicdb dump-raw --symbols)" -f docs/enrich-raw.jq
+#     | jq --argjson sym "$(musicdb dump-raw --symbols)" -f scripts/enrich-raw.jq
 #
-#   # Or without a repo checkout (script embedded in the binary via `musicdb docs`):
+#   # Or without a repo checkout (script embedded in the binary via `musicdb scripts`):
 #   musicdb dump-raw Library.musicdb \
 #     | jq --argjson sym "$(musicdb dump-raw --symbols)" \
-#          "$(musicdb docs enrich-raw.jq)"
+#          "$(musicdb scripts enrich-raw.jq)"
 #
 #   # Also accepts --slurpfile sym symbols.json (or <(musicdb dump-raw --symbols)).
 

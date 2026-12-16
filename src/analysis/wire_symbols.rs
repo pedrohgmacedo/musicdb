@@ -2,7 +2,7 @@
 //!
 //! All lookup tables are derived directly from the crate's typed enums and `bitflags!`
 //! definitions, paired with a flat declarative `field_rules` table so generic external
-//! enrichers (`docs/enrich-raw.jq` and `docs/enrich-raw.py`) require zero hardcoded
+//! enrichers (`scripts/enrich-raw.jq` and `scripts/enrich-raw.py`) require zero hardcoded
 //! `musicdb` struct or field names.
 
 use std::collections::BTreeMap;

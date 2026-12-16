@@ -565,14 +565,14 @@ fn run_enrichment_smoke_checks(
 
     let jq_script_file = dir.join("enrich-raw.jq");
     run_musicdb(&[
-        "docs",
+        "scripts",
         "enrich-raw.jq",
         "-o",
         jq_script_file.to_str().unwrap(),
     ]);
     let py_script_file = dir.join("enrich-raw.py");
     run_musicdb(&[
-        "docs",
+        "scripts",
         "enrich-raw.py",
         "-o",
         py_script_file.to_str().unwrap(),
@@ -728,11 +728,17 @@ fn cli_dump_raw_symbols_and_enrichment_scripts_end_to_end() {
         sym_val
     );
 
-    // Verify embedded scripts match checked-in docs/ files byte-for-byte via `musicdb docs`
-    let jq_out = run_musicdb(&["docs", "enrich-raw.jq"]);
-    assert_eq!(String::from_utf8(jq_out.stdout).unwrap(), include_str!("../docs/enrich-raw.jq"));
-    let py_out = run_musicdb(&["docs", "enrich-raw.py"]);
-    assert_eq!(String::from_utf8(py_out.stdout).unwrap(), include_str!("../docs/enrich-raw.py"));
+    // Verify embedded scripts match checked-in scripts/ files byte-for-byte via `musicdb scripts`
+    let jq_out = run_musicdb(&["scripts", "enrich-raw.jq"]);
+    assert_eq!(
+        String::from_utf8(jq_out.stdout).unwrap(),
+        include_str!("../scripts/enrich-raw.jq")
+    );
+    let py_out = run_musicdb(&["scripts", "enrich-raw.py"]);
+    assert_eq!(
+        String::from_utf8(py_out.stdout).unwrap(),
+        include_str!("../scripts/enrich-raw.py")
+    );
 
     let raw_file = dir.path().join("rush_raw.json");
     run_musicdb(&[
@@ -1065,10 +1071,10 @@ fn build_rush_musicdb_with_pid_mirrors(include_secondary: bool) -> Vec<u8> {
 }
 
 #[test]
-fn cli_docs_subcommand_lists_extracts_and_refuses_clobber() {
+fn cli_scripts_subcommand_lists_extracts_aliases_and_refuses_clobber() {
     let dir = tempfile::tempdir().unwrap();
 
-    let list_out = run_musicdb(&["docs"]);
+    let list_out = run_musicdb(&["scripts"]);
     let list_text = String::from_utf8(list_out.stdout).unwrap();
     for expected in [
         "enrich-raw.jq",
@@ -1076,53 +1082,63 @@ fn cli_docs_subcommand_lists_extracts_and_refuses_clobber() {
         "modify-persistent-id.py",
         "sqlite-schema.sql",
     ] {
-        assert!(list_text.contains(expected), "docs list missing {expected}: {list_text}");
+        assert!(list_text.contains(expected), "scripts list missing {expected}: {list_text}");
     }
 
-    let expected_docs: &[(&str, &str)] = &[
-        ("enrich-raw.jq", include_str!("../docs/enrich-raw.jq")),
-        ("enrich-raw.py", include_str!("../docs/enrich-raw.py")),
-        ("modify-persistent-id.py", include_str!("../docs/modify-persistent-id.py")),
-        ("sqlite-schema.sql", include_str!("../docs/sqlite-schema.sql")),
+    // `docs` alias matches `scripts`
+    let alias_list = run_musicdb(&["docs"]);
+    assert_eq!(String::from_utf8(alias_list.stdout).unwrap(), list_text);
+
+    let expected_scripts: &[(&str, &str)] = &[
+        ("enrich-raw.jq", include_str!("../scripts/enrich-raw.jq")),
+        ("enrich-raw.py", include_str!("../scripts/enrich-raw.py")),
+        ("modify-persistent-id.py", include_str!("../scripts/modify-persistent-id.py")),
+        ("sqlite-schema.sql", include_str!("../scripts/sqlite-schema.sql")),
     ];
-    for (name, contents) in expected_docs {
-        let out = run_musicdb(&["docs", name]);
+    for (name, contents) in expected_scripts {
+        let out = run_musicdb(&["scripts", name]);
         assert_eq!(String::from_utf8(out.stdout).unwrap(), *contents, "stdout mismatch for {name}");
     }
 
+    let alias_out = run_musicdb(&["docs", "sqlite-schema.sql"]);
+    assert_eq!(
+        String::from_utf8(alias_out.stdout).unwrap(),
+        include_str!("../scripts/sqlite-schema.sql")
+    );
+
     let extracted = dir.path().join("sqlite-schema.sql");
     run_musicdb(&[
-        "docs",
+        "scripts",
         "sqlite-schema.sql",
         "-o",
         extracted.to_str().unwrap(),
     ]);
     assert_eq!(
         std::fs::read_to_string(&extracted).unwrap(),
-        include_str!("../docs/sqlite-schema.sql")
+        include_str!("../scripts/sqlite-schema.sql")
     );
 
     // Refuses to clobber existing output
     let clobber = run_musicdb_raw(&[
-        "docs",
+        "scripts",
         "sqlite-schema.sql",
         "-o",
         extracted.to_str().unwrap(),
     ]);
-    assert!(!clobber.status.success(), "docs -o must refuse to overwrite existing file");
+    assert!(!clobber.status.success(), "scripts -o must refuse to overwrite existing file");
 
-    // Unknown doc fails cleanly
-    let unknown = run_musicdb_raw(&["docs", "nope.txt"]);
-    assert!(!unknown.status.success(), "unknown doc must fail");
+    // Unknown script fails cleanly
+    let unknown = run_musicdb_raw(&["scripts", "nope.txt"]);
+    assert!(!unknown.status.success(), "unknown script must fail");
 
-    // Generated shell completions advertise every embedded doc filename for tab-completion
+    // Generated shell completions advertise every embedded script filename for tab-completion
     for shell in ["bash", "zsh", "fish", "powershell"] {
         let comp = run_musicdb(&["completions", shell]);
         let script = String::from_utf8(comp.stdout).unwrap();
-        for (name, _) in expected_docs {
+        for (name, _) in expected_scripts {
             assert!(
                 script.contains(name),
-                "`musicdb completions {shell}` missing embedded doc {name:?}"
+                "`musicdb completions {shell}` missing embedded script {name:?}"
             );
         }
     }
@@ -1343,7 +1359,7 @@ fn cli_modify_persistent_id_migrated_pipe_end_to_end() {
     let dir = tempfile::tempdir().unwrap();
     let script_path = dir.path().join("modify-persistent-id.py");
     run_musicdb(&[
-        "docs",
+        "scripts",
         "modify-persistent-id.py",
         "-o",
         script_path.to_str().unwrap(),
@@ -1413,7 +1429,7 @@ fn cli_modify_persistent_id_fresh_file_and_guardrails() {
     let dir = tempfile::tempdir().unwrap();
     let script_path = dir.path().join("modify-persistent-id.py");
     run_musicdb(&[
-        "docs",
+        "scripts",
         "modify-persistent-id.py",
         "-o",
         script_path.to_str().unwrap(),

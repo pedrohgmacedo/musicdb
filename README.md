@@ -148,24 +148,24 @@ musicdb encrypt -i raw_library.bin -o Library.rebuilt.musicdb
 # Dump the lossless Layer-1 binary AST (RawLibraryFile) as JSON for format research (unstable schema)
 musicdb dump-raw "path/to/Apple Music Library.musiclibrary" -o raw_ast.json
 
-# List or print/extract embedded docs/ files (`sqlite-schema.sql`, `enrich-raw.jq`, `enrich-raw.py`, `modify-persistent-id.py`)
-musicdb docs
-musicdb docs sqlite-schema.sql
-musicdb docs enrich-raw.py -o enrich-raw.py
+# List or print/extract embedded scripts/ files (`sqlite-schema.sql`, `enrich-raw.jq`, `enrich-raw.py`, `modify-persistent-id.py`; alias: `docs`)
+musicdb scripts
+musicdb scripts sqlite-schema.sql
+musicdb scripts enrich-raw.py -o enrich-raw.py
 
 # Annotate raw AST JSON with known boma subtypes, section kinds, enums, and bitflags (non-destructive)
 # Using jq:
 musicdb dump-raw "path/to/Apple Music Library.musiclibrary" \
-  | jq --argjson sym "$(musicdb dump-raw --symbols)" "$(musicdb docs enrich-raw.jq)"
+  | jq --argjson sym "$(musicdb dump-raw --symbols)" "$(musicdb scripts enrich-raw.jq)"
 
 # Same non-destructive enrichment using Python via uv:
 musicdb dump-raw "path/to/Apple Music Library.musiclibrary" \
-  | uv run docs/enrich-raw.py --symbols <(musicdb dump-raw --symbols) --stdin --stdout
+  | uv run scripts/enrich-raw.py --symbols <(musicdb dump-raw --symbols) --stdin --stdout
 
 # [EXPERIMENTAL] Rebuild raw binary (or encrypted .musicdb with --encrypt) from unmodified dump-raw JSON
 # Example: rewrite the Library Persistent ID across all mirrors (work on a backup; update Library Preferences.musicdb too)
 musicdb dump-raw path/to/Library.musicdb \
-  | uv run docs/modify-persistent-id.py --id 0123456789ABCDEF --stdin --stdout \
+  | uv run scripts/modify-persistent-id.py --id 0123456789ABCDEF --stdin --stdout \
   | musicdb ingest-raw --stdin --encrypt -o Library.modified.musicdb
 
 # Package .musiclibrary metadata (without audio or artwork files) for format research
@@ -174,7 +174,7 @@ musicdb donate-library
 
 ## Export schema (SQLite & JSON)
 
-`Library::export_sqlite` (`musicdb export-sqlite`) and `Library::export_json` (`musicdb export-json`) share the same relational schema (`EXPORT_SCHEMA_VERSION = 4`, written to SQLite `PRAGMA user_version` and JSON `schema_version`), built from one set of row structs in `musicdb::export`. In JSON, `library_metadata` is a single object and every other table is an array of row objects; SQLite also adds indexes and convenience views (see `docs/sqlite-schema.sql` for the canonical DDL):
+`Library::export_sqlite` (`musicdb export-sqlite`) and `Library::export_json` (`musicdb export-json`) share the same relational schema (`EXPORT_SCHEMA_VERSION = 4`, written to SQLite `PRAGMA user_version` and JSON `schema_version`), built from one set of row structs in `musicdb::export`. In JSON, `library_metadata` is a single object and every other table is an array of row objects; SQLite also adds indexes and convenience views (see `scripts/sqlite-schema.sql` for the canonical DDL):
 
 | Table / View | Contents |
 | :--- | :--- |
