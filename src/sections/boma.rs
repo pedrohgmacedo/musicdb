@@ -141,9 +141,9 @@ pub enum BomaPayload {
     TrackPlaysSkips(TrackPlaysSkips),
     /// Subtype `0x0024`: Video resolution and codec info (84 bytes).
     VideoInfo(Box<VideoInfo>),
-    /// Subtype `0x00CE`: Playlist track reference (`ipfa`, 68 bytes in format <= 22).
+    /// Subtype `0x00CE`: Playlist track reference (`ipfa`, 68 bytes; used for all playlists in format <= 22 and for the Master Library playlist `####!####` in format >= 24.1).
     PlaylistItem(PlaylistTrackItem),
-    /// Subtype `0x00DA`: Compact playlist track reference (`IPfa`, 32 bytes in format >= 23).
+    /// Subtype `0x00DA`: Compact playlist track reference (`IPfa`, 32 bytes; used for all playlists in format 23.1 and for all non-master playlists in format >= 24.1).
     PlaylistItemCompact(CompactPlaylistTrackItem),
     /// Subtype `0x00CA`: Smart playlist options (112 bytes).
     SmartPlaylistOptions(Box<SmartPlaylistOptions>),
@@ -174,7 +174,7 @@ pub enum BomaPayload {
         raw_bytes: Vec<u8>,
     },
     /// Binary property list (`bplist00`) payload (e.g., `0x0135` album motion artwork metadata,
-    /// and format 23.x `0x0036`, `0x0038`, `0x00CD`, and `0x0192` cloud metadata plists).
+    /// and format >= 23.1 `0x0036`, `0x0038`, `0x00CD`, and `0x0192` cloud metadata plists).
     BinaryPlist {
         /// Exact raw binary plist bytes.
         #[cfg_attr(feature = "serde", serde(with = "crate::sections::serde_hex"))]
@@ -257,9 +257,9 @@ pub enum BomaPayloadKind {
     SmartPlaylistOptions,
     /// Smart playlist rule tree (`SLst`, big-endian magic-tagged container).
     SmartPlaylistRules,
-    /// Playlist track reference (`ipfa`, format <= 22 magic-tagged container).
+    /// Playlist track reference (`ipfa`, magic-tagged container; all playlists in format <= 22 and the Master Library playlist in format >= 24.1).
     PlaylistItem,
-    /// Compact playlist track reference (`IPfa`, format >= 23 magic-tagged container).
+    /// Compact playlist track reference (`IPfa`, magic-tagged container; all playlists in format 23.1 and non-master playlists in format >= 24.1).
     PlaylistItemCompact,
     /// Structured 16-byte-header string payload ([`BomaStringSection`]).
     StringSection,
@@ -495,9 +495,9 @@ define_boma_subtypes! {
         0x00CA => SmartPlaylistOptions (SmartOptions), "smart_playlist_options", SmartPlaylistOptions,
         /// Playlist cloud metadata and cover artwork recipe plist.
         0x00CD => PlistCoverArtworkRecipe (PlistCoverArtworkRecipe), "plist_cover_artwork_recipe", Plist,
-        /// Playlist track item (`ipfa`, format <= 22).
+        /// Playlist track item (`ipfa`, all playlists in format <= 22; Master Library playlist in format >= 24.1).
         0x00CE => PlaylistItemIpfa (ItemIpfa), "playlist_item_ipfa", PlaylistItem,
-        /// Compact playlist track item (`IPfa`, format >= 23).
+        /// Compact playlist track item (`IPfa`, all playlists in format 23.1; non-master playlists in format >= 24.1).
         0x00DA => PlaylistItemCompact (ItemCompact), "playlist_item_IPfa", PlaylistItemCompact,
     },
     Album(AlbumBoma) {

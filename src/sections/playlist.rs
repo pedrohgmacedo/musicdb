@@ -80,7 +80,7 @@ pub struct PlaylistItemHeader {
     pub total_size: u32,
     /// Offset 12: Number of `boma` subsections.
     pub boma_count: u32,
-    /// Offset 16: Number of tracks (`ipfa` items) in this playlist.
+    /// Offset 16: Number of tracks (`ipfa` / `IPfa` items) in this playlist.
     pub track_count: u32,
     /// Offset 20..22: Unknown 2 bytes.
     pub unk_20_22: Unknown<[u8; 2]>,
@@ -310,6 +310,10 @@ impl VisitUnknowns for PlaylistItem {
 }
 
 /// Payload of `boma` subtype `0x00CE` (`ipfa` Playlist Track Item, typically 68 bytes).
+///
+/// Used for every playlist in format <= 22, replaced across all playlists by [`CompactPlaylistTrackItem`]
+/// (`0x00DA` / `IPfa`) in format `23.1`, and reinstated specifically for the Master Library playlist
+/// (`####!####`, `is_master_playlist == 1`) in format `>= 24.1` while non-master playlists remain `IPfa`.
 #[binrw]
 #[brw(little, magic = b"ipfa")]
 #[non_exhaustive]
@@ -346,7 +350,10 @@ impl VisitUnknowns for PlaylistTrackItem {
     }
 }
 
-/// Payload of `boma` subtype `0x00DA` (`IPfa` Compact Playlist Track Item introduced in format 23.1, typically 32 bytes).
+/// Payload of `boma` subtype `0x00DA` (`IPfa` Compact Playlist Track Item introduced in format `23.1`, typically 32 bytes).
+///
+/// Used for every playlist in format `23.1` and for all non-master playlists in format `>= 24.1`
+/// (where the Master Library playlist `####!####` uses [`PlaylistTrackItem`] / `0x00CE`).
 #[binrw]
 #[brw(little, magic = b"IPfa")]
 #[non_exhaustive]

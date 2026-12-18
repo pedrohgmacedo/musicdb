@@ -77,7 +77,7 @@ pub struct LibraryMasterHeader {
     /// Offset 160..174: Unknown 14 bytes (present when `header_size >= 174`; observed `[0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]` on mature 2024–2026 libraries and `[0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]` — byte `162 = 2` — on brand-new v1.7.0.156 offline libraries).
     #[br(if(header_size >= 174))]
     pub unk_160_174: Option<Unknown<[u8; 14]>>,
-    /// Offset 174..178: Cloud sync schema version (present when `header_size >= 178`; monotonically increases across Apple Music releases, e.g. `7 -> 9 -> 10 -> 11` across v1.4.6–v1.7.0, when Sync Library is on; resets to `0` whenever Sync Library is off or never synced).
+    /// Offset 174..178: Cloud sync schema version (present when `header_size >= 178`; monotonically increases across Apple Music releases, e.g. `7 -> 9 -> 10 -> 11 -> 12` across v1.4.6–v1.7.3, when Sync Library is on; resets to `0` whenever Sync Library is off or never synced).
     #[br(if(header_size >= 178))]
     pub cloud_sync_schema_version: Option<u32>,
     /// Offset 178..182: Local library schema version (present when `header_size >= 182`; monotonically increases across Apple Music releases, e.g. `4 -> 5 -> 8` across v1.4.6–v1.7.0; `0` on brand-new v1.7.0.156 offline libraries and persists on sign-out).

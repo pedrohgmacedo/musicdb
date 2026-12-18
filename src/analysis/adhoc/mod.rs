@@ -11,6 +11,7 @@ use clap::Subcommand;
 
 pub(crate) mod corpus_audit;
 pub(crate) mod export_2026;
+pub(crate) mod migration_24_1;
 pub(crate) mod offline_sweep;
 
 #[derive(Subcommand)]
@@ -42,6 +43,16 @@ pub(crate) enum AdhocCommand {
         /// Campaign snapshot root directory (containing `00_baseline`..`10b_*`)
         campaign_dir: PathBuf,
     },
+    /// Dissect format 23.1 -> 24.1 (and TV 21.40 -> 24.1) migration diffs
+    Migration241 {
+        /// Pre-migration library path
+        old_path: PathBuf,
+        /// Post-migration library path
+        new_path: PathBuf,
+        /// Optional timeline libraries for 1-line invariant summaries
+        #[arg(long)]
+        timeline: Vec<PathBuf>,
+    },
 }
 
 pub(crate) fn run(command: AdhocCommand) -> Result<()> {
@@ -66,5 +77,10 @@ pub(crate) fn run(command: AdhocCommand) -> Result<()> {
         AdhocCommand::OfflineSweep { campaign_dir } => {
             offline_sweep::run_offline_sweep(&campaign_dir)
         }
+        AdhocCommand::Migration241 {
+            old_path,
+            new_path,
+            timeline,
+        } => migration_24_1::run_migration_24_1(&old_path, &new_path, &timeline),
     }
 }

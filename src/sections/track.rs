@@ -117,11 +117,11 @@ pub struct TrackItemHeader {
     pub checkbox_show_composer_in_all_views: u8,
     /// Offset 52: Checkbox "Use work and movement" (0 or 1).
     pub checkbox_use_work_and_movement: u8,
-    /// Offset 53: Extended text metadata presence flag (`1` iff extended text metadata `boma`s `0x0010`/`0x0012`/`0x0013`/`0x0016`/`0x002E`/`0x003F`/`0x0040` are present; 33,969/33,969 bijection).
+    /// Offset 53: Extended text metadata presence flag (`1` iff extended text metadata `boma`s `0x0010`/`0x0012`/`0x0013`/`0x0016`/`0x002E`/`0x003F`/`0x0040` are present on clean/migrated libraries; iCloud re-syncs can leave stale `1`s that major-version migrations recompute back to a 100% bijection).
     pub has_extended_text_metadata: u8,
     /// Offset 54: Asset info plist presence flag (`1` iff `boma 0x001D` `plist_asset_info` / MP4 `iTunMOVI` atom is present, `0` otherwise; verified by controlled M4A `pgap` / `iTunMOVI` / MP3 artwork A/B tests and 33,980/33,980 bijection).
     pub has_asset_info_plist: u8,
-    /// Offset 55: Playback or custom start/stop bounds activity flag (changes 0 -> 1 on first play or when playback start/stop bounds are set).
+    /// Offset 55: Cached playback / playback-options activity flag (flips `0 -> 1` on first play, bookmark save, or custom start/stop playback bounds; major-version migrations recompute stale iCloud-synced `1`s back to local state; also observed `1` on never-played Apple TV video items carrying `checkbox_remember_playback_position == 1` and `checkbox_skip_when_shuffling == 1` with zero bounds).
     pub has_playback_or_bounds_activity: u8,
     /// Offset 56: Unknown byte.
     pub unk_56: Unknown<u8>,
