@@ -32,11 +32,11 @@ pub(crate) const DONATED_BUNDLE_DIRS: &[&str] = &["preferences"];
 pub(crate) const MEDIA_PREFERENCES_FILENAME: &str = ".Media Preferences.plist";
 
 /// Default output filename for `donate-library`.
-pub(crate) const DEFAULT_DONATED_LIBRARY_ARCHIVE: &str = "donated-music-library.tar";
+pub(crate) const DEFAULT_DONATED_LIBRARY_ARCHIVE: &str = "donated-music-library.tar.gz";
 
 /// Default output filename for `donate-previous-libraries`.
 pub(crate) const DEFAULT_DONATED_PREVIOUS_LIBRARIES_ARCHIVE: &str =
-    "donated-previous-libraries.tar";
+    "donated-previous-libraries.tar.gz";
 
 /// Summary of a completed `donate-library` or `donate-previous-libraries` archive operation.
 #[derive(Debug, Clone)]

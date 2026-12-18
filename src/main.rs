@@ -295,12 +295,12 @@ enum Commands {
         path: PathBuf,
     },
 
-    /// Package Apple Music Library metadata files (excluding media and artwork images) into a .tar archive for format research.
+    /// Package Apple Music Library metadata files (excluding media and artwork images) into a .tar.gz archive for format research.
     /// Note: Library.musicdb contains personal metadata such as purchaser names, Apple ID emails, and account IDs.
     DonateLibrary {
         /// Optional path to Apple Music folder or .musiclibrary bundle (auto-discovers default library if omitted)
         path: Option<PathBuf>,
-        /// Output archive path (defaults to donated-music-library.tar; use .tar.gz for gzip compression)
+        /// Output archive path (defaults to donated-music-library.tar.gz; use .tar for uncompressed archive)
         #[arg(short, long, default_value = DEFAULT_DONATED_LIBRARY_ARCHIVE)]
         output: PathBuf,
         /// Skip interactive confirmation prompts
@@ -308,12 +308,12 @@ enum Commands {
         yes: bool,
     },
 
-    /// Package all Previous Libraries metadata bundles (excluding media and artwork images) into a .tar archive for format research.
+    /// Package all Previous Libraries metadata bundles (excluding media and artwork images) into a .tar.gz archive for format research.
     /// Note: Library.musicdb contains personal metadata such as purchaser names, Apple ID emails, and account IDs.
     DonatePreviousLibraries {
         /// Optional path to Previous Libraries or Apple Music folder (auto-discovers default location if omitted)
         path: Option<PathBuf>,
-        /// Output archive path (defaults to donated-previous-libraries.tar; use .tar.gz for gzip compression)
+        /// Output archive path (defaults to donated-previous-libraries.tar.gz; use .tar for uncompressed archive)
         #[arg(short, long, default_value = DEFAULT_DONATED_PREVIOUS_LIBRARIES_ARCHIVE)]
         output: PathBuf,
         /// Skip interactive confirmation prompts
