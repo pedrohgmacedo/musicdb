@@ -327,3 +327,58 @@ fn test_item_total_size_mismatch_and_known_binary_boma_dispatch() {
         assert_eq!(out, boma_bytes);
     }
 }
+
+#[test]
+fn test_item_boma_count_and_child_size_bounded_to_item_total_size() {
+    // 1. TrackItem (itma) declares total_size == header_size (0 boma bytes), yet claims
+    //    boma_count = 4 while the surrounding stream has 128 trailing bytes. Must reject
+    //    against the item's 0-byte boma budget BEFORE allocating or reading trailing bytes.
+    let mut over_count = vec![0u8; 376 + 128];
+    over_count[0..4].copy_from_slice(b"itma");
+    over_count[4..8].copy_from_slice(&376u32.to_le_bytes()); // header_size
+    over_count[8..12].copy_from_slice(&376u32.to_le_bytes()); // total_size (0 boma bytes)
+    over_count[12..16].copy_from_slice(&4u32.to_le_bytes()); // boma_count = 4 (needs >= 64 B)
+    let err = musicdb::sections::TrackItem::read_le(&mut Cursor::new(&over_count))
+        .expect_err("boma_count exceeding item total_size must fail before reading");
+    let inner = err.custom_err::<MusicDbError>();
+    assert!(
+        matches!(
+            inner,
+            Some(MusicDbError::TruncatedSection {
+                section,
+                needed: 64,
+                available: 0,
+                ..
+            }) if section == "itma.bomas"
+        ),
+        "expected TruncatedSection(itma.bomas, needed=64, available=0), got {err:?}"
+    );
+
+    // 2. TrackItem declares 20 bytes for 1 boma, but that boma declares total_size = 64
+    //    while the surrounding stream has 128 bytes. Must fail against the item's 20-byte
+    //    window before allocating the oversized boma payload.
+    let mut over_boma = vec![0u8; 376 + 128];
+    over_boma[0..4].copy_from_slice(b"itma");
+    over_boma[4..8].copy_from_slice(&376u32.to_le_bytes()); // header_size
+    over_boma[8..12].copy_from_slice(&(376u32 + 20u32).to_le_bytes()); // 20 boma bytes
+    over_boma[12..16].copy_from_slice(&1u32.to_le_bytes()); // boma_count = 1
+    over_boma[376..380].copy_from_slice(b"boma");
+    over_boma[380..384].copy_from_slice(&20u32.to_le_bytes()); // boma header_size
+    over_boma[384..388].copy_from_slice(&64u32.to_le_bytes()); // boma total_size > 20
+    over_boma[388..392].copy_from_slice(&0x00FFu32.to_le_bytes()); // unknown subtype
+    let err = musicdb::sections::TrackItem::read_le(&mut Cursor::new(&over_boma))
+        .expect_err("child boma exceeding item total_size must fail before payload allocation");
+    let inner = err.custom_err::<MusicDbError>();
+    assert!(
+        matches!(
+            inner,
+            Some(MusicDbError::TruncatedSection {
+                section,
+                needed: 48,
+                available: 4,
+                ..
+            }) if section == "boma(subtype=0x00ff)"
+        ),
+        "expected TruncatedSection(boma(subtype=0x00ff), needed=48, available=4), got {err:?}"
+    );
+}

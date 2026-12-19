@@ -253,6 +253,65 @@ where
     Ok(items)
 }
 
+/// A `Read + Seek` window over `[start, end]` of an underlying reader in absolute stream coordinates.
+///
+/// Ensures both `read` and `remaining_stream_bytes` (via `SeekFrom::End(0)`) observe only the
+/// item's declared byte budget rather than the rest of the enclosing section stream.
+struct BoundedReader<'a, R> {
+    inner: &'a mut R,
+    start: u64,
+    end: u64,
+    pos: u64,
+}
+
+impl<'a, R> BoundedReader<'a, R> {
+    const fn new(inner: &'a mut R, start: u64, end: u64) -> Self {
+        Self {
+            inner,
+            start,
+            end,
+            pos: start,
+        }
+    }
+}
+
+impl<R: Read> Read for BoundedReader<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let avail = self.end.saturating_sub(self.pos);
+        if avail == 0 {
+            return Ok(0);
+        }
+        let max_len = usize::try_from(avail).unwrap_or(usize::MAX).min(buf.len());
+        let Some(slice) = buf.get_mut(..max_len) else {
+            return Ok(0);
+        };
+        let n = self.inner.read(slice)?;
+        self.pos = self.pos.saturating_add(u64::try_from(n).unwrap_or(u64::MAX));
+        Ok(n)
+    }
+}
+
+impl<R: Seek> Seek for BoundedReader<'_, R> {
+    fn seek(&mut self, style: SeekFrom) -> std::io::Result<u64> {
+        let new_pos = match style {
+            SeekFrom::Start(abs) => Some(abs),
+            SeekFrom::End(off) => self.end.checked_add_signed(off),
+            SeekFrom::Current(off) => self.pos.checked_add_signed(off),
+        };
+        let Some(new_pos) = new_pos.filter(|&p| p >= self.start) else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "invalid seek before bounded section start",
+            ));
+        };
+        if new_pos != self.pos {
+            self.inner.seek(SeekFrom::Start(new_pos))?;
+            self.pos = new_pos;
+        }
+        Ok(self.pos)
+    }
+}
+
 /// Reads `boma_count` child [`BomaSection`] items for an item record (`itma`, `iama`, `iAma`,
 /// `lpma`, or `isma`) and validates that `header_size + sum(boma.total_size) == total_size`.
 pub(crate) fn read_item_bomas<R: Read + Seek>(
@@ -277,9 +336,35 @@ pub(crate) fn read_item_bomas<R: Read + Seek>(
             }),
         });
     };
-    let bomas = read_bounded_vec::<BomaSection, _>(reader, endian, (boma_count, 16, boma_section))?;
-    let actual_end = reader.stream_position()?;
-    let expected_end = bomas_start.saturating_add(u64::from(expected_bomas_bytes));
+    let expected_bomas_u64 = u64::from(expected_bomas_bytes);
+    let remaining = remaining_stream_bytes(reader)?;
+    if expected_bomas_u64 > remaining {
+        return Err(binrw::Error::Custom {
+            pos: bomas_start,
+            err: Box::new(MusicDbError::TruncatedSection {
+                section: item_section.to_string(),
+                offset: bomas_start,
+                needed: expected_bomas_u64,
+                available: remaining,
+            }),
+        });
+    }
+    let expected_end =
+        bomas_start
+            .checked_add(expected_bomas_u64)
+            .ok_or_else(|| binrw::Error::Custom {
+                pos: bomas_start,
+                err: Box::new(MusicDbError::TruncatedSection {
+                    section: item_section.to_string(),
+                    offset: bomas_start,
+                    needed: u64::MAX,
+                    available: remaining,
+                }),
+            })?;
+    let mut bounded = BoundedReader::new(reader, bomas_start, expected_end);
+    let bomas =
+        read_bounded_vec::<BomaSection, _>(&mut bounded, endian, (boma_count, 16, boma_section))?;
+    let actual_end = bounded.pos;
     if actual_end != expected_end {
         return Err(binrw::Error::Custom {
             pos: actual_end,

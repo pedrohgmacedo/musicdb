@@ -849,7 +849,7 @@ fn describe_hsma_child(child: &HsmaChild) -> String {
         HsmaChild::Skipped { kind, raw_bytes } => {
             format!("Skipped(kind={kind}, len={})", raw_bytes.len())
         }
-        _ => "Other".to_string(),
+        other => unreachable!("unhandled HsmaChild variant in describe_hsma_child: {other:?}"),
     }
 }
 
@@ -1678,7 +1678,9 @@ fn print_smart_rule_group(group: &musicdb::SmartRuleGroup, indent: usize) {
             musicdb::SmartRuleNode::Condition(cond) => {
                 println!("{pad}- {}", cond.description);
             }
-            _ => {}
+            other => {
+                unreachable!("unhandled SmartRuleNode variant in print_smart_rule_group: {other:?}")
+            }
         }
     }
 }

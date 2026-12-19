@@ -1048,7 +1048,17 @@ impl LibraryIdIndex {
                     idx.profiles
                         .extend(l.profiles.iter().map(|p| p.header.profile_persistent_id));
                 }
-                _ => {}
+                HsmaChild::InnerHfma(_)
+                | HsmaChild::LibraryMaster(_)
+                | HsmaChild::PendingCloudDeletions(_)
+                | HsmaChild::Padding(_)
+                | HsmaChild::Unknown { .. }
+                | HsmaChild::Skipped { .. } => {}
+                other => {
+                    unreachable!(
+                        "unhandled HsmaChild variant in LibraryIdIndex::from_raw: {other:?}"
+                    )
+                }
             }
         }
         idx
@@ -1125,7 +1135,8 @@ pub(crate) fn analyze_sanity(raw: &RawLibraryFile, opts: &SanityCheckOptions) ->
                     );
                 }
             }
-            HsmaChild::Padding(_) | HsmaChild::Skipped { .. } | _ => {}
+            HsmaChild::Padding(_) | HsmaChild::Skipped { .. } => {}
+            other => unreachable!("unhandled HsmaChild variant in analyze_sanity: {other:?}"),
         }
     }
 
@@ -2800,7 +2811,8 @@ fn check_smart_rule(
                 Some(sub.to_string()),
             );
         }
-        SmartRuleChild::StringUtf16Be { .. } | _ => {}
+        SmartRuleChild::StringUtf16Be { .. } => {}
+        other => unreachable!("unhandled SmartRuleChild variant in check_smart_rule: {other:?}"),
     }
 }
 
@@ -3203,7 +3215,8 @@ fn check_bomas(
                 raw_bytes.len(),
                 ctx,
             ),
-            BomaPayload::Unknown { .. } | _ => {}
+            BomaPayload::Unknown { .. } => {}
+            other => unreachable!("unhandled BomaPayload variant in check_bomas: {other:?}"),
         }
     }
 }
