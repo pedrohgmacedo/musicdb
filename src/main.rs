@@ -13,9 +13,9 @@ use clap_complete::{Shell, generate};
 use serde::Deserialize;
 
 use crate::analysis::{
-    FieldListFilter, LibraryDiffReport, Limit, OutputLayout, QueryCommand, SanityCategory,
-    SanityCheckOptions, UnknownsReport, ValuePredicate, XmlComparisonReport, analyze_sanity,
-    analyze_unknowns, compare_with_itunes_xml, diff_libraries, query_unknowns,
+    FieldListFilter, Limit, OutputLayout, QueryCommand, SanityCategory, SanityCheckOptions,
+    ValuePredicate, XmlComparisonReport, analyze_sanity, analyze_unknowns, compare_with_itunes_xml,
+    diff_libraries, query_unknowns,
 };
 use crate::donate::{
     DEFAULT_DONATED_LIBRARY_ARCHIVE, DEFAULT_DONATED_PREVIOUS_LIBRARIES_ARCHIVE,
@@ -860,7 +860,8 @@ fn run_unknowns(path: Option<PathBuf>, json: bool) -> Result<()> {
     if json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
-        print_unknowns_report(&path, &report);
+        println!("=== Unknowns & Invariant Analysis: {} ===", path.display());
+        print!("{report}");
     }
     Ok(())
 }
@@ -912,75 +913,6 @@ fn run_query_unknowns(path: Option<PathBuf>, command: &QueryCommand, json: bool)
     Ok(())
 }
 
-fn print_unknowns_report(path: &Path, report: &UnknownsReport) {
-    println!("=== Unknowns & Invariant Analysis: {} ===", path.display());
-    if !report.unknown_hsma_sections.is_empty() {
-        println!("\n0. Unhandled hsma sections: {}", report.unknown_hsma_sections.len());
-        for (subtype, sig, len) in &report.unknown_hsma_sections {
-            println!(
-                "   - subtype={subtype} ({}) sig={sig:?} ({len} bytes)",
-                musicdb::SectionKind::from(*subtype)
-            );
-        }
-    }
-    println!("\n1. Unhandled boma subtypes: {}", report.unknown_boma_subtypes.len());
-    for (k, v) in &report.unknown_boma_subtypes {
-        println!("   - {k}: {v} occurrences");
-    }
-    println!("\n2. All boma subtypes encountered:");
-    for (k, v) in &report.boma_subtype_counts {
-        println!("   - {k:<42} : {v}");
-    }
-    let gc = &report.global_counter_analysis;
-    println!("\n3. Global Counter / Runtime ID Analysis:");
-    println!(
-        "   - Albums: {}, Artists: {} (sum = {})",
-        gc.album_count,
-        gc.artist_count,
-        gc.album_count + gc.artist_count
-    );
-    println!("   - First itma global_counter : {:?}", gc.first_itma_global_counter);
-    println!("   - Last itma global_counter  : {:?}", gc.last_itma_global_counter);
-    println!("   - First lpma global_counter : {:?}", gc.first_lpma_global_counter);
-    println!("   - Last ipfa global_counter  : {:?}", gc.last_ipfa_global_counter);
-
-    let ic = &report.ipfa_short_id_verification;
-    println!("\n4. ipfa Offset 40 == Target Track (itma) Global Counter Check:");
-    println!("   - Total ipfa items          : {}", ic.total_ipfa_items);
-    println!("   - Matched Track PersistentID: {}", ic.matched_track_persistent_id);
-    println!("   - Matched itma.global_counter: {}", ic.matched_itma_global_counter);
-    for ex in &ic.mismatched_examples {
-        println!("     ! {ex}");
-    }
-
-    print_unknown_field_summaries(report);
-}
-
-fn print_unknown_field_summaries(report: &UnknownsReport) {
-    println!(
-        "\n5. Unknown Fields with Non-Zero Data ({} fields):",
-        report.nonzero_unknown_fields.len()
-    );
-    for f in &report.nonzero_unknown_fields {
-        let top: Vec<_> = f
-            .sample_values
-            .iter()
-            .take(3)
-            .map(|(val, cnt)| format!("{val} (x{cnt})"))
-            .collect();
-        println!(
-            "   - {:<14} {:<28} (off {:<9}): {:>5}/{:<5} non-zero ({} distinct) | top: {:?}",
-            f.section,
-            f.field_name,
-            f.offset_info,
-            f.nonzero_instances,
-            f.total_instances,
-            f.distinct_nonzero_count,
-            top
-        );
-    }
-}
-
 fn run_diff(path_a: &Path, path_b: &Path, json: bool) -> Result<()> {
     let raw_a = RawLibraryFile::open(path_a)?;
     let raw_b = RawLibraryFile::open(path_b)?;
@@ -988,112 +920,10 @@ fn run_diff(path_a: &Path, path_b: &Path, json: bool) -> Result<()> {
     if json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
-        print_diff_header_and_counts(path_a, path_b, &report);
-        print_diff_entities(&report);
+        println!("=== Library Diff: {} vs {} ===", path_a.display(), path_b.display());
+        print!("{report}");
     }
     Ok(())
-}
-
-fn print_diff_header_and_counts(path_a: &Path, path_b: &Path, report: &LibraryDiffReport) {
-    println!("=== Library Diff: {} vs {} ===", path_a.display(), path_b.display());
-    if !report.hfma_changed_4byte_offsets.is_empty() {
-        println!("\nhfma (outer header) 4-byte changes:");
-        for (off, va, vb) in &report.hfma_changed_4byte_offsets {
-            println!("  offset {:>3}..{:>3}: 0x{va:08X} ({va}) -> 0x{vb:08X} ({vb})", off, off + 4);
-        }
-    }
-    if report.hsma_10_hex_a == report.hsma_10_hex_b {
-        println!("\nhsma subtype 10 UNCHANGED ({:?})", report.hsma_10_hex_a);
-    } else {
-        println!(
-            "\nhsma subtype 10 CHANGED:\n  A: {:?}\n  B: {:?}",
-            report.hsma_10_hex_a, report.hsma_10_hex_b
-        );
-    }
-    if !report.plma_changed_4byte_offsets.is_empty() || !report.plma_boma_changes.is_empty() {
-        println!("\nplma (LibraryMaster) changes:");
-        for (off, va, vb) in &report.plma_changed_4byte_offsets {
-            println!("  offset {:>3}..{:>3}: 0x{va:08X} ({va}) -> 0x{vb:08X} ({vb})", off, off + 4);
-        }
-        for bc in &report.plma_boma_changes {
-            println!("  * {bc}");
-        }
-    }
-    println!(
-        "\nTracks in A: {}, Tracks in B: {}, Common: {}",
-        report.tracks_in_a, report.tracks_in_b, report.common_tracks
-    );
-    if !report.added_tracks.is_empty() {
-        println!("Added tracks: {}", report.added_tracks.len());
-        for t in report.added_tracks.iter().take(10) {
-            println!("  + {t}");
-        }
-    }
-    if !report.removed_tracks.is_empty() {
-        println!("Removed tracks: {}", report.removed_tracks.len());
-        for t in report.removed_tracks.iter().take(10) {
-            println!("  - {t}");
-        }
-    }
-}
-
-fn print_diff_entities(report: &LibraryDiffReport) {
-    println!("\nitma 4-byte offsets that changed across common tracks:");
-    for (off, cnt) in &report.itma_offset_change_frequencies {
-        println!("  offset {:>3}..{:>3}: changed in {cnt} tracks", off, off + 4);
-    }
-    println!("\nTrackNumerics (boma 0x01) 4-byte offsets that changed across common tracks:");
-    for (off, cnt) in &report.track_numerics_offset_change_frequencies {
-        println!("  offset {:>3}..{:>3}: changed in {cnt} tracks", off, off + 4);
-    }
-    if !report.sample_track_diffs.is_empty() {
-        println!("\nDetailed Track Diffs ({} tracks):", report.sample_track_diffs.len());
-        for td in &report.sample_track_diffs {
-            println!("  [Track {}] {:?} - {:?}", td.persistent_id, td.artist, td.title);
-            for hl in &td.high_level_changes {
-                println!("    hl: {hl}");
-            }
-            for (off, va, vb) in &td.itma_changed_4byte_offsets {
-                println!(
-                    "    itma {:>3}..{:>3}: 0x{va:08X} ({va}) -> 0x{vb:08X} ({vb})",
-                    off,
-                    off + 4
-                );
-            }
-            for (off, va, vb) in &td.numerics_changed_4byte_offsets {
-                println!(
-                    "    num  {:>3}..{:>3}: 0x{va:08X} ({va}) -> 0x{vb:08X} ({vb})",
-                    off,
-                    off + 4
-                );
-            }
-            for (off, va, vb) in &td.plays_skips_changed_4byte_offsets {
-                println!(
-                    "    ps   {:>3}..{:>3}: 0x{va:08X} ({va}) -> 0x{vb:08X} ({vb})",
-                    off,
-                    off + 4
-                );
-            }
-        }
-    }
-    if !report.album_diffs.is_empty() {
-        println!("\nAlbum (iama) Diffs ({}):", report.album_diffs.len());
-        for ad in &report.album_diffs {
-            println!("  {ad}");
-        }
-    }
-    if !report.artist_diffs.is_empty() {
-        println!("\nArtist (iAma) Diffs ({}):", report.artist_diffs.len());
-        for rd in &report.artist_diffs {
-            println!("  {rd}");
-        }
-    }
-    if !report.playlist_diffs.is_empty() {
-        println!("\nPlaylist (lpma) Diffs ({}):", report.playlist_diffs.len());
-        for pd in &report.playlist_diffs {
-            println!("  {pd}");
-        }
-    }
 }
 
 fn run_xml_check(musicdb_path: &Path, xml_path: &Path, json: bool) -> Result<()> {

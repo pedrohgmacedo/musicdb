@@ -1,11 +1,12 @@
 use std::collections::{BTreeMap, HashMap};
+use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use musicdb::SectionKind;
 use musicdb::sections::{
-    BomaPayload, BomaSection, HsmaChild, PlaylistItem, RawLibraryFile, TrackItemHeader,
-    TrackNumerics, Unknown, UnknownContext, UnknownSection, UnknownSpan, UnknownValue,
-    UnknownVisitor, VisitUnknowns,
+    BomaPayload, BomaSection, BomaSubtype, HsmaChild, PlaylistItem, RawLibraryFile, Unknown,
+    UnknownContext, UnknownSection, UnknownSpan, UnknownValue, UnknownVisitor, VisitUnknowns,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -76,14 +77,6 @@ impl FieldTracker {
         }
     }
 
-    fn record_bytes(&mut self, bytes: &[u8]) {
-        self.total += 1;
-        if bytes.iter().any(|&b| b != 0) {
-            self.nonzero += 1;
-            *self.counts.entry(hex::encode(bytes)).or_insert(0) += 1;
-        }
-    }
-
     fn into_summary(self) -> Option<UnknownFieldSummary> {
         if self.nonzero == 0 {
             return None;
@@ -135,32 +128,11 @@ impl TrackerSet {
         }
     }
 
-    fn bytes(&mut self, sec: &str, name: &str, off: &str, val: &[u8]) {
-        self.with_tracker(sec, name, || off.to_string(), |t| t.record_bytes(val));
-    }
-
     fn into_summaries(self) -> Vec<UnknownFieldSummary> {
         self.trackers
             .into_iter()
             .filter_map(FieldTracker::into_summary)
             .collect()
-    }
-}
-
-impl UnknownVisitor for TrackerSet {
-    fn visit_unknown<T: UnknownValue>(
-        &mut self,
-        ctx: UnknownContext,
-        field_name: &str,
-        span: UnknownSpan,
-        value: &Unknown<T>,
-    ) {
-        self.with_tracker(
-            ctx.section.as_str(),
-            field_name,
-            || span.to_string(),
-            |t| t.record_value(value),
-        );
     }
 }
 
@@ -183,6 +155,44 @@ struct UnknownsCollector {
     mismatched_examples: Vec<String>,
 }
 
+impl UnknownVisitor for UnknownsCollector {
+    fn visit_unknown<T: UnknownValue>(
+        &mut self,
+        ctx: UnknownContext,
+        field_name: &str,
+        span: UnknownSpan,
+        value: &Unknown<T>,
+    ) {
+        self.trackers.with_tracker(
+            ctx.section.as_str(),
+            field_name,
+            || span.to_string(),
+            |t| t.record_value(value),
+        );
+    }
+
+    fn visit_unhandled_boma(&mut self, ctx: UnknownContext, subtype: u32, _raw_bytes: &[u8]) {
+        let parent = ctx.section.boma_parent().map_or("boma", UnknownSection::as_str);
+        let key = format!("{parent}::0x{subtype:04X} ({})", BomaSubtype::from(subtype).name());
+        *self.unknown_boma_subtypes.entry(key).or_insert(0) += 1;
+    }
+
+    fn visit_unknown_hsma(
+        &mut self,
+        _ctx: UnknownContext,
+        section_kind: u32,
+        _kind: SectionKind,
+        signature: [u8; 4],
+        raw_bytes: &[u8],
+    ) {
+        self.unknown_hsma_sections.push((
+            section_kind,
+            String::from_utf8_lossy(&signature).into_owned(),
+            raw_bytes.len(),
+        ));
+    }
+}
+
 impl UnknownsCollector {
     fn index_tracks(&mut self, raw: &RawLibraryFile) {
         for hsma in &raw.sections {
@@ -199,34 +209,14 @@ impl UnknownsCollector {
         }
     }
 
-    fn record_boma(&mut self, parent: &str, boma: &BomaSection) {
-        record_boma_stats(
-            parent,
-            boma,
-            &mut self.boma_subtype_counts,
-            &mut self.unknown_boma_subtypes,
-        );
-    }
-
-    fn record_match_cat_tuple(&mut self, hdr: &TrackItemHeader, num: &TrackNumerics) {
-        self.trackers.bytes(
-            "TrackNumerics",
-            "match_cat_tuple(sub,cloud,32,33,34,35)",
-            "32..36",
-            &[
-                u8::try_from(num.subrecord_kind).unwrap_or(u8::MAX),
-                hdr.cloud_status,
-                num.is_itunes_matched[0],
-                num.is_itunes_matched[1],
-                num.is_apple_music_catalog,
-                *num.unk_35,
-            ],
-        );
+    fn count_boma(&mut self, parent: UnknownSection, boma: &BomaSection) {
+        let key = format!("{}::0x{:04X} ({})", parent.as_str(), boma.subtype, boma.subtype_name());
+        *self.boma_subtype_counts.entry(key).or_insert(0) += 1;
     }
 
     fn check_playlist_bomas(&mut self, lpma: &PlaylistItem) {
         for boma in &lpma.bomas {
-            self.record_boma("lpma", boma);
+            self.count_boma(UnknownSection::PlaylistItem, boma);
             if let BomaPayload::PlaylistItem(ipfa) = &boma.payload {
                 self.last_ipfa_gc = Some(ipfa.global_counter);
                 self.total_ipfa_items += 1;
@@ -283,21 +273,21 @@ impl UnknownsCollector {
 /// and verifies structural invariants (such as `ipfa` offset 40 == `itma` `global_counter`).
 pub(crate) fn analyze_unknowns(raw: &RawLibraryFile) -> UnknownsReport {
     let mut collector = UnknownsCollector::default();
-    raw.visit_unknowns(UnknownContext::for_section(UnknownSection::File), &mut collector.trackers);
+    raw.visit_unknowns(UnknownContext::for_section(UnknownSection::File), &mut collector);
     collector.index_tracks(raw);
 
     for hsma in &raw.sections {
         match &hsma.child {
             HsmaChild::LibraryMaster(plma) => {
                 for boma in &plma.bomas {
-                    collector.record_boma("plma", boma);
+                    collector.count_boma(UnknownSection::LibraryMaster, boma);
                 }
             }
             HsmaChild::AlbumList(lama) => {
                 collector.album_count = lama.albums.len();
                 for album in &lama.albums {
                     for boma in &album.bomas {
-                        collector.record_boma("iama", boma);
+                        collector.count_boma(UnknownSection::AlbumItem, boma);
                     }
                 }
             }
@@ -305,17 +295,14 @@ pub(crate) fn analyze_unknowns(raw: &RawLibraryFile) -> UnknownsReport {
                 collector.artist_count = artist_list.artists.len();
                 for artist in &artist_list.artists {
                     for boma in &artist.bomas {
-                        collector.record_boma("iAma", boma);
+                        collector.count_boma(UnknownSection::ArtistItem, boma);
                     }
                 }
             }
             HsmaChild::TrackList(ltma) => {
                 for itma in &ltma.tracks {
                     for boma in &itma.bomas {
-                        collector.record_boma("itma", boma);
-                        if let BomaPayload::TrackNumerics(num) = &boma.payload {
-                            collector.record_match_cat_tuple(&itma.header, num);
-                        }
+                        collector.count_boma(UnknownSection::TrackItem, boma);
                     }
                 }
             }
@@ -330,38 +317,90 @@ pub(crate) fn analyze_unknowns(raw: &RawLibraryFile) -> UnknownsReport {
             HsmaChild::SocialProfileList(lsma) => {
                 for isma in &lsma.profiles {
                     for boma in &isma.bomas {
-                        collector.record_boma("isma", boma);
+                        collector.count_boma(UnknownSection::SocialProfileItem, boma);
                     }
                 }
             }
-            HsmaChild::Unknown {
-                kind,
-                signature,
-                raw_bytes,
-            } => {
-                collector.unknown_hsma_sections.push((
-                    u32::from(*kind),
-                    String::from_utf8_lossy(signature).into_owned(),
-                    raw_bytes.len(),
-                ));
-            }
-            HsmaChild::InnerHfma(_) | HsmaChild::Padding(_) | HsmaChild::Skipped { .. } | _ => {}
+            HsmaChild::InnerHfma(_)
+            | HsmaChild::PendingCloudDeletions(_)
+            | HsmaChild::Padding(_)
+            | HsmaChild::Unknown { .. }
+            | HsmaChild::Skipped { .. } => {}
+            other => unreachable!("unhandled HsmaChild variant in analyze_unknowns: {other:?}"),
         }
     }
 
     collector.finish()
 }
 
-fn record_boma_stats(
-    parent: &str,
-    boma: &BomaSection,
-    subtype_counts: &mut BTreeMap<String, usize>,
-    unknown_subtypes: &mut BTreeMap<String, usize>,
-) {
-    let key = format!("{parent}::0x{:04X} ({})", boma.subtype, boma.subtype_name());
-    *subtype_counts.entry(key.clone()).or_insert(0) += 1;
-    if matches!(boma.payload, BomaPayload::Unknown { .. }) {
-        *unknown_subtypes.entry(key).or_insert(0) += 1;
+impl fmt::Display for UnknownsReport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if !self.unknown_hsma_sections.is_empty() {
+            writeln!(f, "\n0. Unhandled hsma sections: {}", self.unknown_hsma_sections.len())?;
+            for (subtype, sig, len) in &self.unknown_hsma_sections {
+                writeln!(
+                    f,
+                    "   - subtype={subtype} ({}) sig={sig:?} ({len} bytes)",
+                    SectionKind::from(*subtype)
+                )?;
+            }
+        }
+        writeln!(f, "\n1. Unhandled boma subtypes: {}", self.unknown_boma_subtypes.len())?;
+        for (k, v) in &self.unknown_boma_subtypes {
+            writeln!(f, "   - {k}: {v} occurrences")?;
+        }
+        writeln!(f, "\n2. All boma subtypes encountered:")?;
+        for (k, v) in &self.boma_subtype_counts {
+            writeln!(f, "   - {k:<42} : {v}")?;
+        }
+        let gc = &self.global_counter_analysis;
+        writeln!(f, "\n3. Global Counter / Runtime ID Analysis:")?;
+        writeln!(
+            f,
+            "   - Albums: {}, Artists: {} (sum = {})",
+            gc.album_count,
+            gc.artist_count,
+            gc.album_count + gc.artist_count
+        )?;
+        writeln!(f, "   - First itma global_counter : {:?}", gc.first_itma_global_counter)?;
+        writeln!(f, "   - Last itma global_counter  : {:?}", gc.last_itma_global_counter)?;
+        writeln!(f, "   - First lpma global_counter : {:?}", gc.first_lpma_global_counter)?;
+        writeln!(f, "   - Last ipfa global_counter  : {:?}", gc.last_ipfa_global_counter)?;
+
+        let ic = &self.ipfa_short_id_verification;
+        writeln!(f, "\n4. ipfa Offset 40 == Target Track (itma) Global Counter Check:")?;
+        writeln!(f, "   - Total ipfa items          : {}", ic.total_ipfa_items)?;
+        writeln!(f, "   - Matched Track PersistentID: {}", ic.matched_track_persistent_id)?;
+        writeln!(f, "   - Matched itma.global_counter: {}", ic.matched_itma_global_counter)?;
+        for ex in &ic.mismatched_examples {
+            writeln!(f, "     ! {ex}")?;
+        }
+
+        writeln!(
+            f,
+            "\n5. Unknown Fields with Non-Zero Data ({} fields):",
+            self.nonzero_unknown_fields.len()
+        )?;
+        for field in &self.nonzero_unknown_fields {
+            let top: Vec<_> = field
+                .sample_values
+                .iter()
+                .take(3)
+                .map(|(val, cnt)| format!("{val} (x{cnt})"))
+                .collect();
+            writeln!(
+                f,
+                "   - {:<14} {:<28} (off {:<9}): {:>5}/{:<5} non-zero ({} distinct) | top: {:?}",
+                field.section,
+                field.field_name,
+                field.offset_info,
+                field.nonzero_instances,
+                field.total_instances,
+                field.distinct_nonzero_count,
+                top
+            )?;
+        }
+        Ok(())
     }
 }
 

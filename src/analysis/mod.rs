@@ -14,12 +14,12 @@ pub(crate) mod xml_check;
 #[cfg(feature = "adhoc")]
 pub(crate) mod adhoc;
 
-pub(crate) use diff::{LibraryDiffReport, diff_libraries};
+pub(crate) use diff::diff_libraries;
 pub(crate) use query_unknowns::{
     FieldListFilter, Limit, OutputLayout, QueryCommand, ValuePredicate, query_unknowns,
 };
 pub(crate) use sanity::{SanityCategory, SanityCheckOptions, analyze_sanity};
-pub(crate) use unknowns::{UnknownsReport, analyze_unknowns};
+pub(crate) use unknowns::analyze_unknowns;
 pub(crate) use wire_symbols::build_wire_symbols;
 pub(crate) use xml_check::{XmlComparisonReport, compare_with_itunes_xml};
 

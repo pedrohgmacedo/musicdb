@@ -1,13 +1,15 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fmt::Write as _;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::fmt::{self, Write as _};
 
 use serde::{Deserialize, Serialize};
 
 use musicdb::PersistentId;
-use musicdb::model::{Album, Artist, Playlist, Track};
+use musicdb::export::{AlbumRow, ArtistRow, PlaylistRow, TrackRow};
+use musicdb::model::{Album, Artist, Library, Playlist, SocialProfile, Track};
 use musicdb::sections::{
-    AlbumItem, ArtistItem, BomaPayload, BomaSection, HsmaChild, LibraryMasterSection, PlaylistItem,
-    RawLibraryFile, SectionKind, TrackItem, TrackNumerics,
+    AlbumItem, ArtistItem, BomaPayload, BomaSection, CloudDeletionItem, HfmaHeader, HsmaChild,
+    LibraryMasterSection, PlaylistItem, RawLibraryFile, SectionKind, SocialProfileItem, TrackItem,
+    TrackNumerics,
 };
 
 use super::{diff_4byte_words, serialize_le};
@@ -15,10 +17,12 @@ use super::{diff_4byte_words, serialize_le};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct LibraryDiffReport {
     pub(crate) hfma_changed_4byte_offsets: Vec<(usize, u32, u32)>,
+    pub(crate) inner_hfma_changed_4byte_offsets: Vec<(usize, u32, u32)>,
     pub(crate) hsma_10_hex_a: Option<String>,
     pub(crate) hsma_10_hex_b: Option<String>,
     pub(crate) plma_changed_4byte_offsets: Vec<(usize, u32, u32)>,
     pub(crate) plma_boma_changes: Vec<String>,
+    pub(crate) section_diffs: Vec<String>,
     pub(crate) tracks_in_a: usize,
     pub(crate) tracks_in_b: usize,
     pub(crate) common_tracks: usize,
@@ -45,12 +49,17 @@ pub(crate) struct TrackDiffSample {
 
 #[derive(Default)]
 struct DiffInputs<'a> {
+    inner_hfma: Option<&'a HfmaHeader>,
     hsma_10_hex: Option<String>,
+    other_unknown_hsmas: BTreeMap<u32, Vec<(String, String)>>,
     plma: Option<&'a LibraryMasterSection>,
     albums: HashMap<u64, &'a AlbumItem>,
     artists: HashMap<u64, &'a ArtistItem>,
     playlists: HashMap<u64, &'a PlaylistItem>,
     tracks: HashMap<u64, &'a TrackItem>,
+    pending_deletions: Vec<&'a CloudDeletionItem>,
+    social_profiles: HashMap<u64, &'a SocialProfileItem>,
+    padding_sizes: Vec<usize>,
 }
 
 impl<'a> DiffInputs<'a> {
@@ -58,11 +67,7 @@ impl<'a> DiffInputs<'a> {
         let mut inputs = Self::default();
         for hsma in &raw.sections {
             match &hsma.child {
-                HsmaChild::TrackList(ltma) => {
-                    for track in &ltma.tracks {
-                        inputs.tracks.insert(track.header.track_persistent_id, track);
-                    }
-                }
+                HsmaChild::InnerHfma(hfma) => inputs.inner_hfma = Some(hfma),
                 HsmaChild::LibraryMaster(plma) => inputs.plma = Some(plma),
                 HsmaChild::AlbumList(list) => {
                     for album in &list.albums {
@@ -74,12 +79,30 @@ impl<'a> DiffInputs<'a> {
                         inputs.artists.insert(artist.header.artist_persistent_id, artist);
                     }
                 }
+                HsmaChild::TrackList(ltma) => {
+                    for track in &ltma.tracks {
+                        inputs.tracks.insert(track.header.track_persistent_id, track);
+                    }
+                }
                 HsmaChild::PlaylistList(list) => {
                     for playlist in &list.playlists {
                         inputs
                             .playlists
                             .insert(playlist.header.playlist_persistent_id, playlist);
                     }
+                }
+                HsmaChild::PendingCloudDeletions(dcma) => {
+                    inputs.pending_deletions.extend(&dcma.items);
+                }
+                HsmaChild::SocialProfileList(lsma) => {
+                    for profile in &lsma.profiles {
+                        inputs
+                            .social_profiles
+                            .insert(profile.header.profile_persistent_id, profile);
+                    }
+                }
+                HsmaChild::Padding(lpma) => {
+                    inputs.padding_sizes.push(lpma.raw_bytes.len() + 8);
                 }
                 HsmaChild::Unknown {
                     kind: SectionKind::Trailer,
@@ -88,33 +111,81 @@ impl<'a> DiffInputs<'a> {
                 } => {
                     inputs.hsma_10_hex = Some(hex::encode(raw_bytes));
                 }
-                _ => {}
+                HsmaChild::Unknown {
+                    kind,
+                    signature,
+                    raw_bytes,
+                } => {
+                    let sig = String::from_utf8_lossy(signature).into_owned();
+                    inputs
+                        .other_unknown_hsmas
+                        .entry(u32::from(*kind))
+                        .or_default()
+                        .push((sig, hex::encode(raw_bytes)));
+                }
+                HsmaChild::Skipped { .. } => {}
+                other => unreachable!("unhandled HsmaChild variant in diff: {other:?}"),
             }
         }
         inputs
     }
 }
 
-/// Compares two `RawLibraryFile` snapshots (e.g. 2024 vs 2025 or 2025 vs 2026) at both the high-level
-/// and 4-byte word offset levels for common tracks, albums, artists, playlists, and headers.
+struct ExportRowMaps<'a> {
+    albums: HashMap<PersistentId, &'a AlbumRow<'a>>,
+    artists: HashMap<PersistentId, &'a ArtistRow<'a>>,
+    tracks: HashMap<PersistentId, &'a TrackRow<'a>>,
+    playlists: HashMap<PersistentId, &'a PlaylistRow<'a>>,
+}
+
+impl<'a> ExportRowMaps<'a> {
+    fn from_export(export: &'a musicdb::LibraryExport<'a>) -> Self {
+        Self {
+            albums: export.albums.iter().map(|r| (r.persistent_id, r)).collect(),
+            artists: export.artists.iter().map(|r| (r.persistent_id, r)).collect(),
+            tracks: export.tracks.iter().map(|r| (r.persistent_id, r)).collect(),
+            playlists: export.playlists.iter().map(|r| (r.persistent_id, r)).collect(),
+        }
+    }
+}
+
+/// Compares two `RawLibraryFile` snapshots at both the high-level (`Library::to_export()`)
+/// and 4-byte word offset levels for headers, tracks, albums, artists, playlists, and aux sections.
 pub(crate) fn diff_libraries(raw_a: &RawLibraryFile, raw_b: &RawLibraryFile) -> LibraryDiffReport {
     let hfma_changed_4byte_offsets =
         diff_4byte_words(&raw_a.outer_header, &raw_b.outer_header, &[]);
     let left = DiffInputs::from_raw(raw_a);
     let right = DiffInputs::from_raw(raw_b);
 
+    let inner_hfma_changed_4byte_offsets = match (left.inner_hfma, right.inner_hfma) {
+        (Some(a), Some(b)) => diff_4byte_words(a, b, &[]),
+        _ => Vec::new(),
+    };
+
+    let lib_a = Library::from(raw_a);
+    let lib_b = Library::from(raw_b);
+    let export_a = lib_a.to_export().ok();
+    let export_b = lib_b.to_export().ok();
+    let rows_a = export_a.as_ref().map(ExportRowMaps::from_export);
+    let rows_b = export_b.as_ref().map(ExportRowMaps::from_export);
+
     let (plma_changed_4byte_offsets, plma_boma_changes) = diff_plma(left.plma, right.plma);
-    let album_diffs = diff_albums(&left.albums, &right.albums);
-    let artist_diffs = diff_artists(&left.artists, &right.artists);
-    let playlist_diffs = diff_playlists(&left.playlists, &right.playlists);
-    let tracks_diff = diff_tracks(&left.tracks, &right.tracks);
+    let section_diffs = diff_aux_sections(&left, &right, raw_a, raw_b);
+    let album_diffs = diff_albums(&left.albums, &right.albums, rows_a.as_ref(), rows_b.as_ref());
+    let artist_diffs =
+        diff_artists(&left.artists, &right.artists, rows_a.as_ref(), rows_b.as_ref());
+    let playlist_diffs =
+        diff_playlists(&left.playlists, &right.playlists, rows_a.as_ref(), rows_b.as_ref());
+    let tracks_diff = diff_tracks(&left.tracks, &right.tracks, rows_a.as_ref(), rows_b.as_ref());
 
     LibraryDiffReport {
         hfma_changed_4byte_offsets,
+        inner_hfma_changed_4byte_offsets,
         hsma_10_hex_a: left.hsma_10_hex,
         hsma_10_hex_b: right.hsma_10_hex,
         plma_changed_4byte_offsets,
         plma_boma_changes,
+        section_diffs,
         tracks_in_a: left.tracks.len(),
         tracks_in_b: right.tracks.len(),
         common_tracks: tracks_diff.common_tracks,
@@ -129,6 +200,136 @@ pub(crate) fn diff_libraries(raw_a: &RawLibraryFile, raw_b: &RawLibraryFile) -> 
     }
 }
 
+fn diff_export_rows<T: Serialize + PartialEq>(row_a: &T, row_b: &T) -> Vec<String> {
+    if row_a == row_b {
+        return Vec::new();
+    }
+    let (Ok(serde_json::Value::Object(map_a)), Ok(serde_json::Value::Object(map_b))) =
+        (serde_json::to_value(row_a), serde_json::to_value(row_b))
+    else {
+        return Vec::new();
+    };
+    let mut changes = Vec::new();
+    for (key, val_a) in &map_a {
+        if let Some(val_b) = map_b.get(key)
+            && val_a != val_b
+        {
+            changes.push(format!("{key}: {val_a} -> {val_b}"));
+        }
+    }
+    changes
+}
+
+fn diff_aux_sections(
+    left: &DiffInputs<'_>,
+    right: &DiffInputs<'_>,
+    raw_a: &RawLibraryFile,
+    raw_b: &RawLibraryFile,
+) -> Vec<String> {
+    let mut diffs = Vec::new();
+    if left.inner_hfma.is_some() != right.inner_hfma.is_some() {
+        diffs.push(format!(
+            "InnerHfma presence: {} -> {}",
+            left.inner_hfma.is_some(),
+            right.inner_hfma.is_some()
+        ));
+    }
+    diff_pending_deletions(&left.pending_deletions, &right.pending_deletions, &mut diffs);
+    diff_social_profiles(&left.social_profiles, &right.social_profiles, &mut diffs);
+    if left.padding_sizes != right.padding_sizes {
+        diffs.push(format!(
+            "LPma padding sections: {:?} -> {:?}",
+            left.padding_sizes, right.padding_sizes
+        ));
+    }
+    diff_unknown_hsmas(&left.other_unknown_hsmas, &right.other_unknown_hsmas, &mut diffs);
+    if raw_a.trailing_bytes != raw_b.trailing_bytes {
+        diffs.push(format!(
+            "file trailing_bytes: {} bytes ({}) -> {} bytes ({})",
+            raw_a.trailing_bytes.len(),
+            hex::encode(raw_a.trailing_bytes.as_slice()),
+            raw_b.trailing_bytes.len(),
+            hex::encode(raw_b.trailing_bytes.as_slice())
+        ));
+    }
+    diffs
+}
+
+fn diff_pending_deletions(
+    left: &[&CloudDeletionItem],
+    right: &[&CloudDeletionItem],
+    diffs: &mut Vec<String>,
+) {
+    if left == right {
+        return;
+    }
+    let sagas_a: Vec<u64> = left.iter().map(|d| d.cloud_saga_id).collect();
+    let sagas_b: Vec<u64> = right.iter().map(|d| d.cloud_saga_id).collect();
+    diffs.push(format!(
+        "DCma pending cloud deletions: {} -> {} (sagas {sagas_a:?} -> {sagas_b:?})",
+        left.len(),
+        right.len()
+    ));
+}
+
+fn diff_social_profiles(
+    left: &HashMap<u64, &SocialProfileItem>,
+    right: &HashMap<u64, &SocialProfileItem>,
+    diffs: &mut Vec<String>,
+) {
+    let all_ids: BTreeSet<u64> = left.keys().chain(right.keys()).copied().collect();
+    for pid in all_ids {
+        match (left.get(&pid), right.get(&pid)) {
+            (None, Some(&rb)) => {
+                let model = SocialProfile::from(rb);
+                diffs.push(format!(
+                    "+ ADDED SOCIAL PROFILE {pid:016X}: name={:?} handle={:?}",
+                    model.name, model.handle
+                ));
+            }
+            (Some(&ra), None) => {
+                let model = SocialProfile::from(ra);
+                diffs.push(format!(
+                    "- REMOVED SOCIAL PROFILE {pid:016X}: name={:?} handle={:?}",
+                    model.name, model.handle
+                ));
+            }
+            (Some(&ra), Some(&rb)) => {
+                let off_diffs = diff_4byte_words(&ra.header, &rb.header, &[8]);
+                let boma_diffs = diff_boma_lists("isma", &ra.bomas, &rb.bomas, false, false);
+                if !off_diffs.is_empty() || !boma_diffs.is_empty() {
+                    let model = SocialProfile::from(rb);
+                    diffs.push(format!(
+                        "~ CHANGED SOCIAL PROFILE {pid:016X} ({:?}): offsets={off_diffs:?} bomas={boma_diffs:?}",
+                        model.name
+                    ));
+                }
+            }
+            (None, None) => {}
+        }
+    }
+}
+
+fn diff_unknown_hsmas(
+    left: &BTreeMap<u32, Vec<(String, String)>>,
+    right: &BTreeMap<u32, Vec<(String, String)>>,
+    diffs: &mut Vec<String>,
+) {
+    let all_kinds: BTreeSet<u32> = left.keys().chain(right.keys()).copied().collect();
+    for kind in all_kinds {
+        let a = left.get(&kind);
+        let b = right.get(&kind);
+        if a != b {
+            diffs.push(format!(
+                "unknown hsma subtype={kind} ({}): {} instance(s) -> {} instance(s)",
+                SectionKind::from(kind),
+                a.map_or(0, Vec::len),
+                b.map_or(0, Vec::len)
+            ));
+        }
+    }
+}
+
 fn diff_plma(
     plma_a: Option<&LibraryMasterSection>,
     plma_b: Option<&LibraryMasterSection>,
@@ -137,30 +338,82 @@ fn diff_plma(
         return (Vec::new(), Vec::new());
     };
     let changed_offsets = diff_4byte_words(&left.header, &right.header, &[]);
-    let mut boma_changes = Vec::new();
-    for boma_b in &right.bomas {
-        let matching_a = left.bomas.iter().find(|b| b.subtype == boma_b.subtype);
-        if matching_a.map(|a| &a.payload) != Some(&boma_b.payload) {
-            let hex_a = matching_a.map_or_else(|| "<none>".to_string(), encode_boma_body_hex);
-            let hex_b = encode_boma_body_hex(boma_b);
-            boma_changes.push(format!(
-                "plma boma 0x{:04X} ({}) changed:\n      A: {hex_a}\n      B: {hex_b}",
-                boma_b.subtype,
-                boma_b.subtype_name()
-            ));
-        }
-    }
-    for boma_a in &left.bomas {
-        if !right.bomas.iter().any(|b| b.subtype == boma_a.subtype) {
-            let hex_a = encode_boma_body_hex(boma_a);
-            boma_changes.push(format!(
-                "plma boma 0x{:04X} ({}) removed:\n      A: {hex_a}\n      B: <none>",
-                boma_a.subtype,
-                boma_a.subtype_name()
-            ));
-        }
-    }
+    let boma_changes = diff_boma_lists("plma", &left.bomas, &right.bomas, false, true);
     (changed_offsets, boma_changes)
+}
+
+fn group_bomas_by_subtype(
+    bomas: &[BomaSection],
+    skip_playlist_items: bool,
+) -> BTreeMap<u32, Vec<&BomaSection>> {
+    let mut grouped: BTreeMap<u32, Vec<&BomaSection>> = BTreeMap::new();
+    for boma in bomas {
+        if skip_playlist_items
+            && matches!(
+                boma.payload,
+                BomaPayload::PlaylistItem(_) | BomaPayload::PlaylistItemCompact(_)
+            )
+        {
+            continue;
+        }
+        grouped.entry(boma.subtype).or_default().push(boma);
+    }
+    grouped
+}
+
+fn diff_boma_lists(
+    prefix: &str,
+    left: &[BomaSection],
+    right: &[BomaSection],
+    skip_playlist_items: bool,
+    include_hex: bool,
+) -> Vec<String> {
+    let map_a = group_bomas_by_subtype(left, skip_playlist_items);
+    let map_b = group_bomas_by_subtype(right, skip_playlist_items);
+    let subtypes: BTreeSet<u32> = map_a.keys().chain(map_b.keys()).copied().collect();
+    let mut changes = Vec::new();
+    for subtype in subtypes {
+        let list_a = map_a.get(&subtype).map_or(&[][..], Vec::as_slice);
+        let list_b = map_b.get(&subtype).map_or(&[][..], Vec::as_slice);
+        if list_a.len() == list_b.len()
+            && list_a.iter().zip(list_b).all(|(a, b)| a.payload == b.payload)
+        {
+            continue;
+        }
+        let sample = list_b.first().or_else(|| list_a.first()).copied();
+        let name = sample.map_or("Unknown", BomaSection::subtype_name);
+        let label = if prefix.is_empty() {
+            format!("boma 0x{subtype:04X} ({name})")
+        } else {
+            format!("{prefix} boma 0x{subtype:04X} ({name})")
+        };
+        let action = match (list_a.is_empty(), list_b.is_empty()) {
+            (true, false) => "added",
+            (false, true) => "removed",
+            _ => "changed",
+        };
+        if include_hex {
+            let hex_a = format_boma_group_hex(list_a);
+            let hex_b = format_boma_group_hex(list_b);
+            changes.push(format!("{label} {action}:\n      A: {hex_a}\n      B: {hex_b}"));
+        } else if list_a.len() != list_b.len() && !list_a.is_empty() && !list_b.is_empty() {
+            changes.push(format!("{label} {action} ({} -> {})", list_a.len(), list_b.len()));
+        } else {
+            changes.push(format!("{label} {action}"));
+        }
+    }
+    changes
+}
+
+fn format_boma_group_hex(bomas: &[&BomaSection]) -> String {
+    if bomas.is_empty() {
+        return "<none>".to_string();
+    }
+    bomas
+        .iter()
+        .map(|b| encode_boma_body_hex(b))
+        .collect::<Vec<_>>()
+        .join(" | ")
 }
 
 fn encode_boma_body_hex(boma: &BomaSection) -> String {
@@ -174,48 +427,45 @@ fn encode_boma_body_hex(boma: &BomaSection) -> String {
 fn diff_albums(
     left_albums: &HashMap<u64, &AlbumItem>,
     right_albums: &HashMap<u64, &AlbumItem>,
+    rows_a: Option<&ExportRowMaps<'_>>,
+    rows_b: Option<&ExportRowMaps<'_>>,
 ) -> Vec<String> {
     let mut diffs = Vec::new();
-    for (&apid, &ab) in right_albums {
-        if !left_albums.contains_key(&apid) {
-            let model_b = Album::from(ab);
-            diffs.push(format!(
-                "+ ADDED ALBUM {apid:016X}: title={:?} artist={:?} album_artist={:?} is_comp={}",
-                model_b.title, model_b.artist, model_b.album_artist, model_b.is_compilation
-            ));
-        }
-    }
-    for (&apid, &aa) in left_albums {
-        let Some(&ab) = right_albums.get(&apid) else {
-            let model_a = Album::from(aa);
-            diffs.push(format!(
-                "- REMOVED ALBUM {apid:016X}: title={:?} artist={:?} album_artist={:?}",
-                model_a.title, model_a.artist, model_a.album_artist
-            ));
-            continue;
-        };
-        let off_diffs = diff_4byte_words(&aa.header, &ab.header, &[8]);
-        let model_a = Album::from(aa);
-        let model_b = Album::from(ab);
-        if !off_diffs.is_empty()
-            || model_a.title != model_b.title
-            || model_a.artist != model_b.artist
-            || model_a.album_artist != model_b.album_artist
-        {
-            diffs.push(format!(
-                "~ CHANGED ALBUM {apid:016X} ({:?}): offsets={off_diffs:?} artist={:?}->{:?} album_artist={:?}->{:?} comp={}->{} rating={}->{} fav={:?}->{:?}",
-                model_b.title,
-                model_a.artist,
-                model_b.artist,
-                model_a.album_artist,
-                model_b.album_artist,
-                model_a.is_compilation,
-                model_b.is_compilation,
-                model_a.star_rating,
-                model_b.star_rating,
-                model_a.suggestion_flag,
-                model_b.suggestion_flag
-            ));
+    let all_ids: BTreeSet<u64> = left_albums.keys().chain(right_albums.keys()).copied().collect();
+    for apid in all_ids {
+        match (left_albums.get(&apid), right_albums.get(&apid)) {
+            (None, Some(&ab)) => {
+                let model_b = Album::from(ab);
+                diffs.push(format!(
+                    "+ ADDED ALBUM {apid:016X}: title={:?} artist={:?} album_artist={:?} is_comp={}",
+                    model_b.title, model_b.artist, model_b.album_artist, model_b.is_compilation
+                ));
+            }
+            (Some(&aa), None) => {
+                let model_a = Album::from(aa);
+                diffs.push(format!(
+                    "- REMOVED ALBUM {apid:016X}: title={:?} artist={:?} album_artist={:?}",
+                    model_a.title, model_a.artist, model_a.album_artist
+                ));
+            }
+            (Some(&aa), Some(&ab)) => {
+                let off_diffs = diff_4byte_words(&aa.header, &ab.header, &[8]);
+                let pid = PersistentId::new(apid);
+                let hl = match (
+                    rows_a.and_then(|m| m.albums.get(&pid)),
+                    rows_b.and_then(|m| m.albums.get(&pid)),
+                ) {
+                    (Some(ra), Some(rb)) => diff_export_rows(ra, rb),
+                    _ => Vec::new(),
+                };
+                if !off_diffs.is_empty() || !hl.is_empty() {
+                    let title = Album::from(ab).title;
+                    diffs.push(format!(
+                        "~ CHANGED ALBUM {apid:016X} ({title:?}): offsets={off_diffs:?} fields={hl:?}"
+                    ));
+                }
+            }
+            (None, None) => {}
         }
     }
     diffs
@@ -224,22 +474,45 @@ fn diff_albums(
 fn diff_artists(
     left_artists: &HashMap<u64, &ArtistItem>,
     right_artists: &HashMap<u64, &ArtistItem>,
+    rows_a: Option<&ExportRowMaps<'_>>,
+    rows_b: Option<&ExportRowMaps<'_>>,
 ) -> Vec<String> {
     let mut diffs = Vec::new();
-    for (&rpid, &ra) in left_artists {
-        if let Some(&rb) = right_artists.get(&rpid) {
-            let off_diffs = diff_4byte_words(&ra.header, &rb.header, &[8]);
-            let model_a = Artist::from(ra);
-            let model_b = Artist::from(rb);
-            if !off_diffs.is_empty()
-                || model_a.name != model_b.name
-                || model_a.sort_name != model_b.sort_name
-            {
+    let all_ids: BTreeSet<u64> = left_artists.keys().chain(right_artists.keys()).copied().collect();
+    for rpid in all_ids {
+        match (left_artists.get(&rpid), right_artists.get(&rpid)) {
+            (None, Some(&rb)) => {
+                let model_b = Artist::from(rb);
                 diffs.push(format!(
-                    "~ CHANGED ARTIST {rpid:016X} ({:?}): offsets={off_diffs:?} fav={:?}->{:?}",
-                    model_b.name, model_a.suggestion_flag, model_b.suggestion_flag
+                    "+ ADDED ARTIST {rpid:016X}: name={:?} sort_name={:?}",
+                    model_b.name, model_b.sort_name
                 ));
             }
+            (Some(&ra), None) => {
+                let model_a = Artist::from(ra);
+                diffs.push(format!(
+                    "- REMOVED ARTIST {rpid:016X}: name={:?} sort_name={:?}",
+                    model_a.name, model_a.sort_name
+                ));
+            }
+            (Some(&ra), Some(&rb)) => {
+                let off_diffs = diff_4byte_words(&ra.header, &rb.header, &[8]);
+                let pid = PersistentId::new(rpid);
+                let hl = match (
+                    rows_a.and_then(|m| m.artists.get(&pid)),
+                    rows_b.and_then(|m| m.artists.get(&pid)),
+                ) {
+                    (Some(ea), Some(eb)) => diff_export_rows(ea, eb),
+                    _ => Vec::new(),
+                };
+                if !off_diffs.is_empty() || !hl.is_empty() {
+                    let name = Artist::from(rb).name;
+                    diffs.push(format!(
+                        "~ CHANGED ARTIST {rpid:016X} ({name:?}): offsets={off_diffs:?} fields={hl:?}"
+                    ));
+                }
+            }
+            (None, None) => {}
         }
     }
     diffs
@@ -248,40 +521,46 @@ fn diff_artists(
 fn diff_playlists(
     playlists_a: &HashMap<u64, &PlaylistItem>,
     playlists_b: &HashMap<u64, &PlaylistItem>,
+    rows_a: Option<&ExportRowMaps<'_>>,
+    rows_b: Option<&ExportRowMaps<'_>>,
 ) -> Vec<String> {
     let mut diffs = Vec::new();
-    let mut right_keys: Vec<u64> = playlists_b.keys().copied().collect();
-    right_keys.sort_unstable();
-    for ppid in right_keys {
-        let Some(&pl_b) = playlists_b.get(&ppid) else {
-            continue;
-        };
-        if let Some(&pl_a) = playlists_a.get(&ppid) {
-            if let Some(msg) = diff_changed_playlist(ppid, pl_a, pl_b) {
-                diffs.push(msg);
+    let all_ids: BTreeSet<u64> = playlists_a.keys().chain(playlists_b.keys()).copied().collect();
+    for ppid in all_ids {
+        match (playlists_a.get(&ppid), playlists_b.get(&ppid)) {
+            (None, Some(&pl_b)) => diffs.push(format_added_playlist(ppid, pl_b)),
+            (Some(&pl_a), None) => {
+                let mod_a = Playlist::from(pl_a);
+                diffs.push(format!(
+                    "- REMOVED PLAYLIST {ppid:016X} ({:?}): parent={:?} kind={:?} tracks={}",
+                    mod_a.name, mod_a.parent_persistent_id, mod_a.kind, mod_a.declared_track_count
+                ));
             }
-        } else {
-            diffs.push(format_added_playlist(ppid, pl_b));
-        }
-    }
-
-    let mut left_keys: Vec<u64> = playlists_a.keys().copied().collect();
-    left_keys.sort_unstable();
-    for ppid in left_keys {
-        if !playlists_b.contains_key(&ppid)
-            && let Some(&pl_a) = playlists_a.get(&ppid)
-        {
-            let mod_a = Playlist::from(pl_a);
-            diffs.push(format!(
-                "- REMOVED PLAYLIST {ppid:016X} ({:?}): parent={:?} kind={:?} tracks={}",
-                mod_a.name, mod_a.parent_persistent_id, mod_a.kind, mod_a.declared_track_count
-            ));
+            (Some(&pl_a), Some(&pl_b)) => {
+                let pid = PersistentId::new(ppid);
+                let hl = match (
+                    rows_a.and_then(|m| m.playlists.get(&pid)),
+                    rows_b.and_then(|m| m.playlists.get(&pid)),
+                ) {
+                    (Some(ea), Some(eb)) => diff_export_rows(ea, eb),
+                    _ => Vec::new(),
+                };
+                if let Some(msg) = diff_changed_playlist(ppid, pl_a, pl_b, &hl) {
+                    diffs.push(msg);
+                }
+            }
+            (None, None) => {}
         }
     }
     diffs
 }
 
-fn diff_changed_playlist(ppid: u64, pl_a: &PlaylistItem, pl_b: &PlaylistItem) -> Option<String> {
+fn diff_changed_playlist(
+    ppid: u64,
+    pl_a: &PlaylistItem,
+    pl_b: &PlaylistItem,
+    hl_changes: &[String],
+) -> Option<String> {
     // Zero `global_counter` (unaligned bytes 26..30, straddling 4-byte words 24 and 28)
     // so changes to it are ignored without masking `date_created` (22..26) or `playlist_persistent_id` (30..38).
     let mut hdr_a = pl_a.header.clone();
@@ -295,55 +574,17 @@ fn diff_changed_playlist(ppid: u64, pl_a: &PlaylistItem, pl_b: &PlaylistItem) ->
     if pl_a.bomas.len() != pl_b.bomas.len() {
         boma_diffs.push(format!("boma_count: {}->{}", pl_a.bomas.len(), pl_b.bomas.len()));
     }
-    for boma_b in &pl_b.bomas {
-        if boma_b.subtype == 0x00DA || boma_b.subtype == 0x00CE {
-            continue;
-        }
-        let matching_a = pl_a.bomas.iter().find(|ba| ba.subtype == boma_b.subtype);
-        if matching_a.map(|x| &x.payload) != Some(&boma_b.payload) {
-            boma_diffs.push(format!(
-                "boma 0x{:04X} ({}) changed",
-                boma_b.subtype,
-                boma_b.subtype_name()
-            ));
-        }
-    }
-    for boma_a in &pl_a.bomas {
-        if boma_a.subtype == 0x00DA || boma_a.subtype == 0x00CE {
-            continue;
-        }
-        if !pl_b.bomas.iter().any(|bb| bb.subtype == boma_a.subtype) {
-            boma_diffs.push(format!(
-                "boma 0x{:04X} ({}) removed",
-                boma_a.subtype,
-                boma_a.subtype_name()
-            ));
-        }
-    }
+    boma_diffs.extend(diff_boma_lists("", &pl_a.bomas, &pl_b.bomas, true, false));
     if mod_a.track_persistent_ids != mod_b.track_persistent_ids {
         boma_diffs.push(format_playlist_track_diff(
             &mod_a.track_persistent_ids,
             &mod_b.track_persistent_ids,
         ));
     }
-    if !off_diffs.is_empty()
-        || !boma_diffs.is_empty()
-        || mod_a.name != mod_b.name
-        || mod_a.description != mod_b.description
-        || mod_a.declared_track_count != mod_b.declared_track_count
-    {
+    if !off_diffs.is_empty() || !boma_diffs.is_empty() || !hl_changes.is_empty() {
         return Some(format!(
-            "~ CHANGED PLAYLIST {ppid:016X} ({:?}): parent={:?} tracks={}->{} share={}->{} fav={:?}->{:?} desc={:?}->{:?} offsets={off_diffs:?} boma_diffs={boma_diffs:?}",
-            mod_b.name,
-            mod_b.parent_persistent_id,
-            mod_a.declared_track_count,
-            mod_b.declared_track_count,
-            mod_a.share_mode.raw(),
-            mod_b.share_mode.raw(),
-            mod_a.suggestion_flag,
-            mod_b.suggestion_flag,
-            mod_a.description,
-            mod_b.description
+            "~ CHANGED PLAYLIST {ppid:016X} ({:?}): offsets={off_diffs:?} fields={hl_changes:?} boma_diffs={boma_diffs:?}",
+            mod_b.name
         ));
     }
     None
@@ -390,36 +631,41 @@ fn format_added_playlist(ppid: u64, pl_b: &PlaylistItem) -> String {
     )
 }
 
+fn append_smart_rules_info(out: &mut String, subtype: u32, rules: &musicdb::sections::SlstSection) {
+    let _ = write!(
+        out,
+        "\n      [SmartPlaylistRules 0x{subtype:04X}]: unk_4=0x{:08X} rule_count={} conjunction={}",
+        rules.unk_4, rules.rule_count, rules.conjunction
+    );
+    for (ri, rule) in rules.rules.iter().enumerate() {
+        let _ = write!(
+            out,
+            "\n        Rule #{:02}: field=0x{:02X} ({}: {}) cmp=0x{:08X} ({}) nested=0x{:08X} unk_44=0x{:X} unk_48=0x{:X} child={:?}",
+            ri + 1,
+            rule.field_id,
+            rule.field_id,
+            rule.field_name(),
+            rule.comparison_method,
+            rule.comparison_description(),
+            rule.is_nested_rule_group,
+            rule.unk_44,
+            rule.unk_48,
+            rule.child
+        );
+    }
+}
+
 fn append_added_boma_info(out: &mut String, boma: &BomaSection) {
     match &boma.payload {
         BomaPayload::SmartPlaylistRules(rules) => {
-            let _ = write!(
-                out,
-                "\n      [SmartPlaylistRules 0x00C9]: unk_4=0x{:08X} rule_count={} conjunction={}",
-                rules.unk_4, rules.rule_count, rules.conjunction
-            );
-            for (ri, rule) in rules.rules.iter().enumerate() {
-                let _ = write!(
-                    out,
-                    "\n        Rule #{:02}: field=0x{:02X} ({}: {}) cmp=0x{:08X} ({}) nested=0x{:08X} unk_44=0x{:X} unk_48=0x{:X} child={:?}",
-                    ri + 1,
-                    rule.field_id,
-                    rule.field_id,
-                    rule.field_name(),
-                    rule.comparison_method,
-                    rule.comparison_description(),
-                    rule.is_nested_rule_group,
-                    rule.unk_44,
-                    rule.unk_48,
-                    rule.child
-                );
-            }
+            append_smart_rules_info(out, boma.subtype, rules);
         }
         BomaPayload::SmartPlaylistOptions(opts) => {
             let raw_hex = hex::encode(serialize_le(opts.as_ref()));
             let _ = write!(
                 out,
-                "\n      [SmartPlaylistOptions 0x00CA]: live={} match_rules={} limit={} unit={} ({}) select_method=0x{:02X} ({}: {}) limit_count={} only_checked={} negate_select={} raw_hex={raw_hex}",
+                "\n      [SmartPlaylistOptions 0x{:04X}]: live={} match_rules={} limit={} unit={} ({}) select_method=0x{:02X} ({}: {}) limit_count={} only_checked={} negate_select={} raw_hex={raw_hex}",
+                boma.subtype,
                 opts.checkbox_live_updating,
                 opts.checkbox_enable_matching_rules,
                 opts.checkbox_enable_limit,
@@ -433,32 +679,32 @@ fn append_added_boma_info(out: &mut String, boma: &BomaSection) {
                 opts.negate_limit_selection_method,
             );
         }
-        BomaPayload::StringSection(s) => {
+        BomaPayload::StringSection(_)
+        | BomaPayload::RawStringUtf8 { .. }
+        | BomaPayload::RawStringUtf16Le { .. } => {
             let _ = write!(
                 out,
                 "\n      [boma 0x{:04X} ({})]: {:?}",
                 boma.subtype,
                 boma.subtype_name(),
-                s.decode_text()
+                boma.decode_text()
             );
         }
-        BomaPayload::RawStringUtf8 { .. } | BomaPayload::RawStringUtf16Le { .. } => {
-            let text = boma.decode_text().unwrap_or_default();
+        BomaPayload::PlaylistItem(ipfa) => {
             let _ = write!(
                 out,
-                "\n      [boma 0x{:04X} ({})]: {text:?}",
-                boma.subtype,
-                boma.subtype_name(),
+                "\n      [ipfa 0x{:04X}]: item_pid={:016X} track_pid={:016X}",
+                boma.subtype, ipfa.item_persistent_id, ipfa.track_persistent_id
             );
         }
         BomaPayload::PlaylistItemCompact(ipfa) => {
             let _ = write!(
                 out,
-                "\n      [IPfa 0x00DA]: item_pid={:016X} track_pid={:016X}",
-                ipfa.item_persistent_id, ipfa.track_persistent_id
+                "\n      [IPfa 0x{:04X}]: item_pid={:016X} track_pid={:016X}",
+                boma.subtype, ipfa.item_persistent_id, ipfa.track_persistent_id
             );
         }
-        BomaPayload::Unknown { raw_bytes, .. } => {
+        BomaPayload::BinaryPlist { raw_bytes } | BomaPayload::Unknown { raw_bytes } => {
             let _ = write!(
                 out,
                 "\n      [boma 0x{:04X} ({})]: len={} hex={}",
@@ -468,7 +714,20 @@ fn append_added_boma_info(out: &mut String, boma: &BomaSection) {
                 hex::encode(raw_bytes)
             );
         }
-        _ => {}
+        BomaPayload::Book { extracted_path, .. } => {
+            let _ = write!(
+                out,
+                "\n      [boma 0x{:04X} ({})]: book_path={extracted_path:?}",
+                boma.subtype,
+                boma.subtype_name()
+            );
+        }
+        BomaPayload::TrackNumerics(_)
+        | BomaPayload::TrackPlaysSkips(_)
+        | BomaPayload::VideoInfo(_) => {
+            let _ = write!(out, "\n      [boma 0x{:04X} ({})]", boma.subtype, boma.subtype_name());
+        }
+        other => unreachable!("unhandled BomaPayload variant in diff: {other:?}"),
     }
 }
 
@@ -484,6 +743,8 @@ struct TrackDiffAccumulator {
 fn diff_tracks(
     tracks_a: &HashMap<u64, &TrackItem>,
     tracks_b: &HashMap<u64, &TrackItem>,
+    rows_a: Option<&ExportRowMaps<'_>>,
+    rows_b: Option<&ExportRowMaps<'_>>,
 ) -> TrackDiffAccumulator {
     let mut acc = TrackDiffAccumulator {
         common_tracks: 0,
@@ -494,28 +755,28 @@ fn diff_tracks(
         samples: Vec::new(),
     };
 
-    for (&pid, &itma_b) in tracks_b {
-        if !tracks_a.contains_key(&pid) {
-            let tb = Track::from(itma_b);
-            acc.added_tracks
-                .push(format!("{} ({:?} - {:?})", tb.persistent_id, tb.artist, tb.title));
+    let all_pids: BTreeSet<u64> = tracks_a.keys().chain(tracks_b.keys()).copied().collect();
+    for pid in all_pids {
+        match (tracks_a.get(&pid), tracks_b.get(&pid)) {
+            (None, Some(&itma_b)) => {
+                let tb = Track::from(itma_b);
+                acc.added_tracks
+                    .push(format!("{} ({:?} - {:?})", tb.persistent_id, tb.artist, tb.title));
+            }
+            (Some(&itma_a), None) => {
+                let ta = Track::from(itma_a);
+                acc.removed_tracks
+                    .push(format!("{} ({:?} - {:?})", ta.persistent_id, ta.artist, ta.title));
+            }
+            (Some(&itma_a), Some(&itma_b)) => {
+                acc.common_tracks += 1;
+                let tpid = PersistentId::new(pid);
+                let left_row = rows_a.and_then(|m| m.tracks.get(&tpid).copied());
+                let right_row = rows_b.and_then(|m| m.tracks.get(&tpid).copied());
+                diff_common_track(itma_a, itma_b, left_row, right_row, &mut acc);
+            }
+            (None, None) => {}
         }
-    }
-
-    let mut pids: Vec<u64> = tracks_a.keys().copied().collect();
-    pids.sort_unstable();
-    for pid in pids {
-        let Some(&itma_a) = tracks_a.get(&pid) else {
-            continue;
-        };
-        let Some(&itma_b) = tracks_b.get(&pid) else {
-            let ta = Track::from(itma_a);
-            acc.removed_tracks
-                .push(format!("{} ({:?} - {:?})", ta.persistent_id, ta.artist, ta.title));
-            continue;
-        };
-        acc.common_tracks += 1;
-        diff_common_track(itma_a, itma_b, &mut acc);
     }
 
     acc.added_tracks.truncate(50);
@@ -523,7 +784,13 @@ fn diff_tracks(
     acc
 }
 
-fn diff_common_track(itma_a: &TrackItem, itma_b: &TrackItem, acc: &mut TrackDiffAccumulator) {
+fn diff_common_track(
+    itma_a: &TrackItem,
+    itma_b: &TrackItem,
+    row_a: Option<&TrackRow<'_>>,
+    row_b: Option<&TrackRow<'_>>,
+    acc: &mut TrackDiffAccumulator,
+) {
     let mut itma_changed = Vec::new();
     let mut non_sort_itma_changed = false;
     for (off, va, vb) in diff_4byte_words(&itma_a.header, &itma_b.header, &[]) {
@@ -550,9 +817,10 @@ fn diff_common_track(itma_a: &TrackItem, itma_b: &TrackItem, acc: &mut TrackDiff
         _ => Vec::new(),
     };
 
-    let ta = Track::from(itma_a);
-    let tb = Track::from(itma_b);
-    let mut hl_changes = collect_track_hl_changes(&ta, &tb);
+    let mut hl_changes = match (row_a, row_b) {
+        (Some(ra), Some(rb)) => diff_export_rows(ra, rb),
+        _ => Vec::new(),
+    };
     let subs_a: Vec<u32> = itma_a.bomas.iter().map(|b| b.subtype).collect();
     let subs_b: Vec<u32> = itma_b.bomas.iter().map(|b| b.subtype).collect();
     if subs_a != subs_b {
@@ -565,10 +833,16 @@ fn diff_common_track(itma_a: &TrackItem, itma_b: &TrackItem, acc: &mut TrackDiff
         || !plays_skips_changed.is_empty())
         && acc.samples.len() < 100
     {
+        let (title, artist) = if let Some(rb) = row_b {
+            (rb.title.map(str::to_owned), rb.artist.map(str::to_owned))
+        } else {
+            let tb = Track::from(itma_b);
+            (tb.title, tb.artist)
+        };
         acc.samples.push(TrackDiffSample {
-            persistent_id: ta.persistent_id.to_string(),
-            title: tb.title,
-            artist: tb.artist,
+            persistent_id: PersistentId::new(itma_a.header.track_persistent_id).to_string(),
+            title,
+            artist,
             high_level_changes: hl_changes,
             itma_changed_4byte_offsets: itma_changed,
             numerics_changed_4byte_offsets: numerics_changed,
@@ -606,129 +880,151 @@ fn diff_track_numerics(
     out
 }
 
-fn cmp_hl_field<T: PartialEq + std::fmt::Debug>(
-    changes: &mut Vec<String>,
-    name: &str,
-    left: &T,
-    right: &T,
-) {
-    if left != right {
-        changes.push(format!("{name}: {left:?} -> {right:?}"));
+impl LibraryDiffReport {
+    fn fmt_headers_and_counts(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if !self.hfma_changed_4byte_offsets.is_empty() {
+            writeln!(f, "\nhfma (outer header) 4-byte changes:")?;
+            for (off, va, vb) in &self.hfma_changed_4byte_offsets {
+                writeln!(
+                    f,
+                    "  offset {:>3}..{:>3}: 0x{va:08X} ({va}) -> 0x{vb:08X} ({vb})",
+                    off,
+                    off + 4
+                )?;
+            }
+        }
+        if !self.inner_hfma_changed_4byte_offsets.is_empty() {
+            writeln!(f, "\nhfma (inner header) 4-byte changes:")?;
+            for (off, va, vb) in &self.inner_hfma_changed_4byte_offsets {
+                writeln!(
+                    f,
+                    "  offset {:>3}..{:>3}: 0x{va:08X} ({va}) -> 0x{vb:08X} ({vb})",
+                    off,
+                    off + 4
+                )?;
+            }
+        }
+        if self.hsma_10_hex_a == self.hsma_10_hex_b {
+            writeln!(f, "\nhsma subtype 10 UNCHANGED ({:?})", self.hsma_10_hex_a)?;
+        } else {
+            writeln!(
+                f,
+                "\nhsma subtype 10 CHANGED:\n  A: {:?}\n  B: {:?}",
+                self.hsma_10_hex_a, self.hsma_10_hex_b
+            )?;
+        }
+        if !self.plma_changed_4byte_offsets.is_empty() || !self.plma_boma_changes.is_empty() {
+            writeln!(f, "\nplma (LibraryMaster) changes:")?;
+            for (off, va, vb) in &self.plma_changed_4byte_offsets {
+                writeln!(
+                    f,
+                    "  offset {:>3}..{:>3}: 0x{va:08X} ({va}) -> 0x{vb:08X} ({vb})",
+                    off,
+                    off + 4
+                )?;
+            }
+            for bc in &self.plma_boma_changes {
+                writeln!(f, "  * {bc}")?;
+            }
+        }
+        if !self.section_diffs.is_empty() {
+            writeln!(f, "\nOther section changes ({}):", self.section_diffs.len())?;
+            for sd in &self.section_diffs {
+                writeln!(f, "  {sd}")?;
+            }
+        }
+        writeln!(
+            f,
+            "\nTracks in A: {}, Tracks in B: {}, Common: {}",
+            self.tracks_in_a, self.tracks_in_b, self.common_tracks
+        )?;
+        if !self.added_tracks.is_empty() {
+            writeln!(f, "Added tracks: {}", self.added_tracks.len())?;
+            for t in self.added_tracks.iter().take(10) {
+                writeln!(f, "  + {t}")?;
+            }
+        }
+        if !self.removed_tracks.is_empty() {
+            writeln!(f, "Removed tracks: {}", self.removed_tracks.len())?;
+            for t in self.removed_tracks.iter().take(10) {
+                writeln!(f, "  - {t}")?;
+            }
+        }
+        Ok(())
+    }
+
+    fn fmt_entities(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "\nitma 4-byte offsets that changed across common tracks:")?;
+        for (off, cnt) in &self.itma_offset_change_frequencies {
+            writeln!(f, "  offset {:>3}..{:>3}: changed in {cnt} tracks", off, off + 4)?;
+        }
+        writeln!(
+            f,
+            "\nTrackNumerics (boma 0x01) 4-byte offsets that changed across common tracks:"
+        )?;
+        for (off, cnt) in &self.track_numerics_offset_change_frequencies {
+            writeln!(f, "  offset {:>3}..{:>3}: changed in {cnt} tracks", off, off + 4)?;
+        }
+        if !self.sample_track_diffs.is_empty() {
+            writeln!(f, "\nDetailed Track Diffs ({} tracks):", self.sample_track_diffs.len())?;
+            for td in &self.sample_track_diffs {
+                writeln!(f, "  [Track {}] {:?} - {:?}", td.persistent_id, td.artist, td.title)?;
+                for hl in &td.high_level_changes {
+                    writeln!(f, "    hl: {hl}")?;
+                }
+                for (off, va, vb) in &td.itma_changed_4byte_offsets {
+                    writeln!(
+                        f,
+                        "    itma {:>3}..{:>3}: 0x{va:08X} ({va}) -> 0x{vb:08X} ({vb})",
+                        off,
+                        off + 4
+                    )?;
+                }
+                for (off, va, vb) in &td.numerics_changed_4byte_offsets {
+                    writeln!(
+                        f,
+                        "    num  {:>3}..{:>3}: 0x{va:08X} ({va}) -> 0x{vb:08X} ({vb})",
+                        off,
+                        off + 4
+                    )?;
+                }
+                for (off, va, vb) in &td.plays_skips_changed_4byte_offsets {
+                    writeln!(
+                        f,
+                        "    ps   {:>3}..{:>3}: 0x{va:08X} ({va}) -> 0x{vb:08X} ({vb})",
+                        off,
+                        off + 4
+                    )?;
+                }
+            }
+        }
+        if !self.album_diffs.is_empty() {
+            writeln!(f, "\nAlbum (iama) Diffs ({}):", self.album_diffs.len())?;
+            for ad in &self.album_diffs {
+                writeln!(f, "  {ad}")?;
+            }
+        }
+        if !self.artist_diffs.is_empty() {
+            writeln!(f, "\nArtist (iAma) Diffs ({}):", self.artist_diffs.len())?;
+            for rd in &self.artist_diffs {
+                writeln!(f, "  {rd}")?;
+            }
+        }
+        if !self.playlist_diffs.is_empty() {
+            writeln!(f, "\nPlaylist (lpma) Diffs ({}):", self.playlist_diffs.len())?;
+            for pd in &self.playlist_diffs {
+                writeln!(f, "  {pd}")?;
+            }
+        }
+        Ok(())
     }
 }
 
-fn collect_track_hl_changes(ta: &Track, tb: &Track) -> Vec<String> {
-    let mut changes = Vec::new();
-    collect_track_text_changes(ta, tb, &mut changes);
-    collect_track_flag_changes(ta, tb, &mut changes);
-    collect_track_stat_changes(ta, tb, &mut changes);
-    changes
-}
-
-fn collect_track_text_changes(ta: &Track, tb: &Track, changes: &mut Vec<String>) {
-    cmp_hl_field(changes, "title", &ta.title, &tb.title);
-    cmp_hl_field(changes, "album", &ta.album, &tb.album);
-    cmp_hl_field(changes, "artist", &ta.artist, &tb.artist);
-    cmp_hl_field(changes, "album_artist", &ta.album_artist, &tb.album_artist);
-    cmp_hl_field(changes, "composer", &ta.composer, &tb.composer);
-    cmp_hl_field(changes, "grouping", &ta.grouping, &tb.grouping);
-    cmp_hl_field(changes, "comments", &ta.comments, &tb.comments);
-    cmp_hl_field(changes, "work_name", &ta.work_name, &tb.work_name);
-    cmp_hl_field(changes, "movement_name", &ta.movement_name, &tb.movement_name);
-    cmp_hl_field(changes, "sort_title", &ta.sort_title, &tb.sort_title);
-    cmp_hl_field(changes, "sort_album", &ta.sort_album, &tb.sort_album);
-    cmp_hl_field(changes, "sort_artist", &ta.sort_artist, &tb.sort_artist);
-    cmp_hl_field(changes, "sort_album_artist", &ta.sort_album_artist, &tb.sort_album_artist);
-    cmp_hl_field(changes, "sort_composer", &ta.sort_composer, &tb.sort_composer);
-    cmp_hl_field(changes, "equalizer_preset", &ta.equalizer_preset, &tb.equalizer_preset);
-    cmp_hl_field(changes, "file_url", &ta.file_url, &tb.file_url);
-    cmp_hl_field(changes, "legacy_file_path", &ta.legacy_file_path, &tb.legacy_file_path);
-}
-
-fn collect_track_flag_changes(ta: &Track, tb: &Track, changes: &mut Vec<String>) {
-    cmp_hl_field(changes, "disabled", &ta.disabled, &tb.disabled);
-    cmp_hl_field(changes, "skip_when_shuffling", &ta.skip_when_shuffling, &tb.skip_when_shuffling);
-    cmp_hl_field(
-        changes,
-        "remember_playback_position",
-        &ta.remember_playback_position,
-        &tb.remember_playback_position,
-    );
-    cmp_hl_field(
-        changes,
-        "show_composer_in_all_views",
-        &ta.show_composer_in_all_views,
-        &tb.show_composer_in_all_views,
-    );
-    cmp_hl_field(
-        changes,
-        "use_work_and_movement",
-        &ta.use_work_and_movement,
-        &tb.use_work_and_movement,
-    );
-    cmp_hl_field(
-        changes,
-        "album_is_compilation",
-        &ta.album_is_compilation,
-        &tb.album_is_compilation,
-    );
-    cmp_hl_field(changes, "has_custom_lyrics", &ta.has_custom_lyrics, &tb.has_custom_lyrics);
-    cmp_hl_field(
-        changes,
-        "has_pending_cloud_lyrics_upload",
-        &ta.has_pending_cloud_lyrics_upload,
-        &tb.has_pending_cloud_lyrics_upload,
-    );
-    cmp_hl_field(
-        changes,
-        "has_pending_cloud_lyrics",
-        &ta.has_pending_cloud_lyrics,
-        &tb.has_pending_cloud_lyrics,
-    );
-    cmp_hl_field(
-        changes,
-        "has_unsynced_local_changes",
-        &ta.has_unsynced_local_changes,
-        &tb.has_unsynced_local_changes,
-    );
-    cmp_hl_field(changes, "sort_modes", &ta.sort_modes, &tb.sort_modes);
-}
-
-fn collect_track_stat_changes(ta: &Track, tb: &Track, changes: &mut Vec<String>) {
-    cmp_hl_field(changes, "movement_number", &ta.movement_number, &tb.movement_number);
-    cmp_hl_field(changes, "movement_total", &ta.movement_total, &tb.movement_total);
-    cmp_hl_field(changes, "disc_number", &ta.disc_number, &tb.disc_number);
-    cmp_hl_field(changes, "disc_total", &ta.disc_total, &tb.disc_total);
-    cmp_hl_field(changes, "bpm", &ta.bpm, &tb.bpm);
-    cmp_hl_field(changes, "volume_adjustment", &ta.volume_adjustment, &tb.volume_adjustment);
-    collect_track_playback_changes(ta, tb, changes);
-    cmp_hl_field(changes, "custom_lyrics_hash", &ta.custom_lyrics_hash, &tb.custom_lyrics_hash);
-    cmp_hl_field(changes, "cloud_lyrics", &ta.cloud_lyrics, &tb.cloud_lyrics);
-    cmp_hl_field(changes, "cloud_lyrics_token", &ta.cloud_lyrics_token, &tb.cloud_lyrics_token);
-    cmp_hl_field(changes, "star_rating", &ta.star_rating, &tb.star_rating);
-    cmp_hl_field(changes, "suggestion_flag", &ta.suggestion_flag, &tb.suggestion_flag);
-    cmp_hl_field(changes, "date_modified", &ta.date_modified, &tb.date_modified);
-}
-
-fn collect_track_playback_changes(ta: &Track, tb: &Track, changes: &mut Vec<String>) {
-    cmp_hl_field(changes, "playback_start_ms", &ta.playback_start_ms, &tb.playback_start_ms);
-    cmp_hl_field(changes, "playback_stop_ms", &ta.playback_stop_ms, &tb.playback_stop_ms);
-    cmp_hl_field(
-        changes,
-        "playback_bookmark_ms",
-        &ta.playback_bookmark_ms,
-        &tb.playback_bookmark_ms,
-    );
-    cmp_hl_field(
-        changes,
-        "universal_playback_position_key",
-        &ta.universal_playback_position_key,
-        &tb.universal_playback_position_key,
-    );
-    cmp_hl_field(changes, "play_count", &ta.play_count, &tb.play_count);
-    cmp_hl_field(changes, "true_play_count", &ta.true_play_count, &tb.true_play_count);
-    cmp_hl_field(changes, "skip_count", &ta.skip_count, &tb.skip_count);
-    cmp_hl_field(changes, "true_skip_count", &ta.true_skip_count, &tb.true_skip_count);
+impl fmt::Display for LibraryDiffReport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.fmt_headers_and_counts(f)?;
+        self.fmt_entities(f)
+    }
 }
 
 #[cfg(test)]
@@ -769,17 +1065,26 @@ mod tests {
     }
 
     #[test]
-    fn diff_reports_removed_bomas_and_handles_lpma_unaligned_fields() {
-        // 1. diff_plma reports bomas removed from A -> B
+    fn diff_reports_removed_bomas_multi_boma_pairing_and_lpma_unaligned_fields() {
+        // 1. diff_plma reports removed bomas and multi-boma same-subtype differences
         let mut plma_a = LibraryMasterSection::default();
         plma_a.bomas.push(make_raw_boma(0x01F6, &[1, 2, 3, 4]));
-        let plma_b = LibraryMasterSection::default();
+        plma_a.bomas.push(make_raw_boma(0x01FF, &[0xAA, 0xBB]));
+        let mut plma_b = LibraryMasterSection::default();
+        plma_b.bomas.push(make_raw_boma(0x01FF, &[0xAA, 0xBB]));
+        plma_b.bomas.push(make_raw_boma(0x01FF, &[0xCC, 0xDD]));
         let (_, plma_boma_changes) = diff_plma(Some(&plma_a), Some(&plma_b));
         assert!(
             plma_boma_changes
                 .iter()
                 .any(|m| m.contains("0x01F6") && m.contains("removed")),
             "expected removed plma boma to be reported, got {plma_boma_changes:?}"
+        );
+        assert!(
+            plma_boma_changes
+                .iter()
+                .any(|m| m.contains("0x01FF") && m.contains("changed") && m.contains("ccdd")),
+            "expected multi-boma 0x01FF change to be reported, got {plma_boma_changes:?}"
         );
 
         // 2. diff_changed_playlist reports bomas removed from A -> B and ignores global_counter
@@ -790,7 +1095,7 @@ mod tests {
             vec![make_raw_boma(0x00CD, b"rush-playlist-cloud")],
         );
         let pl_b = make_playlist_item(0x2112, 0x0001_0002, 0x0005_0006, Vec::new());
-        let msg = diff_changed_playlist(0x2112, &pl_a, &pl_b).expect("playlist changed");
+        let msg = diff_changed_playlist(0x2112, &pl_a, &pl_b, &[]).expect("playlist changed");
         assert!(
             msg.contains("0x00CD") && msg.contains("removed"),
             "expected removed playlist boma 0x00CD in: {msg}"
@@ -803,7 +1108,8 @@ mod tests {
         // 3. Changing date_created upper 16 bits (bytes 24..26) must still be reported
         let pl_c = make_playlist_item(0x2112, 0x0002_0002, 0x0003_0004, Vec::new());
         let pl_d = make_playlist_item(0x2112, 0x0001_0002, 0x0003_0004, Vec::new());
-        let date_msg = diff_changed_playlist(0x2112, &pl_d, &pl_c).expect("date_created changed");
+        let date_msg =
+            diff_changed_playlist(0x2112, &pl_d, &pl_c, &[]).expect("date_created changed");
         assert!(
             date_msg.contains("(24,"),
             "expected word 24 diff for date_created change, got: {date_msg}"
@@ -851,5 +1157,43 @@ mod tests {
             Some(hex::encode(&trailer_b).as_str()),
             "hsma_10_hex_b must be exact 65-byte (130-hex-char) trailer without duplicating signature"
         );
+    }
+
+    #[test]
+    fn diff_reports_added_removed_artists_and_trailing_bytes() {
+        let make_minimal = |trailing: &[u8]| {
+            let mut buf = vec![0u8; 160];
+            buf[0..4].copy_from_slice(b"hfma");
+            buf[4..8].copy_from_slice(&160u32.to_le_bytes());
+            buf[8..12].copy_from_slice(&160u32.to_le_bytes());
+            buf[12..14].copy_from_slice(&23u16.to_le_bytes());
+            buf.extend_from_slice(trailing);
+            RawLibraryFile::from_raw_bytes(&buf).expect("parse minimal library")
+        };
+
+        let raw_a = make_minimal(&[]);
+        let raw_b = make_minimal(&[0xDE, 0xAD]);
+        let report = diff_libraries(&raw_a, &raw_b);
+        assert!(
+            report
+                .section_diffs
+                .iter()
+                .any(|s| s.contains("trailing_bytes") && s.contains("dead")),
+            "expected trailing_bytes diff, got {:?}",
+            report.section_diffs
+        );
+        assert_eq!(diff_libraries(&raw_b, &raw_b).section_diffs, Vec::<String>::new());
+
+        let mut artist_left = ArtistItem::default();
+        artist_left.header.artist_persistent_id = 0x1111;
+        let mut artist_right = ArtistItem::default();
+        artist_right.header.artist_persistent_id = 0x2222;
+        let mut left_map = HashMap::new();
+        left_map.insert(0x1111, &artist_left);
+        let mut right_map = HashMap::new();
+        right_map.insert(0x2222, &artist_right);
+        let artist_diffs = diff_artists(&left_map, &right_map, None, None);
+        assert!(artist_diffs.iter().any(|d| d.starts_with("- REMOVED ARTIST")));
+        assert!(artist_diffs.iter().any(|d| d.starts_with("+ ADDED ARTIST")));
     }
 }
