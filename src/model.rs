@@ -2662,7 +2662,12 @@ pub struct PlaylistViewPreferences {
     pub visible_columns: Vec<String>,
 }
 
-/// High-level Domain Model of a parsed `.musicdb` library.
+/// High-level Domain Model of a parsed `.musicdb` or `.tvdb` library.
+///
+/// For lightweight background watchers or partial reads that do not need the full domain model,
+/// see [`RawLibraryFile::read_outer_header`] (reads only the 160-byte outer header and
+/// `revision_hash` without decrypting the payload) and [`RawLibraryFile::open_filtered`] (skips
+/// unneeded `hsma` sections).
 #[non_exhaustive]
 #[derive(Debug, Clone, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -3214,6 +3219,175 @@ pub struct Track {
     pub extra_strings: BTreeMap<String, String>,
 }
 
+/// Which wire field on [`Track`] supplied a resolved [`TrackLocation`].
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum TrackLocationSource {
+    /// macOS `book` security-scoped bookmark (`boma 0x0042`, [`Track::book_path`]).
+    BookPath,
+    /// Percent-decoded `file://` URL (`boma 0x000B`, [`Track::file_url`]).
+    FileUrl,
+    /// Legacy/Windows filesystem path (`boma 0x0043`, [`Track::legacy_file_path`]).
+    LegacyFilePath,
+}
+
+impl fmt::Display for TrackLocationSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::BookPath => f.write_str("BookPath"),
+            Self::FileUrl => f.write_str("FileUrl"),
+            Self::LegacyFilePath => f.write_str("LegacyFilePath"),
+        }
+    }
+}
+
+/// Platform path convention recorded by the OS that wrote a [`TrackLocation`].
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum TrackPathKind {
+    /// POSIX absolute path (macOS, e.g. `/Users/rush/Music/...`).
+    Posix,
+    /// Windows drive-rooted path (e.g. `C:/Users/rush/Music/...`), storing the uppercase ASCII drive letter.
+    WindowsDrive(char),
+    /// Windows UNC network share path (e.g. `//server/share/...`).
+    WindowsUnc {
+        /// UNC server or host name.
+        server: String,
+        /// UNC share name.
+        share: String,
+    },
+    /// Relative path with no leading root or drive prefix.
+    Relative,
+}
+
+impl fmt::Display for TrackPathKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Posix => f.write_str("POSIX"),
+            Self::WindowsDrive(drive) => write!(f, "Windows ({drive}:)"),
+            Self::WindowsUnc { server, share } => write!(f, "UNC (//{server}/{share})"),
+            Self::Relative => f.write_str("Relative"),
+        }
+    }
+}
+
+/// Resolved local filesystem location for a [`Track`], normalized across Apple Music's
+/// macOS (`book_path`), cross-platform (`file://` URL), and Windows (`legacy_file_path`) wire fields.
+///
+/// This is a pure domain projection: it performs no filesystem I/O and never guesses local mount
+/// points. Callers on the same OS can use [`Self::to_path_buf`]; callers reading a library from
+/// another OS or relocated media folder can rebase safely via [`Self::resolve_under_media_folder`]
+/// or [`Self::rebase_root`].
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct TrackLocation {
+    path: String,
+    kind: TrackPathKind,
+    source: TrackLocationSource,
+    media_relative_path: Option<String>,
+}
+
+impl TrackLocation {
+    /// Returns the normalized, percent-decoded, forward-slash full path (with any trailing
+    /// bundle slash such as `.movpkg/` stripped).
+    #[must_use]
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    /// Returns the platform path convention recorded by the library's host OS.
+    #[must_use]
+    pub const fn kind(&self) -> &TrackPathKind {
+        &self.kind
+    }
+
+    /// Returns which wire field supplied this location.
+    #[must_use]
+    pub const fn source(&self) -> TrackLocationSource {
+        self.source
+    }
+
+    /// Returns the forward-slash path relative to the library's media folder when the track
+    /// resides inside it, or `None` when outside or when media-folder metadata is absent.
+    #[must_use]
+    pub fn media_relative_path(&self) -> Option<&str> {
+        self.media_relative_path.as_deref()
+    }
+
+    /// Returns the forward-slash path stripped of its platform root prefix (`/` for POSIX,
+    /// `X:/` for Windows drives, `//server/share/` for UNC shares, unchanged for relative paths).
+    #[must_use]
+    pub fn root_relative_path(&self) -> &str {
+        match &self.kind {
+            TrackPathKind::Posix => self.path.strip_prefix('/').unwrap_or(&self.path),
+            TrackPathKind::WindowsDrive(_) => self.path.get(3..).unwrap_or(""),
+            TrackPathKind::WindowsUnc { server, share } => {
+                let prefix_len = 2 + server.len() + 1 + share.len();
+                let rest = self.path.get(prefix_len..).unwrap_or("");
+                rest.strip_prefix('/').unwrap_or(rest)
+            }
+            TrackPathKind::Relative => &self.path,
+        }
+    }
+
+    /// Converts this location to a native [`PathBuf`] for same-OS filesystem access.
+    #[must_use]
+    pub fn to_path_buf(&self) -> PathBuf {
+        let mut out = match &self.kind {
+            TrackPathKind::Posix => PathBuf::from("/"),
+            TrackPathKind::WindowsDrive(drive) => {
+                if cfg!(windows) {
+                    PathBuf::from(format!("{drive}:\\"))
+                } else {
+                    PathBuf::from(format!("{drive}:/"))
+                }
+            }
+            TrackPathKind::WindowsUnc { server, share } => {
+                if cfg!(windows) {
+                    PathBuf::from(format!("\\\\{server}\\{share}"))
+                } else {
+                    PathBuf::from(format!("//{server}/{share}"))
+                }
+            }
+            TrackPathKind::Relative => PathBuf::new(),
+        };
+        for seg in self.root_relative_path().split('/').filter(|s| !s.is_empty()) {
+            out.push(seg);
+        }
+        out
+    }
+
+    /// Resolves this track beneath a caller-supplied media folder root using native path
+    /// separators.
+    ///
+    /// Returns `None` if [`Self::media_relative_path`] is `None` or if any path segment would
+    /// escape `media_root` (such as `..` or a drive-prefixed segment).
+    #[must_use]
+    pub fn resolve_under_media_folder(&self, media_root: impl AsRef<Path>) -> Option<PathBuf> {
+        let rel = self.media_relative_path.as_deref()?;
+        join_safe_relative_segments(media_root.as_ref(), rel)
+    }
+
+    /// Rebases [`Self::root_relative_path`] onto a caller-supplied root directory (for example,
+    /// mapping a `WindowsDrive('C')` track onto `/mnt/windows` on Linux).
+    ///
+    /// Returns `None` if any path segment would escape `new_root` (such as `..` or a
+    /// drive-prefixed segment).
+    #[must_use]
+    pub fn rebase_root(&self, new_root: impl AsRef<Path>) -> Option<PathBuf> {
+        join_safe_relative_segments(new_root.as_ref(), self.root_relative_path())
+    }
+}
+
+impl fmt::Display for TrackLocation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.path)
+    }
+}
+
 impl Track {
     /// Returns the star rating on a `0..=5` star scale (`star_rating / 20`).
     #[must_use]
@@ -3225,6 +3399,34 @@ impl Track {
     #[must_use]
     pub const fn has_embedded_artwork(&self) -> bool {
         matches!(self.embedded_artwork, Some(EmbeddedArtworkKind::Embedded))
+    }
+
+    /// Resolves this track's local filesystem location from [`Self::book_path`],
+    /// [`Self::file_url`] (`file://` only), or [`Self::legacy_file_path`], in that order.
+    ///
+    /// Precedence prefers `book_path` (live macOS security-scoped bookmark), then decoded
+    /// `file://` `file_url` (updated on Windows/macOS migrations), and finally `legacy_file_path`
+    /// (which can retain stale pre-migration iTunes paths). Non-`file://` URLs (such as `http://`
+    /// streams) return `None`.
+    ///
+    /// To also compute [`TrackLocation::media_relative_path`] against the library's media folder,
+    /// call [`Library::track_location`].
+    #[must_use]
+    pub fn local_location(&self) -> Option<TrackLocation> {
+        if let Some(book) = self.book_path.as_deref()
+            && let Some(loc) = parse_raw_local_path(book, TrackLocationSource::BookPath)
+        {
+            return Some(loc);
+        }
+        if let Some(url) = self.file_url.as_deref()
+            && let Some(loc) = parse_local_file_url(url)
+        {
+            return Some(loc);
+        }
+        if let Some(legacy) = self.legacy_file_path.as_deref() {
+            return parse_raw_local_path(legacy, TrackLocationSource::LegacyFilePath);
+        }
+        None
     }
 }
 
@@ -3401,6 +3603,16 @@ impl Library {
     /// Returns [`MusicDbError::LibraryNotFound`] if no default library is found, or [`MusicDbError`] if parsing fails.
     pub fn open_default() -> Result<Self> {
         let path = discover_default_library_path().ok_or(MusicDbError::LibraryNotFound)?;
+        Self::open(path)
+    }
+
+    /// Opens the user's default Apple TV `.tvlibrary` bundle on the current system.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MusicDbError::LibraryNotFound`] if no default Apple TV library is found, or [`MusicDbError`] if parsing fails.
+    pub fn open_default_tv() -> Result<Self> {
+        let path = discover_default_tv_library_path().ok_or(MusicDbError::LibraryNotFound)?;
         Self::open(path)
     }
 
@@ -3709,6 +3921,326 @@ impl Library {
             .map_or(&[][..], Vec::as_slice);
         indices.iter().filter_map(|&idx| self.tracks.get(idx))
     }
+
+    /// Looks up the [`Album`] associated with `track` via [`Track::album_persistent_id`] in $O(1)$ time.
+    #[must_use]
+    pub fn track_album(&self, track: &Track) -> Option<&Album> {
+        track.album_persistent_id.and_then(|id| self.album_by_id(id))
+    }
+
+    /// Looks up the [`Artist`] associated with `track` via [`Track::artist_persistent_id`] in $O(1)$ time.
+    #[must_use]
+    pub fn track_artist(&self, track: &Track) -> Option<&Artist> {
+        track.artist_persistent_id.and_then(|id| self.artist_by_id(id))
+    }
+
+    /// Resolves a [`Track`]'s local filesystem location, populating
+    /// [`TrackLocation::media_relative_path`] when the track sits inside this library's media
+    /// folder (`metadata.media_folder_uri` / `metadata.media_folder_path`).
+    ///
+    /// Returns `None` for cloud-only tracks or non-`file://` stream URLs.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::path::Path;
+    /// use musicdb::{Library, Track, TrackPathKind};
+    ///
+    /// let mut lib = Library::default();
+    /// lib.metadata.media_folder_uri =
+    ///     Some("file://localhost/C:/Users/rush/Music/Apple%20Music/Media/".to_owned());
+    /// let mut track = Track::default();
+    /// track.file_url = Some(
+    ///     "file://localhost/C:/Users/rush/Music/Apple%20Music/Media/Music/Rush/Moving%20Pictures/01%20Tom%20Sawyer.m4a"
+    ///         .to_owned(),
+    /// );
+    ///
+    /// let loc = lib.track_location(&track).expect("local track");
+    /// assert_eq!(loc.kind(), &TrackPathKind::WindowsDrive('C'));
+    /// assert_eq!(
+    ///     loc.media_relative_path(),
+    ///     Some("Music/Rush/Moving Pictures/01 Tom Sawyer.m4a")
+    /// );
+    /// assert_eq!(
+    ///     loc.resolve_under_media_folder(Path::new("/mnt/media")),
+    ///     Some(Path::new("/mnt/media/Music/Rush/Moving Pictures/01 Tom Sawyer.m4a").to_path_buf())
+    /// );
+    /// ```
+    #[must_use]
+    pub fn track_location(&self, track: &Track) -> Option<TrackLocation> {
+        let mut loc = track.local_location()?;
+        if let Some(media_folder) = resolve_media_folder_location(&self.metadata) {
+            loc.media_relative_path = strip_media_folder_prefix(&loc, &media_folder);
+        }
+        Some(loc)
+    }
+}
+
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn percent_decode_utf8(input: &str) -> Option<String> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while let Some(&b) = bytes.get(i) {
+        if b == b'%'
+            && let Some(&hi_b) = bytes.get(i + 1)
+            && let Some(&lo_b) = bytes.get(i + 2)
+            && let (Some(hi), Some(lo)) = (hex_nibble(hi_b), hex_nibble(lo_b))
+        {
+            let decoded = (hi << 4) | lo;
+            if decoded == 0 {
+                return None;
+            }
+            out.push(decoded);
+            i += 3;
+        } else {
+            if b == 0 {
+                return None;
+            }
+            out.push(b);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+fn has_drive_prefix(s: &str) -> Option<(char, &str)> {
+    let bytes = s.as_bytes();
+    let &first = bytes.first()?;
+    if !first.is_ascii_alphabetic() || bytes.get(1) != Some(&b':') {
+        return None;
+    }
+    let rest = s.get(2..)?;
+    if rest.is_empty() || rest.starts_with('/') {
+        Some((char::from(first).to_ascii_uppercase(), rest))
+    } else {
+        None
+    }
+}
+
+fn collapse_segments(raw: &str) -> String {
+    raw.split('/').filter(|s| !s.is_empty()).collect::<Vec<_>>().join("/")
+}
+
+fn build_unc_location(raw: &str, source: TrackLocationSource) -> Option<TrackLocation> {
+    let mut parts = raw.split('/').filter(|s| !s.is_empty());
+    let server = parts.next()?.to_owned();
+    let share = parts.next()?.to_owned();
+    let tail: Vec<&str> = parts.collect();
+    let path = if tail.is_empty() {
+        format!("//{server}/{share}")
+    } else {
+        format!("//{server}/{share}/{}", tail.join("/"))
+    };
+    Some(TrackLocation {
+        path,
+        kind: TrackPathKind::WindowsUnc { server, share },
+        source,
+        media_relative_path: None,
+    })
+}
+
+fn parse_raw_local_path(raw: &str, source: TrackLocationSource) -> Option<TrackLocation> {
+    if raw.is_empty() || raw.contains('\0') {
+        return None;
+    }
+    let normalized = raw.replace('\\', "/");
+    if let Some(unc) = normalized
+        .strip_prefix("//?/UNC/")
+        .or_else(|| normalized.strip_prefix("//?/unc/"))
+    {
+        return build_unc_location(unc, source);
+    }
+    let body = normalized.strip_prefix("//?/").unwrap_or(&normalized);
+
+    if let Some(unc) = body.strip_prefix("//") {
+        return build_unc_location(unc, source);
+    }
+    if let Some((drive, rest)) = has_drive_prefix(body) {
+        let clean = collapse_segments(rest);
+        let path = if clean.is_empty() {
+            format!("{drive}:/")
+        } else {
+            format!("{drive}:/{clean}")
+        };
+        return Some(TrackLocation {
+            path,
+            kind: TrackPathKind::WindowsDrive(drive),
+            source,
+            media_relative_path: None,
+        });
+    }
+    if let Some(rest) = body.strip_prefix('/') {
+        let clean = collapse_segments(rest);
+        let path = if clean.is_empty() {
+            "/".to_owned()
+        } else {
+            format!("/{clean}")
+        };
+        return Some(TrackLocation {
+            path,
+            kind: TrackPathKind::Posix,
+            source,
+            media_relative_path: None,
+        });
+    }
+    let clean = collapse_segments(body);
+    if clean.is_empty() {
+        return None;
+    }
+    Some(TrackLocation {
+        path: clean,
+        kind: TrackPathKind::Relative,
+        source,
+        media_relative_path: None,
+    })
+}
+
+fn parse_local_file_url(url: &str) -> Option<TrackLocation> {
+    let scheme = url.get(..7)?;
+    if !scheme.eq_ignore_ascii_case("file://") {
+        return None;
+    }
+    let rest = url.get(7..)?;
+    if rest.is_empty() {
+        return None;
+    }
+
+    // `file:////server/share/...` (4 slashes) -> UNC share.
+    if let Some(unc_encoded) = rest.strip_prefix("//") {
+        let decoded = percent_decode_utf8(unc_encoded)?.replace('\\', "/");
+        return build_unc_location(&decoded, TrackLocationSource::FileUrl);
+    }
+
+    let local_part = if rest.len() >= 10
+        && rest.get(..10).is_some_and(|p| p.eq_ignore_ascii_case("localhost/"))
+    {
+        rest.get(10..)?
+    } else if let Some(after_slash) = rest.strip_prefix('/') {
+        after_slash
+    } else {
+        // Non-empty host other than `localhost` -> UNC share (`file://server/share/...`).
+        let decoded = percent_decode_utf8(rest)?.replace('\\', "/");
+        return build_unc_location(&decoded, TrackLocationSource::FileUrl);
+    };
+
+    let decoded = percent_decode_utf8(local_part)?.replace('\\', "/");
+    if let Some((drive, tail)) = has_drive_prefix(&decoded) {
+        let clean = collapse_segments(tail);
+        let path = if clean.is_empty() {
+            format!("{drive}:/")
+        } else {
+            format!("{drive}:/{clean}")
+        };
+        return Some(TrackLocation {
+            path,
+            kind: TrackPathKind::WindowsDrive(drive),
+            source: TrackLocationSource::FileUrl,
+            media_relative_path: None,
+        });
+    }
+
+    let clean = collapse_segments(&decoded);
+    let path = if clean.is_empty() {
+        "/".to_owned()
+    } else {
+        format!("/{clean}")
+    };
+    Some(TrackLocation {
+        path,
+        kind: TrackPathKind::Posix,
+        source: TrackLocationSource::FileUrl,
+        media_relative_path: None,
+    })
+}
+
+fn resolve_media_folder_location(metadata: &LibraryMetadata) -> Option<TrackLocation> {
+    metadata
+        .media_folder_uri
+        .as_deref()
+        .and_then(parse_local_file_url)
+        .or_else(|| {
+            metadata
+                .media_folder_path
+                .as_deref()
+                .and_then(|p| parse_raw_local_path(p, TrackLocationSource::LegacyFilePath))
+        })
+}
+
+fn strip_media_folder_prefix(track: &TrackLocation, media: &TrackLocation) -> Option<String> {
+    let case_insensitive = match (&track.kind, &media.kind) {
+        (TrackPathKind::Posix, TrackPathKind::Posix) => false,
+        (TrackPathKind::WindowsDrive(a), TrackPathKind::WindowsDrive(b)) if a == b => true,
+        (
+            TrackPathKind::WindowsUnc {
+                server: s1,
+                share: sh1,
+            },
+            TrackPathKind::WindowsUnc {
+                server: s2,
+                share: sh2,
+            },
+        ) if s1.eq_ignore_ascii_case(s2) && sh1.eq_ignore_ascii_case(sh2) => true,
+        _ => return None,
+    };
+
+    let media_segs: Vec<&str> = media
+        .root_relative_path()
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .collect();
+    let track_segs: Vec<&str> = track
+        .root_relative_path()
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    if track_segs.len() <= media_segs.len() {
+        return None;
+    }
+    let matches_prefix = track_segs.iter().zip(media_segs.iter()).all(|(t, m)| {
+        if case_insensitive {
+            t.eq_ignore_ascii_case(m)
+        } else {
+            t == m
+        }
+    });
+    if !matches_prefix {
+        return None;
+    }
+
+    let tail = track_segs.get(media_segs.len()..)?;
+    if tail.iter().any(|&seg| !is_safe_relative_segment(seg)) {
+        return None;
+    }
+    Some(tail.join("/"))
+}
+
+fn is_safe_relative_segment(seg: &str) -> bool {
+    if seg.is_empty() || seg == "." || seg == ".." || seg.contains(['\0', '/', '\\']) {
+        return false;
+    }
+    // Reject Windows drive-prefixed segments like `C:` or `C:foo` that would reset `PathBuf::push` on Windows.
+    let bytes = seg.as_bytes();
+    !(bytes.first().is_some_and(u8::is_ascii_alphabetic) && bytes.get(1) == Some(&b':'))
+}
+
+fn join_safe_relative_segments(base: &Path, rel: &str) -> Option<PathBuf> {
+    let mut out = base.to_path_buf();
+    for seg in rel.split('/').filter(|s| !s.is_empty() && *s != ".") {
+        if !is_safe_relative_segment(seg) {
+            return None;
+        }
+        out.push(seg);
+    }
+    Some(out)
 }
 
 /// Sentinel value (`-3` as `u64`) written into track `sagaId` slots for Apple Music catalog items.
@@ -7592,5 +8124,191 @@ mod tests {
             &mut meta,
         );
         assert_eq!(meta.library_domain, LibraryDomain::Tv);
+    }
+
+    #[test]
+    fn test_track_location_resolution_and_rebasing() {
+        // 1. Windows local track with stale legacy_file_path: file_url wins over legacy_file_path.
+        let mut win_lib = Library::default();
+        win_lib.metadata.media_folder_uri =
+            Some("file://localhost/C:/Users/rush/Music/Apple%20Music/Media/".to_owned());
+        win_lib.metadata.media_folder_path =
+            Some(r"C:\Users\rush\Music\Apple Music\Media".to_owned());
+
+        let win_track = Track {
+            file_url: Some(
+                "file://localhost/C:/Users/rush/Music/Apple%20Music/Media/Music/Rush/Caf%C3%A9/01%20Tom%20Sawyer.m4a"
+                    .to_owned(),
+            ),
+            legacy_file_path: Some(
+                r"C:\Users\rush\Music\iTunes\iTunes Media\Music\Rush\Café\01 Tom Sawyer.m4a"
+                    .to_owned(),
+            ),
+            ..Default::default()
+        };
+        let loc = win_lib.track_location(&win_track).expect("win location");
+        assert_eq!(loc.source(), TrackLocationSource::FileUrl);
+        assert_eq!(loc.kind(), &TrackPathKind::WindowsDrive('C'));
+        assert_eq!(
+            loc.path(),
+            "C:/Users/rush/Music/Apple Music/Media/Music/Rush/Café/01 Tom Sawyer.m4a"
+        );
+        assert_eq!(loc.media_relative_path(), Some("Music/Rush/Café/01 Tom Sawyer.m4a"));
+        assert_eq!(
+            loc.root_relative_path(),
+            "Users/rush/Music/Apple Music/Media/Music/Rush/Café/01 Tom Sawyer.m4a"
+        );
+        assert_eq!(
+            loc.resolve_under_media_folder(Path::new("/srv/media")),
+            Some(PathBuf::from("/srv/media/Music/Rush/Café/01 Tom Sawyer.m4a"))
+        );
+        assert_eq!(
+            loc.rebase_root(Path::new("/mnt/win")),
+            Some(PathBuf::from(
+                "/mnt/win/Users/rush/Music/Apple Music/Media/Music/Rush/Café/01 Tom Sawyer.m4a"
+            ))
+        );
+
+        // 2. Trailing slash on `.movpkg/` bundle is stripped cleanly.
+        let movpkg_track = Track {
+            file_url: Some(
+                "file://localhost/C:/Users/rush/Music/Apple%20Music/Media/Apple%20Music/Rush/Moving%20Pictures/01%20YYZ.movpkg/"
+                    .to_owned(),
+            ),
+            ..Default::default()
+        };
+        let movpkg_loc = win_lib.track_location(&movpkg_track).expect("movpkg");
+        assert_eq!(
+            movpkg_loc.path(),
+            "C:/Users/rush/Music/Apple Music/Media/Apple Music/Rush/Moving Pictures/01 YYZ.movpkg"
+        );
+        assert_eq!(
+            movpkg_loc.media_relative_path(),
+            Some("Apple Music/Rush/Moving Pictures/01 YYZ.movpkg")
+        );
+
+        // 3. Track outside media folder (or sibling directory `Media2`) has `media_relative_path == None`.
+        let external_track = Track {
+            file_url: Some(
+                "file://localhost/C:/Users/rush/Music/Apple%20Music/Media2/Limelight.mp3"
+                    .to_owned(),
+            ),
+            ..Default::default()
+        };
+        let ext_loc = win_lib.track_location(&external_track).expect("external");
+        assert_eq!(ext_loc.media_relative_path(), None);
+        assert_eq!(ext_loc.resolve_under_media_folder("/srv/media"), None);
+        assert_eq!(
+            ext_loc.rebase_root("/mnt/win"),
+            Some(PathBuf::from("/mnt/win/Users/rush/Music/Apple Music/Media2/Limelight.mp3"))
+        );
+    }
+
+    #[test]
+    fn test_track_location_macos_unc_and_safety() {
+        // 1. macOS `book_path` wins over `file_url` and computes POSIX media-relative path.
+        let mut mac_lib = Library::default();
+        mac_lib.metadata.media_folder_path =
+            Some("/Users/rush/Music/Music/Media.localized".to_owned());
+        let mac_track = Track {
+            book_path: Some(
+                "/Users/rush/Music/Music/Media.localized/Music/Rush/2112/01 Overture.m4a"
+                    .to_owned(),
+            ),
+            file_url: Some("file:///Users/rush/Old/01%20Overture.m4a".to_owned()),
+            ..Default::default()
+        };
+        let mac_loc = mac_lib.track_location(&mac_track).expect("mac loc");
+        assert_eq!(mac_loc.source(), TrackLocationSource::BookPath);
+        assert_eq!(mac_loc.kind(), &TrackPathKind::Posix);
+        assert_eq!(mac_loc.media_relative_path(), Some("Music/Rush/2112/01 Overture.m4a"));
+
+        // 5. Legacy-only Windows UNC and extended-length `\\?\` paths + encoded `C%3A`.
+        let unc_track = Track {
+            legacy_file_path: Some(r"\\?\UNC\nas\Music\Rush\Subdivisions.flac".to_owned()),
+            ..Default::default()
+        };
+        let unc_loc = unc_track.local_location().expect("unc");
+        assert_eq!(unc_loc.source(), TrackLocationSource::LegacyFilePath);
+        assert_eq!(
+            unc_loc.kind(),
+            &TrackPathKind::WindowsUnc {
+                server: "nas".to_owned(),
+                share: "Music".to_owned(),
+            }
+        );
+        assert_eq!(unc_loc.path(), "//nas/Music/Rush/Subdivisions.flac");
+        assert_eq!(unc_loc.root_relative_path(), "Rush/Subdivisions.flac");
+
+        let encoded_colon = Track {
+            file_url: Some("file://localhost/d%3A/Rush/Xanadu.m4a".to_owned()),
+            ..Default::default()
+        };
+        let enc_loc = encoded_colon.local_location().expect("encoded colon");
+        assert_eq!(enc_loc.kind(), &TrackPathKind::WindowsDrive('D'));
+        assert_eq!(enc_loc.path(), "D:/Rush/Xanadu.m4a");
+
+        // 3. Non-file URLs and cloud-only tracks return `None`.
+        let mut win_lib = Library::default();
+        win_lib.metadata.media_folder_uri =
+            Some("file://localhost/C:/Users/rush/Music/Apple%20Music/Media/".to_owned());
+        let stream_track = Track {
+            file_url: Some("https://stream.example.com/rush/live.m3u8".to_owned()),
+            ..Default::default()
+        };
+        assert_eq!(win_lib.track_location(&stream_track), None);
+        assert_eq!(win_lib.track_location(&Track::default()), None);
+
+        // 7. Path traversal (`..`) and NUL bytes are rejected safely.
+        let traversal = Track {
+            file_url: Some(
+                "file://localhost/C:/Users/rush/Music/Apple%20Music/Media/../../etc/passwd"
+                    .to_owned(),
+            ),
+            ..Default::default()
+        };
+        let trav_loc = win_lib.track_location(&traversal).expect("parsed raw");
+        assert_eq!(trav_loc.media_relative_path(), None);
+        assert_eq!(trav_loc.rebase_root("/mnt/win"), None);
+
+        let nul_track = Track {
+            file_url: Some("file:///Users/rush/evil%00.m4a".to_owned()),
+            ..Default::default()
+        };
+        assert_eq!(nul_track.local_location(), None);
+    }
+
+    #[test]
+    fn test_track_album_and_track_artist_helpers() {
+        let mut lib = Library::default();
+        let album_id = PersistentId::new(0xAAAA_BBBB_CCCC_DDDD);
+        let artist_id = PersistentId::new(0x1111_2222_3333_4444);
+        lib.albums.push(Album {
+            persistent_id: album_id,
+            title: Some("Moving Pictures".to_owned()),
+            ..Default::default()
+        });
+        lib.artists.push(Artist {
+            persistent_id: artist_id,
+            name: Some("Rush".to_owned()),
+            ..Default::default()
+        });
+        lib.tracks.push(Track {
+            persistent_id: PersistentId::new(0x9999),
+            title: Some("Tom Sawyer".to_owned()),
+            album_persistent_id: Some(album_id),
+            artist_persistent_id: Some(artist_id),
+            ..Default::default()
+        });
+        lib.rebuild_indexes();
+
+        let track = lib.tracks.first().expect("track");
+        assert_eq!(
+            lib.track_album(track).and_then(|a| a.title.as_deref()),
+            Some("Moving Pictures")
+        );
+        assert_eq!(lib.track_artist(track).and_then(|a| a.name.as_deref()), Some("Rush"));
+        assert_eq!(lib.track_album(&Track::default()), None);
+        assert_eq!(lib.track_artist(&Track::default()), None);
     }
 }
