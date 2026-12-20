@@ -382,3 +382,83 @@ fn test_item_boma_count_and_child_size_bounded_to_item_total_size() {
         "expected TruncatedSection(boma(subtype=0x00ff), needed=48, available=4), got {err:?}"
     );
 }
+
+#[test]
+fn test_book_payload_caps_aliased_offset_amplification() {
+    // Craft a tiny (~3 KiB) macOS `book` payload where 64 TOC entries all alias one 256-item
+    // array whose 256 offsets all alias one 1 KiB string record. Without global component and
+    // decoded-byte caps, this amplifies ~3 KiB into 16,384 components (~16 MiB).
+    let header_size = 48u32;
+    let mut data = Vec::new();
+    // Reserve data_section[0..4] for first TOC offset
+    data.extend_from_slice(&0u32.to_le_bytes());
+
+    // Record 1: 1 KiB BOOK_TYPE_STRING ("a" * 1024)
+    let str_rel = u32::try_from(data.len()).unwrap();
+    data.extend_from_slice(&1024u32.to_le_bytes());
+    data.extend_from_slice(&0x0101u32.to_le_bytes());
+    data.extend_from_slice(&[b'a'; 1024]);
+
+    // Record 2: BOOK_TYPE_ARRAY with 256 offsets all pointing to `str_rel`
+    let arr_rel = u32::try_from(data.len()).unwrap();
+    let arr_items = 256u32;
+    data.extend_from_slice(&(arr_items * 4).to_le_bytes());
+    data.extend_from_slice(&0x0601u32.to_le_bytes());
+    for _ in 0..arr_items {
+        data.extend_from_slice(&str_rel.to_le_bytes());
+    }
+
+    // TOC with 64 entries all pointing to `arr_rel` (first entry is BOOK_KEY_PATH = 0x1004)
+    let toc_rel = u32::try_from(data.len()).unwrap();
+    data[0..4].copy_from_slice(&toc_rel.to_le_bytes());
+    let entry_count = 64u32;
+    let toc_size = 20 + entry_count * 12;
+    data.extend_from_slice(&toc_size.to_le_bytes());
+    data.extend_from_slice(&0xFFFF_FFFEu32.to_le_bytes()); // BOOK_TOC_MAGIC
+    data.extend_from_slice(&0u32.to_le_bytes()); // flags
+    data.extend_from_slice(&0u32.to_le_bytes()); // next_toc_rel
+    data.extend_from_slice(&entry_count.to_le_bytes());
+    for i in 0..entry_count {
+        let key = if i == 0 { 0x1004u32 } else { 0x2000u32 + i };
+        data.extend_from_slice(&key.to_le_bytes());
+        data.extend_from_slice(&arr_rel.to_le_bytes());
+        data.extend_from_slice(&0u32.to_le_bytes());
+    }
+
+    let total_size = header_size + u32::try_from(data.len()).unwrap();
+    let mut book = vec![0u8; usize::try_from(header_size).unwrap()];
+    book[0..4].copy_from_slice(b"book");
+    book[4..8].copy_from_slice(&total_size.to_le_bytes());
+    book[12..16].copy_from_slice(&header_size.to_le_bytes());
+    book.extend_from_slice(&data);
+
+    let boma_bytes = make_boma_bytes(0x0042, &book);
+    let parsed = BomaSection::read_le(&mut Cursor::new(&boma_bytes))
+        .expect("aliased book payload must parse losslessly without OOM");
+    match &parsed.payload {
+        BomaPayload::Book {
+            components,
+            raw_bytes,
+            ..
+        } => {
+            assert_eq!(raw_bytes, &book, "raw_bytes must remain lossless");
+            assert!(
+                components.len() <= 1024,
+                "components must be capped (got {})",
+                components.len()
+            );
+            let total_bytes: usize = components.iter().map(String::len).sum();
+            assert!(
+                total_bytes <= 64 * 1024,
+                "total decoded bytes must be capped (got {total_bytes})"
+            );
+        }
+        other => panic!("expected BomaPayload::Book, got {other:?}"),
+    }
+
+    let mut roundtrip = Vec::new();
+    parsed
+        .write_le(&mut Cursor::new(&mut roundtrip))
+        .expect("serialize aliased book boma");
+    assert_eq!(roundtrip, boma_bytes);
+}

@@ -591,6 +591,58 @@ const BOOK_TYPE_ARRAY: u32 = 0x0601;
 const BOOK_TYPE_URL: u32 = 0x0901;
 const MAX_BOOK_TOC_COUNT: usize = 64;
 const MAX_BOOK_ARRAY_ITEMS: usize = 1024;
+const MAX_BOOK_COMPONENTS: usize = 1024;
+const MAX_BOOK_DECODED_BYTES: usize = 64 * 1024;
+const MAX_BOOK_RECORD_VISITS: usize = 4096;
+
+struct BookParseState {
+    path_parts: Option<Vec<String>>,
+    components: Vec<String>,
+    decoded_bytes: usize,
+    record_visits: usize,
+}
+
+impl BookParseState {
+    const fn new() -> Self {
+        Self {
+            path_parts: None,
+            components: Vec::new(),
+            decoded_bytes: 0,
+            record_visits: 0,
+        }
+    }
+
+    const fn is_exhausted(&self) -> bool {
+        self.components.len() >= MAX_BOOK_COMPONENTS
+            || self.decoded_bytes >= MAX_BOOK_DECODED_BYTES
+            || self.record_visits >= MAX_BOOK_RECORD_VISITS
+    }
+
+    const fn record_visit(&mut self) -> bool {
+        if self.record_visits >= MAX_BOOK_RECORD_VISITS {
+            return false;
+        }
+        self.record_visits += 1;
+        true
+    }
+
+    fn try_push_bytes(&mut self, raw: &[u8]) -> Option<usize> {
+        if self.components.len() >= MAX_BOOK_COMPONENTS {
+            return None;
+        }
+        let end = raw.iter().rposition(|&b| b != 0).map_or(0, |i| i + 1);
+        let trimmed = raw.get(..end).unwrap_or_default();
+        let remaining = MAX_BOOK_DECODED_BYTES.saturating_sub(self.decoded_bytes);
+        if trimmed.is_empty() || trimmed.len() > remaining {
+            return None;
+        }
+        let text = std::str::from_utf8(trimmed).ok()?;
+        self.decoded_bytes += text.len();
+        let idx = self.components.len();
+        self.components.push(text.to_owned());
+        Some(idx)
+    }
+}
 
 fn read_book_record(data_section: &[u8], rel: usize) -> Option<(u32, &[u8])> {
     let len_u32 = read_u32_le(data_section, rel)?;
@@ -602,25 +654,20 @@ fn read_book_record(data_section: &[u8], rel: usize) -> Option<(u32, &[u8])> {
     Some((data_type, body))
 }
 
-fn decode_book_utf8(bytes: &[u8]) -> Option<String> {
-    let text = std::str::from_utf8(bytes).ok()?.trim_end_matches('\0');
-    (!text.is_empty()).then(|| text.to_owned())
-}
-
-fn read_book_string_array(data_section: &[u8], body: &[u8]) -> Vec<String> {
-    let mut items = Vec::new();
+fn read_book_string_array(data_section: &[u8], body: &[u8], state: &mut BookParseState) {
     for chunk in body.as_chunks::<4>().0.iter().take(MAX_BOOK_ARRAY_ITEMS) {
+        if state.is_exhausted() || !state.record_visit() {
+            break;
+        }
         let Ok(item_rel) = usize::try_from(u32::from_le_bytes(*chunk)) else {
             continue;
         };
         if let Some((item_type, item_body)) = read_book_record(data_section, item_rel)
             && (item_type == BOOK_TYPE_STRING || item_type == BOOK_TYPE_URL)
-            && let Some(s) = decode_book_utf8(item_body)
         {
-            items.push(s);
+            let _ = state.try_push_bytes(item_body);
         }
     }
-    items
 }
 
 fn format_book_path(parts: &[String]) -> Option<String> {
@@ -635,13 +682,11 @@ fn format_book_path(parts: &[String]) -> Option<String> {
     Some(format!("/{}", cleaned.join("/")))
 }
 
-fn parse_book_toc_entries(
-    data_section: &[u8],
-    entries_slice: &[u8],
-    path_parts: &mut Option<Vec<String>>,
-    components: &mut Vec<String>,
-) {
+fn parse_book_toc_entries(data_section: &[u8], entries_slice: &[u8], state: &mut BookParseState) {
     for entry in entries_slice.as_chunks::<12>().0 {
+        if state.is_exhausted() || !state.record_visit() {
+            break;
+        }
         let Some(raw_key) = read_u32_le(entry, 0) else {
             continue;
         };
@@ -654,19 +699,24 @@ fn parse_book_toc_entries(
         };
         match data_type {
             BOOK_TYPE_STRING | BOOK_TYPE_URL => {
-                if let Some(s) = decode_book_utf8(body) {
-                    if key == BOOK_KEY_PATH && path_parts.is_none() {
-                        *path_parts = Some(vec![s.clone()]);
-                    }
-                    components.push(s);
+                if let Some(idx) = state.try_push_bytes(body)
+                    && key == BOOK_KEY_PATH
+                    && state.path_parts.is_none()
+                    && let Some(s) = state.components.get(idx)
+                {
+                    state.path_parts = Some(vec![s.clone()]);
                 }
             }
             BOOK_TYPE_ARRAY => {
-                let strings = read_book_string_array(data_section, body);
-                if key == BOOK_KEY_PATH && path_parts.is_none() && !strings.is_empty() {
-                    *path_parts = Some(strings.clone());
+                let start = state.components.len();
+                read_book_string_array(data_section, body, state);
+                if key == BOOK_KEY_PATH
+                    && state.path_parts.is_none()
+                    && let Some(added) = state.components.get(start..)
+                    && !added.is_empty()
+                {
+                    state.path_parts = Some(added.to_vec());
                 }
-                components.extend(strings);
             }
             // Skip binary CFData (`0x0201`), numbers, dates, booleans, dicts, and unknown types.
             _ => {}
@@ -693,12 +743,12 @@ fn parse_book_components(payload: &[u8]) -> (Option<String>, Vec<String>) {
     };
 
     let mut visited_tocs = Vec::new();
-    let mut path_parts: Option<Vec<String>> = None;
-    let mut components = Vec::new();
+    let mut state = BookParseState::new();
 
     while toc_rel != 0
         && visited_tocs.len() < MAX_BOOK_TOC_COUNT
         && !visited_tocs.contains(&toc_rel)
+        && !state.is_exhausted()
     {
         visited_tocs.push(toc_rel);
         let (Some(toc_magic), Some(next_toc_rel), Some(entry_count)) = (
@@ -730,12 +780,12 @@ fn parse_book_components(payload: &[u8]) -> (Option<String>, Vec<String>) {
             break;
         };
 
-        parse_book_toc_entries(data_section, entries_slice, &mut path_parts, &mut components);
+        parse_book_toc_entries(data_section, entries_slice, &mut state);
         toc_rel = next_toc_rel;
     }
 
-    let extracted_path = path_parts.and_then(|parts| format_book_path(&parts));
-    (extracted_path, components)
+    let extracted_path = state.path_parts.and_then(|parts| format_book_path(&parts));
+    (extracted_path, state.components)
 }
 
 impl BinRead for BomaSection {
