@@ -22,49 +22,13 @@ A Rust library and CLI decoding Apple Music `.musiclibrary` bundles (`Library.mu
 
 ## Definition of done
 
-Only call a task done after every applicable gate has run and passed; report blockers plainly.
+Only call a task done after every applicable gate passes; report blockers plainly. Run gates via `uv run .github/scripts/verify.py <gate>`:
 
-### 1. Fast gate (before every code commit)
-
-Mirrors `.github/workflows/ci.yml`:
-
-```sh
-cargo fmt --all
-cargo clippy --all-targets --no-default-features -- -D warnings
-cargo clippy --all-targets -- -D warnings
-cargo clippy --all-targets --no-default-features --features serde -- -D warnings
-cargo clippy --all-targets --all-features -- -D warnings
-cargo test --no-default-features
-cargo test --no-default-features --features serde
-cargo test --no-default-features --features sqlite
-cargo test --all-features
-RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --no-default-features
-RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features
-```
-
-### 2. Wire-format round-trip sweep (parser, crypto, or corpus changes)
-
-Run **once in `--release`** when touching `src/sections/`, `src/crypto.rs`, parsing/crypto deps (`binrw`, `aes`, `cipher`, `flate2`), or adding `.musicdb` files to `corpus/`:
-
-```sh
-cargo test --release --test corpus -- --ignored
-```
-
-### 3. Semantic calibration (`musicdb sanity-check`)
-
-Run the release binary on 2–3 representative libraries (`2024`, `2025`, latest `2026` in `corpus/library-data/`) when promoting an `Unknown<T>`, refining enum/bitflag/timestamp semantics (`src/sections/`, `src/model.rs`), updating `src/analysis/sanity.rs`, or ingesting a new version/snapshot:
-
-```sh
-cargo run --release -- sanity-check <path/to/Library.musicdb>
-```
-
-### 4. Dependency audit (`cargo deny check`)
-
-Run `cargo deny check` whenever adding, removing, or updating a dependency (advisories need network access for RustSec).
-
-### 5. Release boundary (automatic full sweep)
-
-Run **all four** gates (1–4) once when `git log -1` before your work is a bare `x.y.z` release commit (e.g., `0.14.0`) cut by the user, or when preparing `cargo publish`.
+1. **`fast` (`--check-fmt` to check only):** before every code commit — formats and runs the full `.github/workflows/ci.yml` clippy, test, and `-D warnings` rustdoc feature matrix.
+2. **`corpus`:** once in `--release` when touching `src/sections/`, `src/crypto.rs`, parsing/crypto deps (`binrw`, `aes`, `cipher`, `flate2`), or `corpus/` — verifies byte-for-byte lossless round-trip across the verified private corpus.
+3. **`sanity <paths...>`:** on 2–3 representative libraries (`2024`, `2025`, latest `2026` in `corpus/library-data/`) when promoting `Unknown<T>`, refining enum/bitflag/timestamp semantics (`src/sections/`, `src/model.rs`), updating `src/analysis/sanity.rs`, or ingesting a new snapshot — checks for enum fallthroughs, unknown flags, and anomalies.
+4. **`deny`:** whenever adding, removing, or updating a dependency — checks advisories (needs network), licenses, and bans.
+5. **`all <sanity-paths...>`:** runs gates 1–4 once when `git log -1` before your work is a bare `x.y.z` release commit (e.g., `0.14.0`) cut by the user, or when preparing `cargo publish`.
 
 ## Library craft
 
