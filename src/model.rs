@@ -1472,36 +1472,51 @@ pub struct EqualizerPreset {
     pub name: String,
 }
 
+impl EqualizerPreset {
+    /// Returns the built-in Apple Music equalizer preset name for a numeric `#!#<id>#!#` ID,
+    /// or `None` if `id` is not a recognized built-in preset (`100..=121`).
+    #[must_use]
+    pub const fn builtin_name(id: u32) -> Option<&'static str> {
+        match id {
+            100 => Some("Acoustic"),
+            101 => Some("Bass Booster"),
+            102 => Some("Bass Reducer"),
+            103 => Some("Classical"),
+            104 => Some("Dance"),
+            105 => Some("Deep"),
+            106 => Some("Electronic"),
+            107 => Some("Flat"),
+            108 => Some("Hip-Hop"),
+            109 => Some("Jazz"),
+            110 => Some("Latin"),
+            111 => Some("Loudness"),
+            112 => Some("Lounge"),
+            113 => Some("Piano"),
+            114 => Some("Pop"),
+            115 => Some("R&B"),
+            116 => Some("Rock"),
+            117 => Some("Small Speakers"),
+            118 => Some("Spoken Word"),
+            119 => Some("Treble Booster"),
+            120 => Some("Treble Reducer"),
+            121 => Some("Vocal Booster"),
+            _ => None,
+        }
+    }
+
+    /// Returns `true` if `id` is a recognized built-in `#!#<id>#!#` equalizer preset ID.
+    #[must_use]
+    pub const fn is_known_builtin_id(id: u32) -> bool {
+        Self::builtin_name(id).is_some()
+    }
+}
+
 impl From<&str> for EqualizerPreset {
     fn from(raw: &str) -> Self {
         if let Some(inner) = raw.strip_prefix("#!#").and_then(|s| s.strip_suffix("#!#"))
             && let Ok(id) = inner.parse::<u32>()
         {
-            let name = match id {
-                100 => "Acoustic",
-                101 => "Bass Booster",
-                102 => "Bass Reducer",
-                103 => "Classical",
-                104 => "Dance",
-                105 => "Deep",
-                106 => "Electronic",
-                107 => "Flat",
-                108 => "Hip-Hop",
-                109 => "Jazz",
-                110 => "Latin",
-                111 => "Loudness",
-                112 => "Lounge",
-                113 => "Piano",
-                114 => "Pop",
-                115 => "R&B",
-                116 => "Rock",
-                117 => "Small Speakers",
-                118 => "Spoken Word",
-                119 => "Treble Booster",
-                120 => "Treble Reducer",
-                121 => "Vocal Booster",
-                _ => "Built-in Preset",
-            };
+            let name = Self::builtin_name(id).unwrap_or("Built-in Preset");
             return Self {
                 raw: raw.to_string(),
                 preset_id: Some(id),
@@ -1972,6 +1987,12 @@ pub enum SmartConjunction {
     All,
     /// `1`: Match ANY of the child rules (`OR`).
     Any,
+}
+
+impl From<u32> for SmartConjunction {
+    fn from(raw: u32) -> Self {
+        if raw == 0 { Self::All } else { Self::Any }
+    }
 }
 
 impl fmt::Display for SmartConjunction {
@@ -2457,6 +2478,51 @@ impl fmt::Display for RelativeTimeUnit {
     }
 }
 
+/// Storage location target for Smart Playlist `Location` (`0x85`) rules.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum SmartLocationKind {
+    /// `1`: Track file is stored locally on this computer.
+    OnThisComputer,
+    /// `16`: Track lives in iCloud Music Library.
+    ICloud,
+    /// Unrecognized raw `Location` (`0x85`) `arg_0` bitmask code.
+    Unknown(i64),
+}
+
+impl SmartLocationKind {
+    /// Returns the raw `i64` wire code stored in `SmartPlaylistRuleArguments::arg_0`.
+    #[must_use]
+    pub const fn raw(self) -> i64 {
+        match self {
+            Self::OnThisComputer => 1,
+            Self::ICloud => 16,
+            Self::Unknown(code) => code,
+        }
+    }
+}
+
+impl From<i64> for SmartLocationKind {
+    fn from(code: i64) -> Self {
+        match code {
+            1 => Self::OnThisComputer,
+            16 => Self::ICloud,
+            other => Self::Unknown(other),
+        }
+    }
+}
+
+impl fmt::Display for SmartLocationKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::OnThisComputer => f.write_str("On This Computer"),
+            Self::ICloud => f.write_str("iCloud"),
+            Self::Unknown(code) => write!(f, "Unknown({code})"),
+        }
+    }
+}
+
 /// Typed comparison argument value of a [`SmartCondition`].
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2552,12 +2618,10 @@ pub enum SmartRuleValue {
         /// Target media kind.
         kind: MediaKind,
     },
-    /// Track storage location comparison operand (`1` = `"On This Computer"`, `16` = `"iCloud"`).
+    /// Track storage location comparison operand (`Location` `0x85` rules).
     LocationKind {
-        /// Raw location code.
-        code: i64,
-        /// Human-readable location name.
-        name: String,
+        /// Decoded [`SmartLocationKind`] value.
+        kind: SmartLocationKind,
     },
     /// Unparsed raw rule child bytes encoded as hex.
     Raw {
@@ -5296,11 +5360,7 @@ fn decode_smart_playlist(
 }
 
 fn decode_slst_group(slst: &SlstSection, negated: bool, tz_offset_seconds: i32) -> SmartRuleGroup {
-    let conjunction = if slst.conjunction == 0 {
-        SmartConjunction::All
-    } else {
-        SmartConjunction::Any
-    };
+    let conjunction = SmartConjunction::from(slst.conjunction);
     let rules = slst
         .rules
         .iter()
@@ -5409,10 +5469,7 @@ fn decode_smart_rule_arguments(
             kind: MediaKind::from(u32::try_from(args.arg_0).unwrap_or(u32::MAX)),
         },
         SmartField::Location => SmartRuleValue::LocationKind {
-            code: args.arg_0,
-            name: smart_location_name(args.arg_0)
-                .unwrap_or("Unknown Location")
-                .to_owned(),
+            kind: SmartLocationKind::from(args.arg_0),
         },
         SmartField::DateAdded
         | SmartField::DateModified
@@ -5423,15 +5480,6 @@ fn decode_smart_rule_arguments(
             max: args.arg_3,
         },
         _ => SmartRuleValue::Integer { value: args.arg_0 },
-    }
-}
-
-/// Maps a Smart Playlist `Location` (`0x85`) `arg_0` bitmask to its UI display name.
-const fn smart_location_name(code: i64) -> Option<&'static str> {
-    match code {
-        1 => Some("On This Computer"),
-        16 => Some("iCloud"),
-        _ => None,
     }
 }
 
@@ -5526,7 +5574,7 @@ fn format_smart_condition_description(
         SmartRuleValue::CloudStatus { status } => status.to_string(),
         SmartRuleValue::SuggestionFlag { flag } => flag.to_string(),
         SmartRuleValue::MediaKind { kind } => kind.to_string(),
-        SmartRuleValue::LocationKind { name, .. } => name.clone(),
+        SmartRuleValue::LocationKind { kind } => kind.to_string(),
         SmartRuleValue::Raw { hex } => format!("0x{hex}"),
     };
     format!("{fname} {cmp} {val_str}")

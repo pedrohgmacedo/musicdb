@@ -24,10 +24,10 @@ pub use model::{
     LibraryDomain, LibraryMetadata, MediaKind, MediaKindFlags, ParsePersistentIdError,
     PendingCloudDeletion, PersistentId, Playlist, PlaylistKind, PlaylistShareMode,
     PlaylistViewPreferences, RelativeTimeUnit, SmartCondition, SmartConjunction, SmartField,
-    SmartLimitUnit, SmartOperator, SmartOperatorFlags, SmartPlaylistConfig, SmartPlaylistLimit,
-    SmartRuleGroup, SmartRuleNode, SmartRuleValue, SmartSelectionMethod, SocialProfile, SortMode,
-    SortModeFlags, SuggestionFlag, SuggestionFlags, Track, TrackDrmInfo, TrackGaplessInfo,
-    TrackSortModes, TrackVideoInfo, discover_default_library_path,
+    SmartLimitUnit, SmartLocationKind, SmartOperator, SmartOperatorFlags, SmartPlaylistConfig,
+    SmartPlaylistLimit, SmartRuleGroup, SmartRuleNode, SmartRuleValue, SmartSelectionMethod,
+    SocialProfile, SortMode, SortModeFlags, SuggestionFlag, SuggestionFlags, Track, TrackDrmInfo,
+    TrackGaplessInfo, TrackSortModes, TrackVideoInfo, discover_default_library_path,
     discover_default_tv_library_path,
 };
 pub use sections::{AppleTimestamp, RawLibraryFile, SectionKind};

@@ -517,6 +517,9 @@ fn fourcc_to_string(fourcc: u32) -> Option<String> {
 }
 
 impl TrackNumerics {
+    /// Fixed byte size of the structured fields before `unk_tail`.
+    pub(crate) const FIXED_SIZE: u64 = 364;
+
     /// Converts `file_type_fourcc` (e.g. `0x4D503320`) into its 4-character ASCII representation (e.g. `"MP3 "`).
     #[must_use]
     pub fn file_type_fourcc_str(&self) -> Option<String> {
@@ -563,6 +566,11 @@ pub struct TrackPlaysSkips {
     #[br(default)]
     #[cfg_attr(feature = "serde", serde(default))]
     pub unk_tail: Unknown<TailBytes>,
+}
+
+impl TrackPlaysSkips {
+    /// Fixed byte size of the structured fields before `unk_tail`.
+    pub(crate) const FIXED_SIZE: u64 = 52;
 }
 
 impl VisitUnknowns for TrackPlaysSkips {
@@ -628,6 +636,11 @@ impl VideoInfo {
     pub fn codec_fourcc_str(&self) -> Option<String> {
         fourcc_to_string(self.codec_fourcc)
     }
+}
+
+impl VideoInfo {
+    /// Fixed byte size of the structured fields before `unk_tail`.
+    pub(crate) const FIXED_SIZE: u64 = 84;
 }
 
 impl VisitUnknowns for VideoInfo {

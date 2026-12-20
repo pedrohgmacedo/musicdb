@@ -9,11 +9,11 @@ use super::cloud_deletion::CloudDeletionListSection;
 use super::header::HfmaHeader;
 use super::library_master::{LibraryMasterHeader, LibraryMasterSection};
 use super::playlist::{
-    PlaylistItem, PlaylistItemHeader, PlaylistListSection, SlstSection, SmartPlaylistRule,
-    SmartRuleChild,
+    PlaylistItem, PlaylistItemHeader, PlaylistListSection, SlstSection, SmartPlaylistOptions,
+    SmartPlaylistRule, SmartRuleChild,
 };
 use super::social::{SocialProfileItem, SocialProfileListSection};
-use super::track::{TrackItem, TrackListSection};
+use super::track::{TrackItem, TrackListSection, TrackNumerics, TrackPlaysSkips, VideoInfo};
 use super::{HsmaChild, HsmaSection, RawLibraryFile};
 
 /// A binary framing size or child-count mismatch reported by [`RawLibraryFile::validate_framing`].
@@ -62,10 +62,6 @@ fn check_eq(
     }
 }
 
-fn opt_bytes<T>(opt: Option<&T>, size: u64) -> u64 {
-    if opt.is_some() { size } else { 0 }
-}
-
 fn validate_hfma(header: &HfmaHeader, path: &str, issues: &mut Vec<FramingIssue>) -> u64 {
     let actual = 160u64.saturating_add(usize_to_u64(header.extra_bytes.len()));
     check_eq(issues, || path.to_owned(), "header_size", u64::from(header.header_size), actual);
@@ -77,13 +73,7 @@ fn validate_plma_header(
     path: &str,
     issues: &mut Vec<FramingIssue>,
 ) -> u64 {
-    let actual = 160u64
-        .saturating_add(opt_bytes(header.unk_160_170.as_ref(), 10))
-        .saturating_add(opt_bytes(header.library_domain.as_ref(), 4))
-        .saturating_add(opt_bytes(header.cloud_sync_schema_version.as_ref(), 4))
-        .saturating_add(opt_bytes(header.local_schema_version.as_ref(), 4))
-        .saturating_add(opt_bytes(header.date_cloud_library_lease_expires.as_ref(), 4))
-        .saturating_add(usize_to_u64(header.unk_tail.len()));
+    let actual = header.expected_header_size();
     check_eq(issues, || path.to_owned(), "header_size", u64::from(header.header_size), actual);
     actual
 }
@@ -93,14 +83,7 @@ fn validate_album_header(
     path: &str,
     issues: &mut Vec<FramingIssue>,
 ) -> u64 {
-    let actual = 104u64
-        .saturating_add(opt_bytes(header.apple_music_store_album_id.as_ref(), 8))
-        .saturating_add(opt_bytes(header.apple_music_store_album_id_2.as_ref(), 8))
-        .saturating_add(opt_bytes(header.date_cloud_synced.as_ref(), 4))
-        .saturating_add(opt_bytes(header.date_released.as_ref(), 4))
-        .saturating_add(opt_bytes(header.unk_128_136.as_ref(), 8))
-        .saturating_add(opt_bytes(header.catalog_album_type.as_ref(), 4))
-        .saturating_add(usize_to_u64(header.unk_tail.len()));
+    let actual = header.expected_header_size();
     check_eq(issues, || path.to_owned(), "header_size", u64::from(header.header_size), actual);
     actual
 }
@@ -110,9 +93,7 @@ fn validate_artist_header(
     path: &str,
     issues: &mut Vec<FramingIssue>,
 ) -> u64 {
-    let actual = 120u64
-        .saturating_add(opt_bytes(header.date_cloud_synced.as_ref(), 4))
-        .saturating_add(usize_to_u64(header.unk_tail.len()));
+    let actual = header.expected_header_size();
     check_eq(issues, || path.to_owned(), "header_size", u64::from(header.header_size), actual);
     actual
 }
@@ -122,14 +103,7 @@ fn validate_playlist_header(
     path: &str,
     issues: &mut Vec<FramingIssue>,
 ) -> u64 {
-    let actual = 324u64
-        .saturating_add(opt_bytes(header.date_suggestion_flag_modified.as_ref(), 4))
-        .saturating_add(opt_bytes(header.unk_328_340.as_ref(), 12))
-        .saturating_add(opt_bytes(header.author_social_profile_persistent_id.as_ref(), 8))
-        .saturating_add(opt_bytes(header.unk_348_356.as_ref(), 8))
-        .saturating_add(opt_bytes(header.date_added.as_ref(), 4))
-        .saturating_add(opt_bytes(header.unk_360_368.as_ref(), 8))
-        .saturating_add(usize_to_u64(header.unk_tail.len()));
+    let actual = header.expected_header_size();
     check_eq(issues, || path.to_owned(), "header_size", u64::from(header.header_size), actual);
     actual
 }
@@ -190,9 +164,15 @@ fn validate_boma(
     );
 
     let payload_actual = match &boma.payload {
-        BomaPayload::TrackNumerics(n) => 364u64.saturating_add(usize_to_u64(n.unk_tail.len())),
-        BomaPayload::TrackPlaysSkips(p) => 52u64.saturating_add(usize_to_u64(p.unk_tail.len())),
-        BomaPayload::VideoInfo(v) => 84u64.saturating_add(usize_to_u64(v.unk_tail.len())),
+        BomaPayload::TrackNumerics(n) => {
+            TrackNumerics::FIXED_SIZE.saturating_add(usize_to_u64(n.unk_tail.len()))
+        }
+        BomaPayload::TrackPlaysSkips(p) => {
+            TrackPlaysSkips::FIXED_SIZE.saturating_add(usize_to_u64(p.unk_tail.len()))
+        }
+        BomaPayload::VideoInfo(v) => {
+            VideoInfo::FIXED_SIZE.saturating_add(usize_to_u64(v.unk_tail.len()))
+        }
         BomaPayload::PlaylistItem(ipfa) => {
             let actual = 52u64.saturating_add(usize_to_u64(ipfa.unk_52_end.len()));
             check_eq(
@@ -216,7 +196,7 @@ fn validate_boma(
             actual
         }
         BomaPayload::SmartPlaylistOptions(opts) => {
-            112u64.saturating_add(usize_to_u64(opts.unk_tail.len()))
+            SmartPlaylistOptions::FIXED_SIZE.saturating_add(usize_to_u64(opts.unk_tail.len()))
         }
         BomaPayload::SmartPlaylistRules(slst) => {
             let slst_path = format!("{parent_path}.bomas[{idx}].slst");

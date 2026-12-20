@@ -112,6 +112,30 @@ impl LibraryMasterHeader {
             160
         }
     }
+
+    /// Returns the total byte length serialized by this header based on its populated optional fields and `unk_tail`.
+    #[must_use]
+    pub(crate) fn expected_header_size(&self) -> u64 {
+        160u64
+            .saturating_add(if self.unk_160_170.is_some() { 10 } else { 0 })
+            .saturating_add(if self.library_domain.is_some() { 4 } else { 0 })
+            .saturating_add(if self.cloud_sync_schema_version.is_some() {
+                4
+            } else {
+                0
+            })
+            .saturating_add(if self.local_schema_version.is_some() {
+                4
+            } else {
+                0
+            })
+            .saturating_add(if self.date_cloud_library_lease_expires.is_some() {
+                4
+            } else {
+                0
+            })
+            .saturating_add(u64::try_from(self.unk_tail.len()).unwrap_or(u64::MAX))
+    }
 }
 
 impl VisitUnknowns for LibraryMasterHeader {

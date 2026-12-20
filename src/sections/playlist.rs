@@ -229,6 +229,27 @@ impl PlaylistItemHeader {
             324
         }
     }
+
+    /// Returns the total byte length serialized by this header based on its populated optional fields and `unk_tail`.
+    #[must_use]
+    pub(crate) fn expected_header_size(&self) -> u64 {
+        324u64
+            .saturating_add(if self.date_suggestion_flag_modified.is_some() {
+                4
+            } else {
+                0
+            })
+            .saturating_add(if self.unk_328_340.is_some() { 12 } else { 0 })
+            .saturating_add(if self.author_social_profile_persistent_id.is_some() {
+                8
+            } else {
+                0
+            })
+            .saturating_add(if self.unk_348_356.is_some() { 8 } else { 0 })
+            .saturating_add(if self.date_added.is_some() { 4 } else { 0 })
+            .saturating_add(if self.unk_360_368.is_some() { 8 } else { 0 })
+            .saturating_add(u64::try_from(self.unk_tail.len()).unwrap_or(u64::MAX))
+    }
 }
 
 impl VisitUnknowns for PlaylistItemHeader {
@@ -855,6 +876,9 @@ impl BinWrite for SmartPlaylistRule {
 }
 
 impl SmartPlaylistOptions {
+    /// Fixed byte size of the structured fields before `unk_tail`.
+    pub(crate) const FIXED_SIZE: u64 = 112;
+
     /// Human-readable name of `limit_unit`, derived from [`SmartLimitUnit`].
     #[must_use]
     pub fn limit_unit_name(&self) -> &'static str {

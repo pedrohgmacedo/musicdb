@@ -303,16 +303,13 @@ pub(crate) fn package_donated_previous_libraries(
     })
 }
 
-fn temp_sibling_path(output_archive: &Path) -> PathBuf {
+pub(crate) fn temp_sibling_path(target: &Path, default_name: &str) -> PathBuf {
     static TEMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let parent = output_archive
+    let parent = target
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let file_name = output_archive
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("archive.tar");
+    let file_name = target.file_name().and_then(|s| s.to_str()).unwrap_or(default_name);
     let pid = std::process::id();
     let seq = TEMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     parent.join(format!(".{file_name}.{pid}.{seq}.tmp"))
@@ -322,7 +319,7 @@ fn with_tar_builder_atomic<F>(output_archive: &Path, mut f: F) -> Result<()>
 where
     F: FnMut(&mut dyn ArchiveSink) -> Result<()>,
 {
-    let temp_path = temp_sibling_path(output_archive);
+    let temp_path = temp_sibling_path(output_archive, "archive.tar");
     let write_res = write_tar_to_path(&temp_path, output_archive, &mut f);
     if let Err(err) = write_res {
         // Best-effort cleanup of partial temporary archive on failure.

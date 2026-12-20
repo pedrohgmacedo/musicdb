@@ -281,13 +281,7 @@ fn collect_all_enums() -> BTreeMap<&'static str, BTreeMap<String, String>> {
             "smart_limit_unit",
             collect_u8_enum(SmartLimitUnit::from, |v| !matches!(v, SmartLimitUnit::Unknown(_))),
         ),
-        (
-            "smart_conjunction",
-            BTreeMap::from([
-                ("0".to_string(), format!("0x00 {} [0]", SmartConjunction::All)),
-                ("1".to_string(), format!("0x01 {} [1]", SmartConjunction::Any)),
-            ]),
-        ),
+        ("smart_conjunction", collect_u32_enum(1, 2, SmartConjunction::from, |_| true)),
         (
             "library_domain",
             collect_u32_enum(max_u16, 2, LibraryDomain::from, |v| {

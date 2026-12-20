@@ -20,12 +20,14 @@ use musicdb::sections::{
     SmartRuleChild, SocialProfileItem, TrackItem, TrackNumerics, TrackPlaysSkips, VideoInfo,
 };
 use musicdb::{
-    AudioTraits, CatalogAlbumType, CloudDeletionKind, CloudLibraryState, CloudStatus,
-    ContentRating, DistinguishedPlaylistKind, DownloadedStatus, EmbeddedArtworkKind,
+    ArtworkImageFormat, AudioTraits, CatalogAlbumType, CloudDeletionKind, CloudLibraryState,
+    CloudStatus, ContentRating, DistinguishedPlaylistKind, DownloadedStatus, EmbeddedArtworkKind,
     EqualizerPreset, MediaKind, MediaKindFlags, PersistentId, PlaylistShareMode, RelativeTimeUnit,
-    SmartField, SmartLimitUnit, SmartOperator, SmartOperatorFlags, SmartSelectionMethod, SortMode,
-    SortModeFlags, SuggestionFlag, SuggestionFlags,
+    SmartField, SmartLimitUnit, SmartLocationKind, SmartOperator, SmartOperatorFlags,
+    SmartSelectionMethod, SortMode, SortModeFlags, SuggestionFlag, SuggestionFlags,
 };
+
+use super::Limit;
 
 const APPLE_SENTINEL_CUTOFF: u32 = 86_400;
 const APPLE_UNIX_EPOCH_RAW: u32 = 2_082_844_800;
@@ -87,7 +89,7 @@ impl fmt::Display for SanitySeverity {
 pub(crate) struct SanityCheckOptions {
     pub(crate) include_info: bool,
     pub(crate) reference_now: Timestamp,
-    pub(crate) max_examples: usize,
+    pub(crate) max_examples: Limit,
     pub(crate) categories: Vec<SanityCategory>,
 }
 
@@ -96,7 +98,7 @@ impl Default for SanityCheckOptions {
         Self {
             include_info: false,
             reference_now: current_utc_timestamp(),
-            max_examples: DEFAULT_MAX_EXAMPLES,
+            max_examples: Limit::Capped(DEFAULT_MAX_EXAMPLES),
             categories: Vec::new(),
         }
     }
@@ -269,7 +271,7 @@ struct Finding<'a> {
 
 struct SanityCollector {
     include_info: bool,
-    max_examples: usize,
+    max_examples: Limit,
     categories: Vec<SanityCategory>,
     now_secs: i64,
     tz_offset_secs: i32,
@@ -324,7 +326,11 @@ impl SanityCollector {
             examples: Vec::new(),
         });
         bucket.count += 1;
-        if bucket.examples.len() < self.max_examples {
+        let under_limit = match self.max_examples {
+            Limit::Capped(max) => bucket.examples.len() < max,
+            Limit::Unlimited => true,
+        };
+        if under_limit {
             bucket.examples.push(SanitySectionExample {
                 item_context: finding.item_context.to_string(),
                 subcontext: finding.subcontext,
@@ -2917,9 +2923,7 @@ fn check_smart_rule_args(
             }
         }
     } else if field == SmartField::Location {
-        // Known SmartField::Location (`0x85`) bitmask codes from `src/model.rs::smart_location_name`:
-        // 1 = On This Computer, 16 = iCloud.
-        if !matches!(args.arg_0, 1 | 16) {
+        if matches!(SmartLocationKind::from(args.arg_0), SmartLocationKind::Unknown(_)) {
             c.check_enum_fallthrough(
                 "SmartPlaylistRuleArguments",
                 "0..8",
@@ -3103,7 +3107,7 @@ fn check_artwork_states(
             None,
         );
     }
-    if !matches!(f.image_format, 0..=2) {
+    if matches!(ArtworkImageFormat::from(f.image_format), ArtworkImageFormat::Unknown(_)) {
         c.check_state_value(
             section,
             f.format_offset,
@@ -3194,7 +3198,7 @@ fn check_bomas(
                 let text = String::from_utf8_lossy(raw_bytes);
                 check_boma_string(c, parent, boma.subtype, &text, raw_bytes, false, ctx);
                 if boma.kind().payload_kind() == BomaPayloadKind::Plist {
-                    check_xml_plist(c, parent, boma.subtype, raw_bytes, ctx);
+                    check_plist_boma(c, parent, boma.subtype, raw_bytes, false, ctx);
                 }
             }
             BomaPayload::RawStringUtf16Le { raw_bytes } => {
@@ -3202,7 +3206,7 @@ fn check_bomas(
                 check_boma_string(c, parent, boma.subtype, &text, raw_bytes, true, ctx);
             }
             BomaPayload::BinaryPlist { raw_bytes } => {
-                check_binary_plist(c, parent, boma.subtype, raw_bytes, ctx);
+                check_plist_boma(c, parent, boma.subtype, raw_bytes, true, ctx);
             }
             BomaPayload::Book {
                 extracted_path,
@@ -3242,7 +3246,7 @@ fn check_boma_string_section(
         } else {
             &s.raw_string_bytes
         };
-        check_xml_plist(c, parent, boma.subtype, xml_bytes, ctx);
+        check_plist_boma(c, parent, boma.subtype, xml_bytes, false, ctx);
     }
 }
 
@@ -3463,7 +3467,7 @@ fn check_boma_string_semantics(
     if kind == BomaSubtype::Equalizer {
         let eq = EqualizerPreset::from(text);
         if let Some(id) = eq.preset_id
-            && !(100..=121).contains(&id)
+            && !EqualizerPreset::is_known_builtin_id(id)
         {
             c.check_enum_fallthrough(section, "payload", field, text.to_string(), ctx, None);
         }
@@ -3484,17 +3488,23 @@ fn check_boma_string_semantics(
     }
 }
 
-fn check_xml_plist(
+fn check_plist_boma(
     c: &mut SanityCollector,
     parent: &str,
     subtype: u32,
     raw_bytes: &[u8],
+    is_binary: bool,
     ctx: &str,
 ) {
     let section = format!("{parent}::boma({subtype:#06x})");
     let kind = BomaSubtype::from(subtype);
     let field = kind.name();
-    match plist::Value::from_reader_xml(Cursor::new(raw_bytes)) {
+    let parsed = if is_binary {
+        plist::Value::from_reader(Cursor::new(raw_bytes))
+    } else {
+        plist::Value::from_reader_xml(Cursor::new(raw_bytes))
+    };
+    match parsed {
         Ok(val) => {
             if matches!(
                 kind,
@@ -3508,6 +3518,11 @@ fn check_xml_plist(
             }
         }
         Err(err) => {
+            let message = if is_binary {
+                "binary plist boma failed to parse"
+            } else {
+                "XML plist boma failed to parse"
+            };
             c.record(Finding {
                 category: SanityCategory::StringData,
                 severity: SanitySeverity::Warning,
@@ -3515,47 +3530,7 @@ fn check_xml_plist(
                 section: &section,
                 offset: "payload",
                 field,
-                message: "XML plist boma failed to parse",
-                value: err.to_string(),
-                item_context: ctx,
-                subcontext: None,
-            });
-        }
-    }
-}
-
-fn check_binary_plist(
-    c: &mut SanityCollector,
-    parent: &str,
-    subtype: u32,
-    raw_bytes: &[u8],
-    ctx: &str,
-) {
-    let section = format!("{parent}::boma({subtype:#06x})");
-    let kind = BomaSubtype::from(subtype);
-    let field = kind.name();
-    match plist::Value::from_reader(Cursor::new(raw_bytes)) {
-        Ok(val) => {
-            if matches!(
-                kind,
-                BomaSubtype::PlistArtwork
-                    | BomaSubtype::PlistRedownloadParams
-                    | BomaSubtype::PlistCoverArtworkRecipe
-                    | BomaSubtype::PlistAlbumMotionArtwork
-                    | BomaSubtype::PlistArtistArtworkUrl
-            ) {
-                check_plist_urls(c, &section, field, &val, ctx, "");
-            }
-        }
-        Err(err) => {
-            c.record(Finding {
-                category: SanityCategory::StringData,
-                severity: SanitySeverity::Warning,
-                rule_id: "string.invalid_plist_boma",
-                section: &section,
-                offset: "payload",
-                field,
-                message: "binary plist boma failed to parse",
+                message,
                 value: err.to_string(),
                 item_context: ctx,
                 subcontext: None,
@@ -3754,7 +3729,7 @@ mod tests {
             include_info,
             // 2026-11-22T00:00:00Z
             reference_now: Timestamp::from_second(1_795_305_600).unwrap(),
-            max_examples: 5,
+            max_examples: Limit::Capped(5),
             categories: Vec::new(),
         }
     }
@@ -3967,7 +3942,7 @@ mod tests {
             "itma[1]",
         );
         check_boma_string(&mut c, "itma", 0x0007, "#!#999#!#", b"#!#999#!#", false, "itma[1]");
-        check_xml_plist(&mut c, "itma", 0x0036, b"<not valid xml", "itma[1]");
+        check_plist_boma(&mut c, "itma", 0x0036, b"<not valid xml", false, "itma[1]");
         c.check_fourcc("TrackNumerics", "64..68", "file_type_fourcc", 0x00FF_0001, "itma[1]", None);
 
         let report = c.finish(&opts, &HfmaHeader::default());
@@ -4181,13 +4156,13 @@ mod tests {
   <key>goodURL</key><string>https://is1-ssl.mzstatic.com/image/{w}x{h}bb.{f}</string>
   <key>badPreviewURL</key><string>http://bad host/rush</string>
 </dict></plist>"#;
-        check_xml_plist(&mut c, "itma", 0x0036, xml_plist, "itma[2112]");
+        check_plist_boma(&mut c, "itma", 0x0036, xml_plist, false, "itma[2112]");
 
         let mut dict = plist::Dictionary::new();
         dict.insert("artworkUrl".into(), plist::Value::String("not-http://broken".into()));
         let mut bin_buf = Vec::new();
         plist::Value::Dictionary(dict).to_writer_binary(&mut bin_buf).unwrap();
-        check_binary_plist(&mut c, "iama", 0x0135, &bin_buf, "iama[2112]");
+        check_plist_boma(&mut c, "iama", 0x0135, &bin_buf, true, "iama[2112]");
 
         let report = c.finish(&opts, &HfmaHeader::default());
         assert_eq!(report.total_warnings, 5);

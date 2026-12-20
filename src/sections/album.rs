@@ -154,6 +154,35 @@ impl AlbumItemHeader {
             104
         }
     }
+
+    /// Returns the total byte length serialized by this header based on its populated optional fields and `unk_tail`.
+    #[must_use]
+    pub(crate) fn expected_header_size(&self) -> u64 {
+        104u64
+            .saturating_add(if self.apple_music_store_album_id.is_some() {
+                8
+            } else {
+                0
+            })
+            .saturating_add(if self.apple_music_store_album_id_2.is_some() {
+                8
+            } else {
+                0
+            })
+            .saturating_add(if self.date_cloud_synced.is_some() {
+                4
+            } else {
+                0
+            })
+            .saturating_add(if self.date_released.is_some() { 4 } else { 0 })
+            .saturating_add(if self.unk_128_136.is_some() { 8 } else { 0 })
+            .saturating_add(if self.catalog_album_type.is_some() {
+                4
+            } else {
+                0
+            })
+            .saturating_add(u64::try_from(self.unk_tail.len()).unwrap_or(u64::MAX))
+    }
 }
 
 impl VisitUnknowns for AlbumItemHeader {

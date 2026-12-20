@@ -13,7 +13,6 @@ pub(crate) struct XmlComparisonReport {
     pub(crate) musicdb_track_count: usize,
     pub(crate) matched_by_persistent_id: usize,
     pub(crate) field_match_counts: BTreeMap<String, (usize, usize)>,
-    pub(crate) unmapped_xml_keys_found_in_binary: BTreeMap<String, Vec<String>>,
 }
 
 /// Cross-references a `RawLibraryFile` against an `iTunes Music Library.xml` file.
@@ -42,7 +41,6 @@ pub(crate) fn compare_with_itunes_xml(
 
     let mut matched_by_persistent_id = 0usize;
     let mut field_match_counts: BTreeMap<String, (usize, usize)> = BTreeMap::new();
-    let mut unmapped_xml_keys_found_in_binary: BTreeMap<String, Vec<String>> = BTreeMap::new();
 
     for track_val in tracks_dict.values() {
         let Some(tdict) = track_val.as_dictionary() else {
@@ -63,10 +61,6 @@ pub(crate) fn compare_with_itunes_xml(
         compare_xml_strings(tdict, &mdb_track, &mut field_match_counts);
         compare_xml_numerics(tdict, itma, &mdb_track, &mut field_match_counts);
         compare_xml_flags_and_misc(tdict, &mdb_track, &mut field_match_counts);
-
-        for key in tdict.keys() {
-            unmapped_xml_keys_found_in_binary.entry(key.clone()).or_default();
-        }
     }
 
     Ok(XmlComparisonReport {
@@ -74,7 +68,6 @@ pub(crate) fn compare_with_itunes_xml(
         musicdb_track_count: mdb_tracks.len(),
         matched_by_persistent_id,
         field_match_counts,
-        unmapped_xml_keys_found_in_binary,
     })
 }
 

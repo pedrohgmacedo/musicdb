@@ -127,6 +127,18 @@ impl ArtistItemHeader {
     pub(crate) const fn tail_start_offset(header_size: u32) -> u32 {
         if header_size >= 124 { 124 } else { 120 }
     }
+
+    /// Returns the total byte length serialized by this header based on its populated optional fields and `unk_tail`.
+    #[must_use]
+    pub(crate) fn expected_header_size(&self) -> u64 {
+        120u64
+            .saturating_add(if self.date_cloud_synced.is_some() {
+                4
+            } else {
+                0
+            })
+            .saturating_add(u64::try_from(self.unk_tail.len()).unwrap_or(u64::MAX))
+    }
 }
 
 impl VisitUnknowns for ArtistItemHeader {

@@ -235,23 +235,7 @@ enum Commands {
 
     /// Dump the low-level Layer-1 lossless binary AST (`RawLibraryFile`) as JSON for format research.
     /// Note: The Layer-1 JSON schema is unstable and mirrors internal wire structures; includes personal metadata from Library.musicdb.
-    DumpRaw {
-        /// Path to Library.musicdb or .musiclibrary directory
-        #[arg(required_unless_present = "symbols")]
-        input: Option<PathBuf>,
-        /// Optional output file path (refuses to overwrite existing files; when omitted, streams to pipes or requires `--stdout` on a terminal)
-        #[arg(short, long, conflicts_with = "stdout")]
-        output: Option<PathBuf>,
-        /// Allow writing large raw AST JSON directly to an interactive terminal
-        #[arg(long, conflicts_with = "output")]
-        stdout: bool,
-        /// Emit compact single-line JSON instead of pretty-printed JSON
-        #[arg(long)]
-        compact: bool,
-        /// Emit machine-readable JSON catalog of known wire subtypes, section kinds, enums, and bitflags
-        #[arg(long, conflicts_with = "input")]
-        symbols: bool,
-    },
+    DumpRaw(DumpRawArgs),
 
     /// [EXPERIMENTAL] Rebuild raw binary bytes (or an encrypted .musicdb with --encrypt) from unmodified `dump-raw` JSON
     IngestRaw(IngestRawArgs),
@@ -334,6 +318,57 @@ enum Commands {
         #[command(subcommand)]
         command: crate::analysis::adhoc::AdhocCommand,
     },
+}
+
+#[derive(clap::Args)]
+struct DumpRawArgs {
+    /// Path to Library.musicdb or .musiclibrary directory
+    #[arg(required_unless_present = "symbols")]
+    input: Option<PathBuf>,
+    /// Optional output file path (refuses to overwrite existing files; when omitted, streams to pipes or requires `--stdout` on a terminal)
+    #[arg(short, long, conflicts_with = "stdout")]
+    output: Option<PathBuf>,
+    /// Allow writing large raw AST JSON directly to an interactive terminal
+    #[arg(long, conflicts_with = "output")]
+    stdout: bool,
+    /// Emit compact single-line JSON instead of pretty-printed JSON
+    #[arg(long)]
+    compact: bool,
+    /// Emit machine-readable JSON catalog of known wire subtypes, section kinds, enums, and bitflags
+    #[arg(long, conflicts_with = "input")]
+    symbols: bool,
+}
+
+enum DumpRawMode {
+    Symbols {
+        output: Option<PathBuf>,
+        compact: bool,
+    },
+    Dump {
+        input: PathBuf,
+        output: Option<PathBuf>,
+        stdout: bool,
+        compact: bool,
+    },
+}
+
+impl DumpRawArgs {
+    fn into_mode(self) -> Result<DumpRawMode> {
+        if self.symbols {
+            Ok(DumpRawMode::Symbols {
+                output: self.output,
+                compact: self.compact,
+            })
+        } else {
+            let input = self.input.context("missing input path for dump-raw")?;
+            Ok(DumpRawMode::Dump {
+                input,
+                output: self.output,
+                stdout: self.stdout,
+                compact: self.compact,
+            })
+        }
+    }
 }
 
 #[derive(clap::Args)]
@@ -574,20 +609,17 @@ fn dispatch_command(command: Commands) -> Result<()> {
             compact,
         } => run_export_json(&input, output.as_deref(), compact),
         Commands::ExportSqlite { input, output } => run_export_sqlite(&input, &output),
-        Commands::DumpRaw {
-            input,
-            output,
-            stdout,
-            compact,
-            symbols,
-        } => {
-            if symbols {
+        Commands::DumpRaw(args) => match args.into_mode()? {
+            DumpRawMode::Symbols { output, compact } => {
                 run_dump_raw_symbols(output.as_deref(), compact)
-            } else {
-                let input = input.context("missing input path for dump-raw")?;
-                run_dump_raw(&input, output.as_deref(), stdout, compact)
             }
-        }
+            DumpRawMode::Dump {
+                input,
+                output,
+                stdout,
+                compact,
+            } => run_dump_raw(&input, output.as_deref(), stdout, compact),
+        },
         Commands::IngestRaw(args) => {
             let (input, output, encrypt, no_validate) = args.into_parts()?;
             run_ingest_raw(&input, &output, encrypt, no_validate)
@@ -645,18 +677,8 @@ fn ensure_output_not_exists(output_path: &Path) -> Result<()> {
 }
 
 fn write_file_atomic_no_clobber(output_path: &Path, bytes: &[u8]) -> Result<()> {
-    static TEMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     ensure_output_not_exists(output_path)?;
-    let parent = output_path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let file_name = output_path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("musicdb.out");
-    let seq = TEMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let temp_path = parent.join(format!(".{file_name}.{}.{seq}.tmp", std::process::id()));
+    let temp_path = donate::temp_sibling_path(output_path, "musicdb.out");
     let write_res = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -886,9 +908,9 @@ fn run_sanity_check(
         })?;
     }
     if all {
-        opts.max_examples = usize::MAX;
+        opts.max_examples = Limit::Unlimited;
     } else if let Some(limit) = examples {
-        opts.max_examples = limit;
+        opts.max_examples = Limit::Capped(limit);
     }
     let path = resolve_path(path)?;
     let raw = RawLibraryFile::open(&path)?;
