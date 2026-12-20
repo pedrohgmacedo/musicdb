@@ -12,7 +12,9 @@ use super::unknown::{
 use super::{read_bounded_vec, read_item_bomas, remaining_stream_bytes};
 use crate::PersistentId;
 use crate::error::MusicDbError;
-use crate::model::SmartOperatorFlags;
+use crate::model::{
+    SmartField, SmartLimitUnit, SmartOperator, SmartOperatorFlags, SmartSelectionMethod,
+};
 
 /// Playlist list master header (`lPma`, typically 92 bytes).
 #[binrw]
@@ -853,134 +855,129 @@ impl BinWrite for SmartPlaylistRule {
 }
 
 impl SmartPlaylistOptions {
-    /// Human-readable name of `limit_unit`.
+    /// Human-readable name of `limit_unit`, derived from [`SmartLimitUnit`].
     #[must_use]
     pub fn limit_unit_name(&self) -> &'static str {
-        match self.limit_unit {
-            1 => "minutes",
-            2 => "MB",
-            3 => "items",
-            4 => "hours",
-            5 => "GB",
-            _ => "unknown_unit",
+        match SmartLimitUnit::from(self.limit_unit) {
+            SmartLimitUnit::Minutes => "minutes",
+            SmartLimitUnit::Megabytes => "MB",
+            SmartLimitUnit::Items => "items",
+            SmartLimitUnit::Hours => "hours",
+            SmartLimitUnit::Gigabytes => "GB",
+            SmartLimitUnit::Unknown(_) => "unknown_unit",
         }
     }
 
-    /// Human-readable name of `limit_selection_method` (combined with `negate_limit_selection_method`).
+    /// Human-readable name of `limit_selection_method` (combined with `negate_limit_selection_method`),
+    /// derived from [`SmartSelectionMethod`].
     #[must_use]
     pub fn selection_method_name(&self) -> &'static str {
-        match (self.limit_selection_method, self.negate_limit_selection_method) {
-            (0x02, _) => "random",
-            (0x05, _) => "title",
-            (0x06, _) => "album",
-            (0x07, _) => "artist",
-            (0x09, _) => "genre",
-            (0x15, 0) => "most recently added",
-            (0x15, _) => "least recently added",
-            (0x19, 0) => "most often played",
-            (0x19, _) => "least often played",
-            (0x1A, 0) => "most recently played",
-            (0x1A, _) => "least recently played",
-            (0x1C, 0) => "highest rating",
-            (0x1C, _) => "lowest rating",
-            (0x7B, 0) => "most recently favorited",
-            (0x7B, _) => "least recently favorited",
-            _ => "unknown_selection_method",
+        match SmartSelectionMethod::from((
+            self.limit_selection_method,
+            self.negate_limit_selection_method,
+        )) {
+            SmartSelectionMethod::Random => "random",
+            SmartSelectionMethod::Title => "title",
+            SmartSelectionMethod::Album => "album",
+            SmartSelectionMethod::Artist => "artist",
+            SmartSelectionMethod::Genre => "genre",
+            SmartSelectionMethod::MostRecentlyAdded => "most recently added",
+            SmartSelectionMethod::LeastRecentlyAdded => "least recently added",
+            SmartSelectionMethod::MostOftenPlayed => "most often played",
+            SmartSelectionMethod::LeastOftenPlayed => "least often played",
+            SmartSelectionMethod::MostRecentlyPlayed => "most recently played",
+            SmartSelectionMethod::LeastRecentlyPlayed => "least recently played",
+            SmartSelectionMethod::HighestRating => "highest rating",
+            SmartSelectionMethod::LowestRating => "lowest rating",
+            SmartSelectionMethod::MostRecentlyFavorited => "most recently favorited",
+            SmartSelectionMethod::LeastRecentlyFavorited => "least recently favorited",
+            SmartSelectionMethod::Unknown { .. } => "unknown_selection_method",
         }
     }
 }
 
 impl SmartPlaylistRule {
-    /// Human-readable name of `field_id` (`0x00` nested group plus 48 leaf fields:
-    /// 31 proven via `TEST_SMART_FIELDS_1` & `TEST_SMART_FIELDS_2`, and 17 inherited
-    /// from legacy iTunes documentation pending UI verification).
+    /// Human-readable name of `field_id` (`0x00` nested group plus every [`SmartField`] variant).
     #[must_use]
     pub fn field_name(&self) -> &'static str {
-        match self.field_id {
-            0x00 => "Nested Group (SLst)",
-            0x02 => "Title",
-            0x03 => "Album",
-            0x04 => "Artist",
-            0x05 => "Bit Rate",
-            0x06 => "Sample Rate",
-            0x07 => "Year",
-            0x08 => "Genre",
-            0x09 => "Kind",
-            0x0A => "Date Modified",
-            0x0B => "Track Number",
-            0x0C => "Size",
-            0x0D => "Time",
-            0x0E => "Comments",
-            0x10 => "Date Added",
-            0x12 => "Composer",
-            0x16 => "Plays",
-            0x17 => "Last Played",
-            0x18 => "Disc Number",
-            0x19 => "Rating",
-            0x1D => "Checked",
-            0x1F => "Compilation",
-            0x23 => "BPM",
-            0x25 => "Album Artwork",
-            0x27 => "Grouping",
-            0x28 => "Playlist",
-            0x29 => "Purchased",
-            0x36 => "Description",
-            0x37 => "Category",
-            0x3C => "Media Kind",
-            0x44 => "Skips",
-            0x45 => "Last Skipped",
-            0x47 => "Album Artist",
-            0x4E => "Sort Title",
-            0x4F => "Sort Album",
-            0x50 => "Sort Artist",
-            0x51 => "Sort Album Artist",
-            0x52 => "Sort Composer",
-            0x53 => "Sort Show",
-            0x59 => "Video Rating",
-            0x5A => "Album Rating",
-            0x85 => "Location",
-            0x86 => "Cloud Status",
-            0x9A => "Favorite",
-            0x9C => "Album Favorite",
-            0x9F => "Work",
-            0xA0 => "Movement Name",
-            0xA1 => "Movement Number",
-            0xA4 => "Has Video",
-            _ => "Unknown",
+        if self.field_id == 0x00 {
+            return "Nested Group (SLst)";
+        }
+        match SmartField::from(self.field_id) {
+            SmartField::Title => "Title",
+            SmartField::Album => "Album",
+            SmartField::Artist => "Artist",
+            SmartField::BitRate => "Bit Rate",
+            SmartField::SampleRate => "Sample Rate",
+            SmartField::Year => "Year",
+            SmartField::Genre => "Genre",
+            SmartField::Kind => "Kind",
+            SmartField::DateModified => "Date Modified",
+            SmartField::TrackNumber => "Track Number",
+            SmartField::Size => "Size",
+            SmartField::Time => "Time",
+            SmartField::Comments => "Comments",
+            SmartField::DateAdded => "Date Added",
+            SmartField::Composer => "Composer",
+            SmartField::Plays => "Plays",
+            SmartField::LastPlayed => "Last Played",
+            SmartField::DiscNumber => "Disc Number",
+            SmartField::Rating => "Rating",
+            SmartField::Checked => "Checked",
+            SmartField::Compilation => "Compilation",
+            SmartField::Bpm => "BPM",
+            SmartField::AlbumArtwork => "Album Artwork",
+            SmartField::Grouping => "Grouping",
+            SmartField::Playlist => "Playlist",
+            SmartField::Purchased => "Purchased",
+            SmartField::Description => "Description",
+            SmartField::Category => "Category",
+            SmartField::MediaKind => "Media Kind",
+            SmartField::Skips => "Skips",
+            SmartField::LastSkipped => "Last Skipped",
+            SmartField::AlbumArtist => "Album Artist",
+            SmartField::SortTitle => "Sort Title",
+            SmartField::SortAlbum => "Sort Album",
+            SmartField::SortArtist => "Sort Artist",
+            SmartField::SortAlbumArtist => "Sort Album Artist",
+            SmartField::SortComposer => "Sort Composer",
+            SmartField::SortShow => "Sort Show",
+            SmartField::VideoRating => "Video Rating",
+            SmartField::AlbumRating => "Album Rating",
+            SmartField::Location => "Location",
+            SmartField::CloudStatus => "Cloud Status",
+            SmartField::Favorite => "Favorite",
+            SmartField::AlbumFavorite => "Album Favorite",
+            SmartField::Work => "Work",
+            SmartField::MovementName => "Movement Name",
+            SmartField::MovementNumber => "Movement Number",
+            SmartField::HasVideo => "Has Video",
+            SmartField::Unknown(_) => "Unknown",
         }
     }
 
-    /// Human-readable description of `comparison_method`.
+    /// Human-readable description of `comparison_method`, derived from [`SmartOperator`].
     #[must_use]
     pub fn comparison_description(&self) -> &'static str {
-        let flags = SmartOperatorFlags::from_bits_retain(self.comparison_method);
-        let is_str = flags.contains(SmartOperatorFlags::STRING_MODE);
-        let neg = flags.contains(SmartOperatorFlags::NEGATE);
-        let base = flags
-            & !(SmartOperatorFlags::STRING_MODE
-                | SmartOperatorFlags::NEGATE
-                | SmartOperatorFlags::SIGN_MODIFIER);
+        let flags = SmartOperator::flags(self.comparison_method);
+        let is_str_eq = flags.contains(SmartOperatorFlags::IS | SmartOperatorFlags::STRING_MODE);
 
-        match (base, is_str, neg) {
-            (SmartOperatorFlags::IS, true, false) => "is (string)",
-            (SmartOperatorFlags::IS, true, true) => "is not (string)",
-            (SmartOperatorFlags::CONTAINS, _, false) => "contains",
-            (SmartOperatorFlags::CONTAINS, _, true) => "does not contain",
-            (SmartOperatorFlags::STARTS_WITH, _, false) => "starts with",
-            (SmartOperatorFlags::ENDS_WITH, _, false) => "ends with",
-            (SmartOperatorFlags::IS, false, false)
-            | (SmartOperatorFlags::BITWISE_SET | SmartOperatorFlags::BITWISE_ALL, _, false) => "is",
-            (SmartOperatorFlags::IS, false, true)
-            | (SmartOperatorFlags::BITWISE_SET | SmartOperatorFlags::BITWISE_ALL, _, true) => {
-                "is not"
-            }
-            (SmartOperatorFlags::GREATER_THAN, _, false) => "is greater than",
-            (SmartOperatorFlags::LESS_THAN, _, false) => "is less than",
-            (SmartOperatorFlags::IN_RANGE, _, false) => "is in the range",
-            (SmartOperatorFlags::IN_RANGE, _, true) => "is not in the range",
-            (SmartOperatorFlags::IN_THE_LAST, _, false) => "is in the last",
-            (SmartOperatorFlags::IN_THE_LAST, _, true) => "is not in the last",
-            _ => "unknown_comparison",
+        match SmartOperator::from(self.comparison_method) {
+            SmartOperator::Is if is_str_eq => "is (string)",
+            SmartOperator::IsNot if is_str_eq => "is not (string)",
+            SmartOperator::Is => "is",
+            SmartOperator::IsNot => "is not",
+            SmartOperator::Contains => "contains",
+            SmartOperator::DoesNotContain => "does not contain",
+            SmartOperator::StartsWith => "starts with",
+            SmartOperator::EndsWith => "ends with",
+            SmartOperator::GreaterThan => "is greater than",
+            SmartOperator::LessThan => "is less than",
+            SmartOperator::InRange => "is in the range",
+            SmartOperator::NotInRange => "is not in the range",
+            SmartOperator::InTheLast => "is in the last",
+            SmartOperator::NotInTheLast => "is not in the last",
+            SmartOperator::Unknown(_) => "unknown_comparison",
         }
     }
 }
@@ -1004,6 +1001,44 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(least.selection_method_name(), "least recently favorited");
+    }
+
+    #[test]
+    fn rule_labels_delegate_to_model_enums() {
+        let make_rule = |field_id: u32, comparison_method: u32| SmartPlaylistRule {
+            field_id,
+            comparison_method,
+            is_nested_rule_group: 0,
+            unk_12_44: Unknown::new([0; 32]),
+            unk_44: Unknown::new(0),
+            unk_48: Unknown::new(0),
+            child_size: 0,
+            child: SmartRuleChild::Raw(Unknown::new(Vec::new())),
+        };
+        assert_eq!(make_rule(0x00, 0).field_name(), "Nested Group (SLst)");
+        assert_eq!(make_rule(0x02, 0).field_name(), "Title");
+        assert_eq!(make_rule(0xFF, 0).field_name(), "Unknown");
+        assert_eq!(
+            make_rule(0x02, (SmartOperatorFlags::IS | SmartOperatorFlags::STRING_MODE).bits())
+                .comparison_description(),
+            "is (string)"
+        );
+        assert_eq!(
+            make_rule(
+                0x02,
+                (SmartOperatorFlags::IS
+                    | SmartOperatorFlags::STRING_MODE
+                    | SmartOperatorFlags::NEGATE)
+                    .bits()
+            )
+            .comparison_description(),
+            "is not (string)"
+        );
+        assert_eq!(
+            make_rule(0x3C, SmartOperatorFlags::BITWISE_ALL.bits()).comparison_description(),
+            "is"
+        );
+        assert_eq!(make_rule(0x02, 0).comparison_description(), "unknown_comparison");
     }
 
     #[test]

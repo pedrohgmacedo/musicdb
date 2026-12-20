@@ -6842,123 +6842,20 @@ mod tests {
         assert_eq!(rel(2), RelativeTimeUnit::Unknown(2));
         assert_eq!(rel(3), RelativeTimeUnit::Unknown(3));
 
-        // Parity between SmartField::from(id) and SmartPlaylistRule::field_name() across 0x01..=0xFF.
+        // SmartField::from(id) <-> SmartField::raw() round-trip across 0x01..=0xFF.
         for id in 1u32..=0xFF {
-            let rule = SmartPlaylistRule {
-                field_id: id,
-                comparison_method: 0,
-                is_nested_rule_group: 0,
-                unk_12_44: crate::sections::Unknown::new([0; 32]),
-                unk_44: crate::sections::Unknown::new(0),
-                unk_48: crate::sections::Unknown::new(0),
-                child_size: 0,
-                child: SmartRuleChild::Raw(crate::sections::Unknown::new(Vec::new())),
-            };
             let model_field = SmartField::from(id);
             assert_eq!(model_field.raw(), id, "SmartField::raw round-trip failed for 0x{id:02X}");
-            let is_known_model = !matches!(model_field, SmartField::Unknown(_));
-            let is_known_section = rule.field_name() != "Unknown";
-            assert_eq!(
-                is_known_model, is_known_section,
-                "SmartField vs SmartPlaylistRule::field_name mismatch for field_id 0x{id:02X}"
-            );
-        }
-    }
-
-    fn assert_smart_operator_section_model_parity() {
-        let base_candidates: [u32; 14] = [
-            0,
-            SmartOperatorFlags::IS.bits(),
-            SmartOperatorFlags::CONTAINS.bits(),
-            SmartOperatorFlags::STARTS_WITH.bits(),
-            SmartOperatorFlags::ENDS_WITH.bits(),
-            SmartOperatorFlags::GREATER_THAN.bits(),
-            SmartOperatorFlags::LESS_THAN.bits(),
-            SmartOperatorFlags::IN_RANGE.bits(),
-            SmartOperatorFlags::IN_THE_LAST.bits(),
-            SmartOperatorFlags::BITWISE_SET.bits(),
-            (SmartOperatorFlags::IS | SmartOperatorFlags::CONTAINS).bits(),
-            (SmartOperatorFlags::GREATER_THAN | SmartOperatorFlags::LESS_THAN).bits(),
-            0x0000_0800, // unknown low bit
-            0x8000_0000, // unknown high bit
-        ];
-        let modifiers: [u32; 8] = [
-            0,
-            SmartOperatorFlags::STRING_MODE.bits(),
-            SmartOperatorFlags::NEGATE.bits(),
-            SmartOperatorFlags::SIGN_MODIFIER.bits(),
-            (SmartOperatorFlags::STRING_MODE | SmartOperatorFlags::NEGATE).bits(),
-            (SmartOperatorFlags::STRING_MODE | SmartOperatorFlags::SIGN_MODIFIER).bits(),
-            (SmartOperatorFlags::NEGATE | SmartOperatorFlags::SIGN_MODIFIER).bits(),
-            (SmartOperatorFlags::STRING_MODE
-                | SmartOperatorFlags::NEGATE
-                | SmartOperatorFlags::SIGN_MODIFIER)
-                .bits(),
-        ];
-
-        for base in base_candidates {
-            for modifier in modifiers {
-                let raw = base | modifier;
-                let rule = SmartPlaylistRule {
-                    field_id: 0x02,
-                    comparison_method: raw,
-                    is_nested_rule_group: 0,
-                    unk_12_44: crate::sections::Unknown::new([0; 32]),
-                    unk_44: crate::sections::Unknown::new(0),
-                    unk_48: crate::sections::Unknown::new(0),
-                    child_size: 0,
-                    child: SmartRuleChild::Raw(crate::sections::Unknown::new(Vec::new())),
-                };
-                let is_known_model = !matches!(SmartOperator::from(raw), SmartOperator::Unknown(_));
-                let is_known_section = rule.comparison_description() != "unknown_comparison";
-                assert_eq!(
-                    is_known_model, is_known_section,
-                    "SmartOperator vs comparison_description mismatch for 0x{raw:08X}"
-                );
-            }
         }
     }
 
     #[test]
-    fn smart_playlist_options_and_operator_section_model_parity() {
-        // SmartLimitUnit::from(u) <-> SmartPlaylistOptions::limit_unit_name() + raw() across all u8.
+    fn smart_limit_unit_raw_roundtrip() {
         for unit in 0u8..=u8::MAX {
             let decoded = SmartLimitUnit::from(unit);
             assert_eq!(decoded.raw(), unit);
             assert_eq!(u8::from(decoded), unit);
-            let opts = crate::sections::SmartPlaylistOptions {
-                limit_unit: unit,
-                ..Default::default()
-            };
-            let is_known_model = !matches!(decoded, SmartLimitUnit::Unknown(_));
-            let is_known_section = opts.limit_unit_name() != "unknown_unit";
-            assert_eq!(
-                is_known_model, is_known_section,
-                "SmartLimitUnit vs limit_unit_name mismatch for unit {unit}"
-            );
         }
-
-        // SmartSelectionMethod::from((m, n)) <-> SmartPlaylistOptions::selection_method_name().
-        for method in 0u8..=u8::MAX {
-            for negate in [0u8, 1, 2, u8::MAX] {
-                let opts = crate::sections::SmartPlaylistOptions {
-                    limit_selection_method: method,
-                    negate_limit_selection_method: negate,
-                    ..Default::default()
-                };
-                let is_known_model = !matches!(
-                    SmartSelectionMethod::from((method, negate)),
-                    SmartSelectionMethod::Unknown { .. }
-                );
-                let is_known_section = opts.selection_method_name() != "unknown_selection_method";
-                assert_eq!(
-                    is_known_model, is_known_section,
-                    "SmartSelectionMethod vs selection_method_name mismatch for (0x{method:02X}, {negate})"
-                );
-            }
-        }
-
-        assert_smart_operator_section_model_parity();
     }
 
     #[test]
