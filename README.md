@@ -8,7 +8,7 @@
 
 Apple doesn't document the `.musicdb` format, and modern Apple Music no longer keeps an `iTunes Music Library.xml` file updated on disk. This crate decrypts and decompresses `Library.musicdb`, parses the binary sections, and builds a typed library model you can query from Rust or export to SQLite and JSON.
 
-> **Status:** The binary format is reverse-engineered and still changing as new Apple Music versions ship, so this crate stays on `0.x` on purpose. It has been tested against libraries from Apple Music 1.4 through 1.7 (format `20.2` through `23.1`) on macOS and Windows.
+> **Status:** The binary format is reverse-engineered and still changing as new Apple Music versions ship, so this crate stays on `0.x` on purpose. It has been tested against libraries from Apple Music and Apple TV 1.4 through 1.7 (format `20.2` through `24.1`, `.musiclibrary` / `.tvlibrary`) on macOS and Windows.
 
 ## Installation
 
@@ -126,7 +126,7 @@ musicdb unknowns "path/to/Apple Music Library.musiclibrary"
 
 # Query specific unknown fields by struct/section selector, entity, or value
 musicdb query-unknowns "path/to/Apple Music Library.musiclibrary" --list-fields
-musicdb query-unknowns "path/to/Apple Music Library.musiclibrary" -f iama.unk_28 --nonzero
+musicdb query-unknowns "path/to/Apple Music Library.musiclibrary" -f iama.unk_27 --nonzero
 musicdb query-unknowns "path/to/Apple Music Library.musiclibrary" -f "iama.*" --only-zeros
 
 # Audit raw sections for enum fallthroughs, bitflag contradictions, timestamps, URLs, and referential integrity
@@ -174,7 +174,7 @@ musicdb donate-library
 
 ## Export schema (SQLite & JSON)
 
-`Library::export_sqlite` (`musicdb export-sqlite`) and `Library::export_json` (`musicdb export-json`) share the same relational schema (`EXPORT_SCHEMA_VERSION = 4`, written to SQLite `PRAGMA user_version` and JSON `schema_version`), built from one set of row structs in `musicdb::export`. In JSON, `library_metadata` is a single object and every other table is an array of row objects; SQLite also adds indexes and convenience views (see `scripts/sqlite-schema.sql` for the canonical DDL):
+`Library::export_sqlite` (`musicdb export-sqlite`) and `Library::export_json` (`musicdb export-json`) share the same relational schema (`EXPORT_SCHEMA_VERSION = 5`, written to SQLite `PRAGMA user_version` and JSON `schema_version`), built from one set of row structs in `musicdb::export`. In JSON, `library_metadata` is a single object and every other table is an array of row objects; SQLite also adds indexes and convenience views (see `scripts/sqlite-schema.sql` for the canonical DDL):
 
 | Table / View | Contents |
 | :--- | :--- |

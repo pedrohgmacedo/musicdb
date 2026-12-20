@@ -893,6 +893,11 @@ impl fmt::Display for MediaKind {
 
 /// `AMPLibraryAgent` library domain discriminator (`hfma` offset 104..108, `plma` offset 170..174,
 /// `iama`/`iAma` offset 28..32, `itma` offset 112..116, `lpma` offset 38..42).
+///
+/// Matches Apple's `AMP.Core.AMPLibraryAppKinds` (`1` = Music, `2` = TV) and
+/// `AMP.Core.AMPLibraryMediaDomains` bitmask (`0` = None, `1` = Music, `2` = TV & Movies;
+/// `4` = Podcasts and `8` = Books are reserved in `AMPLibraryMediaDomains` but have not yet
+/// been observed in `.musicdb` / `.tvdb` files).
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
