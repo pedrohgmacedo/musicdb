@@ -1653,7 +1653,7 @@ fn check_track_states_mirrors_and_refs(
     ctx: &str,
 ) {
     let h = &track.header;
-    if !matches!(h.store_media_kind, 0 | 1 | 5 | 6) {
+    if !matches!(h.store_media_kind, 0 | 1 | 5 | 6 | 9 | 10) {
         c.check_state_value(
             "itma",
             "64",
@@ -2145,7 +2145,7 @@ fn check_track_numerics_states_and_mirrors(
             "78..80",
             "container_format_kind",
             u32::from(n.container_format_kind),
-            matches!(n.container_format_kind, 0 | 3 | 4 | 12 | 51 | 60 | 70),
+            matches!(n.container_format_kind, 0 | 2 | 3 | 4 | 12 | 51 | 60 | 70),
         ),
         (
             "82..84",
@@ -2828,7 +2828,8 @@ fn check_smart_operator_combination(c: &mut SanityCollector, raw: u32, ctx: &str
         | SmartOperatorFlags::LESS_OR_EQ
         | SmartOperatorFlags::IN_RANGE
         | SmartOperatorFlags::IN_THE_LAST
-        | SmartOperatorFlags::BITWISE_SET;
+        | SmartOperatorFlags::BITWISE_SET
+        | SmartOperatorFlags::BITWISE_ALL;
     let action = flags & action_mask;
     if action.bits().count_ones() != 1 {
         c.check_bitflag_combination(
@@ -2851,7 +2852,8 @@ fn check_smart_operator_combination(c: &mut SanityCollector, raw: u32, ctx: &str
         | SmartOperatorFlags::LESS_OR_EQ
         | SmartOperatorFlags::IN_RANGE
         | SmartOperatorFlags::IN_THE_LAST
-        | SmartOperatorFlags::BITWISE_SET;
+        | SmartOperatorFlags::BITWISE_SET
+        | SmartOperatorFlags::BITWISE_ALL;
     if flags.contains(SmartOperatorFlags::STRING_MODE) && action.intersects(numeric_only) {
         c.check_bitflag_combination(
             "SmartPlaylistRule",
@@ -3070,7 +3072,7 @@ fn check_artwork_states(
     f: ArtworkStateFields<'_>,
     ctx: &str,
 ) {
-    if !matches!(f.source_kind, 0 | 6 | 12 | 13 | 45 | 60 | 63 | 70 | 101 | 102) {
+    if !matches!(f.source_kind, 0 | 6 | 12 | 13 | 17 | 45 | 47 | 60 | 63 | 70 | 101 | 102) {
         c.check_state_value(
             section,
             f.source_offset,
@@ -4622,5 +4624,48 @@ mod tests {
         assert!(rules.contains(&"timestamp.before_itunes_era"));
         assert!(rules.contains(&"timestamp.future_unexpected"));
         assert!(rules.contains(&"timestamp.invalid_unix_timestamp"));
+    }
+
+    #[test]
+    fn apple_tv_verified_states_and_bitwise_all_pass_cleanly() {
+        let opts = fixed_opts(true);
+        let mut c = SanityCollector::new(&opts, 0);
+        check_smart_operator_combination(
+            &mut c,
+            SmartOperatorFlags::BITWISE_ALL.bits(),
+            "lpma[1]",
+            "SLst::rule[1]",
+        );
+        check_artwork_states(
+            &mut c,
+            "itma",
+            ArtworkStateFields {
+                source_offset: "308..312",
+                source_kind: 17,
+                cache_offset: "328",
+                cache_state: 8,
+                size_offset: "344..348",
+                size_kind: 1,
+                format_offset: "348..352",
+                image_format: 2,
+            },
+            "itma[1]",
+        );
+        check_artwork_states(
+            &mut c,
+            "iAma",
+            ArtworkStateFields {
+                source_offset: "96..100",
+                source_kind: 47,
+                cache_offset: "100",
+                cache_state: 5,
+                size_offset: "104..108",
+                size_kind: 1,
+                format_offset: "108..112",
+                image_format: 2,
+            },
+            "iAma[1]",
+        );
+        assert_eq!(c.total_warnings, 0);
     }
 }

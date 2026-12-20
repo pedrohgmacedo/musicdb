@@ -74,9 +74,12 @@ pub struct LibraryMasterHeader {
     pub checkbox_keep_media_folder_organized: u8,
     /// Offset 149..160: Unknown 11 bytes.
     pub unk_149_160: Unknown<[u8; 11]>,
-    /// Offset 160..174: Unknown 14 bytes (present when `header_size >= 174`; observed `[0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]` on mature 2024–2026 libraries and `[0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]` — byte `162 = 2` — on brand-new v1.7.0.156 offline libraries).
+    /// Offset 160..170: Unknown 10 bytes (present when `header_size >= 170`; byte `162` is `1` on mature Apple Music libraries, `2` on brand-new v1.7.0.156 offline Music libraries, and `0` on Apple TV libraries).
+    #[br(if(header_size >= 170))]
+    pub unk_160_170: Option<Unknown<[u8; 10]>>,
+    /// Offset 170..174: `AMPLibraryAgent` library domain ID (present when `header_size >= 174`; `1` = Apple Music `Library.musicdb` + `Library Preferences`, `2` = Apple TV `Library.tvdb` + `Library Preferences`; mirrored in `boma 0x01FF[0..4]`).
     #[br(if(header_size >= 174))]
-    pub unk_160_174: Option<Unknown<[u8; 14]>>,
+    pub library_domain: Option<u32>,
     /// Offset 174..178: Cloud sync schema version (present when `header_size >= 178`; monotonically increases across Apple Music releases, e.g. `7 -> 9 -> 10 -> 11 -> 12` across v1.4.6–v1.7.3, when Sync Library is on; resets to `0` whenever Sync Library is off or never synced).
     #[br(if(header_size >= 178))]
     pub cloud_sync_schema_version: Option<u32>,
@@ -103,6 +106,8 @@ impl LibraryMasterHeader {
             178
         } else if header_size >= 174 {
             174
+        } else if header_size >= 170 {
+            170
         } else {
             160
         }
@@ -129,7 +134,7 @@ impl VisitUnknowns for LibraryMasterHeader {
                 (self.unk_140, 140),
                 (self.unk_144, 144),
                 (self.unk_149_160, 149),
-                (?self.unk_160_174, 160),
+                (?self.unk_160_170, 160),
                 (tail: self.unk_tail, tail_start),
             ]
         );

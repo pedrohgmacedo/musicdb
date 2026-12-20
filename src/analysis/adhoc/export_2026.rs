@@ -281,7 +281,7 @@ fn inspect_albums(raw: &RawLibraryFile, exp_albums: &[ExportAlbum]) {
                     created_eq_sync += 1;
                 }
                 *unk_vs_vis
-                    .entry((ea.visible, h.unk_24.0, h.unk_27.0, h.unk_28.0))
+                    .entry((ea.visible, h.unk_24.0, h.unk_27.0, h.library_domain))
                     .or_default() += 1;
             }
         }
@@ -298,7 +298,7 @@ fn inspect_albums(raw: &RawLibraryFile, exp_albums: &[ExportAlbum]) {
     println!("  (Favorite Album Status, iama.suggestion_flag): {fav_sugg:?}");
     println!("  Album (date_suggestion_flag_modified - Favorite Album Date): {fav_diffs:?}");
     println!("  Album date_cloud_synced == Date Created: {created_eq_sync}");
-    println!("  (Visible, unk_24, unk_27, unk_28): {unk_vs_vis:?}");
+    println!("  (Visible, unk_24, unk_27, library_domain): {unk_vs_vis:?}");
 }
 
 fn inspect_artists(raw: &RawLibraryFile, exp_artists: &[ExportArtist]) {
@@ -333,7 +333,7 @@ fn inspect_artists(raw: &RawLibraryFile, exp_artists: &[ExportArtist]) {
                     *fav_diffs.entry(diff).or_default() += 1;
                 }
                 *unk_vs_vis
-                    .entry((ea.visible, h.unk_24.0, h.unk_26_28.0, h.unk_28.0, h.unk_103.0))
+                    .entry((ea.visible, h.unk_24.0, h.unk_26_28.0, h.library_domain, h.unk_103.0))
                     .or_default() += 1;
             }
         }
@@ -346,7 +346,7 @@ fn inspect_artists(raw: &RawLibraryFile, exp_artists: &[ExportArtist]) {
     println!("  Artist (Visible, playlist_only): {vis_po:?}");
     println!("  Artist (Favorite Artist Status, suggestion_flag): {fav_sugg:?}");
     println!("  Artist (date_suggestion_flag_modified - Favorite Artist Date): {fav_diffs:?}");
-    println!("  Artist (Visible, unk_24, unk_26_28, unk_28, unk_103): {unk_vs_vis:?}");
+    println!("  Artist (Visible, unk_24, unk_26_28, library_domain, unk_103): {unk_vs_vis:?}");
 }
 
 fn inspect_u228_namespaces(raw: &RawLibraryFile) {

@@ -12,8 +12,8 @@ use musicdb::sections::BomaSubtype;
 use musicdb::{
     ArtworkImageFormat, AudioTraits, CatalogAlbumType, CloudDeletionKind, CloudLibraryState,
     CloudStatus, ContentRating, DistinguishedPlaylistKind, DownloadedStatus, EmbeddedArtworkKind,
-    MediaKind, MediaKindFlags, PlaylistShareMode, SectionKind, SmartConjunction, SmartField,
-    SmartLimitUnit, SmartOperatorFlags, SmartSelectionMethod, SuggestionFlags,
+    LibraryDomain, MediaKind, MediaKindFlags, PlaylistShareMode, SectionKind, SmartConjunction,
+    SmartField, SmartLimitUnit, SmartOperatorFlags, SmartSelectionMethod, SuggestionFlags,
 };
 use serde::Serialize;
 
@@ -288,6 +288,12 @@ fn collect_all_enums() -> BTreeMap<&'static str, BTreeMap<String, String>> {
                 ("1".to_string(), format!("0x01 {} [1]", SmartConjunction::Any)),
             ]),
         ),
+        (
+            "library_domain",
+            collect_u32_enum(max_u16, 2, LibraryDomain::from, |v| {
+                !matches!(v, LibraryDomain::Unknown(_))
+            }),
+        ),
         ("smart_field", collect_smart_fields()),
         ("smart_selection_method", collect_smart_selection_methods()),
     ])
@@ -296,6 +302,7 @@ fn collect_all_enums() -> BTreeMap<&'static str, BTreeMap<String, String>> {
 fn build_field_rules() -> Vec<FieldRule> {
     vec![
         FieldRule::enum_field("section_kind", "section_kind", 2),
+        FieldRule::enum_field("library_domain", "library_domain", 2),
         FieldRule::enum_field("subtype", "boma_subtype", 4),
         FieldRule::enum_field("cloud_library_state", "cloud_library_state", 2),
         FieldRule::enum_field("downloaded_status", "downloaded_status", 2),

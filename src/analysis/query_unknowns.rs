@@ -2442,7 +2442,7 @@ mod tests {
     fn make_album_item(
         pid: u64,
         unk_24: u8,
-        unk_28: u32,
+        unk_27: u8,
         title: &str,
         artist: &str,
         extra_bomas: &[Vec<u8>],
@@ -2461,7 +2461,8 @@ mod tests {
         put_u32(&mut hdr, 12, boma_count);
         put_u64(&mut hdr, 16, pid);
         hdr[24] = unk_24;
-        put_u32(&mut hdr, 28, unk_28);
+        hdr[27] = unk_27;
+        put_u32(&mut hdr, 28, 1);
         put_u64(&mut hdr, 64, pid);
         hdr.extend_from_slice(&bomas);
         hdr
@@ -2759,7 +2760,7 @@ mod tests {
     #[test]
     fn value_bucketing_and_album_context() {
         let raw = build_synthetic_raw_library();
-        let fields = grouped_fields(&raw, "iama.unk_28", None, None);
+        let fields = grouped_fields(&raw, "iama.unk_27", None, None);
         assert_eq!(fields.len(), 1);
         let group = &fields[0];
         assert_eq!(group.total_instances, 3);
@@ -2787,7 +2788,7 @@ mod tests {
         assert_eq!(sample_tracks[0].title.as_deref(), Some("Tom Sawyer"));
         assert_eq!(sample_tracks[1].title.as_deref(), Some("Red Barchetta"));
 
-        let nz_fields = grouped_fields(&raw, "iama.unk_28", None, Some(ValuePredicate::NonZero));
+        let nz_fields = grouped_fields(&raw, "iama.unk_27", None, Some(ValuePredicate::NonZero));
         assert_eq!(nz_fields[0].matched_instances, 2);
         assert!(nz_fields[0].buckets.iter().all(|b| !b.is_zero));
     }
@@ -2879,7 +2880,7 @@ mod tests {
         // Single field: only the 1 zero album (Moving Pictures) out of 3.
         let single = query_unknowns(
             &raw,
-            &query_cmd(Some("iama.unk_28"), None, Some(ValuePredicate::OnlyZeros)),
+            &query_cmd(Some("iama.unk_27"), None, Some(ValuePredicate::OnlyZeros)),
         )
         .unwrap();
         assert_eq!(single.zero_filter_mode, "only zero occurrences (--only-zeros)");
@@ -2892,11 +2893,11 @@ mod tests {
         assert_eq!(fields[0].nonzero_instances, 2);
         assert!(fields[0].buckets.iter().all(|b| b.is_zero));
 
-        // Multi-field: includes both mixed (iama.unk_28: 1/3) and all-zero (iama.unk_44_64: 3/3),
+        // Multi-field: includes both mixed (iama.unk_27: 1/3) and all-zero (iama.unk_48_64: 3/3),
         // excludes always-nonzero (iama.unk_24: 0/3).
         let multi = grouped_fields(&raw, "iama.*", None, Some(ValuePredicate::OnlyZeros));
-        assert!(multi.iter().any(|f| f.field_name == "unk_28"));
-        assert!(multi.iter().any(|f| f.field_name == "unk_44_64"));
+        assert!(multi.iter().any(|f| f.field_name == "unk_27"));
+        assert!(multi.iter().any(|f| f.field_name == "unk_48_64"));
         assert!(!multi.iter().any(|f| f.field_name == "unk_24"));
         assert!(multi.iter().all(|f| f.buckets.iter().all(|b| b.is_zero)));
 
@@ -2913,7 +2914,7 @@ mod tests {
     fn list_fields_honors_selector_and_zero_filters() {
         let raw = build_synthetic_raw_library();
 
-        // --list-fields --only-zeros with -f 'iama.*': ONLY 100% zero fields (excludes mixed unk_28!).
+        // --list-fields --only-zeros with -f 'iama.*': ONLY 100% zero fields (excludes mixed unk_27!).
         let list_zeros =
             query_unknowns(&raw, &list_cmd(Some("iama.*"), None, FieldListFilter::OnlyZeros))
                 .unwrap();
@@ -2927,8 +2928,8 @@ mod tests {
         };
         assert!(fields.iter().all(|f| f.section == "iama"));
         assert!(fields.iter().all(|f| f.nonzero_instances == 0));
-        assert!(fields.iter().any(|f| f.field_name == "unk_44_64"));
-        assert!(!fields.iter().any(|f| f.field_name == "unk_28"));
+        assert!(fields.iter().any(|f| f.field_name == "unk_48_64"));
+        assert!(!fields.iter().any(|f| f.field_name == "unk_27"));
         assert!(!fields.iter().any(|f| f.field_name == "unk_tail"));
 
         // --list-fields --nonzero with -f 'iama.*': only fields with >= 1 non-zero value.
@@ -2945,8 +2946,8 @@ mod tests {
         };
         assert!(fields.iter().all(|f| f.section == "iama"));
         assert!(fields.iter().all(|f| f.nonzero_instances > 0));
-        assert!(fields.iter().any(|f| f.field_name == "unk_28"));
-        assert!(!fields.iter().any(|f| f.field_name == "unk_44_64"));
+        assert!(fields.iter().any(|f| f.field_name == "unk_27"));
+        assert!(!fields.iter().any(|f| f.field_name == "unk_48_64"));
 
         // --list-fields validates field typos!
         assert!(
@@ -2980,7 +2981,7 @@ mod tests {
         // Multi-field / entity `-v 0` is NOT silently vetoed by the multi-field zero default!
         let multi_v0 =
             grouped_fields(&raw, "iama.*", None, Some(ValuePredicate::Exact("0".into())));
-        assert!(multi_v0.iter().any(|f| f.field_name == "unk_28"));
+        assert!(multi_v0.iter().any(|f| f.field_name == "unk_27"));
 
         // `-f boma` alias expands to all `*::boma` sections (not bare empty "boma").
         let boma_alias = grouped_fields(&raw, "boma", None, Some(ValuePredicate::IncludeZero));
@@ -3026,7 +3027,7 @@ mod tests {
         };
         assert!(
             fields.iter().any(|f| f.section == "iama"
-                && f.field_name == "unk_28"
+                && f.field_name == "unk_27"
                 && f.nonzero_instances == 2)
         );
         assert!(
@@ -3048,7 +3049,7 @@ mod tests {
         let raw = build_synthetic_raw_library();
 
         let no_such_album =
-            query_unknowns(&raw, &query_cmd(Some("iama.unk_28"), Some("ZZZ_NO_SUCH_ALBUM"), None))
+            query_unknowns(&raw, &query_cmd(Some("iama.unk_27"), Some("ZZZ_NO_SUCH_ALBUM"), None))
                 .unwrap();
         assert!(matches!(
             no_such_album.results,
@@ -3056,7 +3057,7 @@ mod tests {
         ));
         assert!(no_such_album.to_string().contains("No matching occurrences"));
 
-        assert!(grouped_fields(&raw, "iama.unk_28", Some("track:Tom Sawyer"), None).is_empty());
+        assert!(grouped_fields(&raw, "iama.unk_27", Some("track:Tom Sawyer"), None).is_empty());
 
         let genuine_typo = query_unknowns(
             &raw,

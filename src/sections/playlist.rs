@@ -90,8 +90,10 @@ pub struct PlaylistItemHeader {
     pub global_counter: u32,
     /// Offset 30..38: Playlist Persistent ID.
     pub playlist_persistent_id: u64,
-    /// Offset 38..44: Unknown 6 bytes (offset 38 is typically 1).
-    pub unk_38_44: Unknown<[u8; 6]>,
+    /// Offset 38..42: `AMPLibraryAgent` library domain ID (`1` = Apple Music, `2` = Apple TV).
+    pub library_domain: u32,
+    /// Offset 42..44: Unknown 2 bytes (all zeros).
+    pub unk_42_44: Unknown<[u8; 2]>,
     /// Offset 44: Flag indicating the special master playlist (`####!####`, 1 = master, 0 = other).
     pub is_master_playlist: u8,
     /// Offset 45: Unknown byte.
@@ -110,7 +112,7 @@ pub struct PlaylistItemHeader {
     pub cloud_playlist_saga_id_1: u64,
     /// Offset 78: Unknown byte (`0` across observed libraries).
     pub unk_78: Unknown<u8>,
-    /// Offset 79..81: Special / Distinguished Kind (`4` = Music, `19` = Purchases, `26` = Genius, `47` = Music Videos, `61` = Favourite Songs, `64` = TV & Movies, `65` = Downloaded).
+    /// Offset 79..81: Special / Distinguished Kind (`2` = Movies, `3` = TV Shows, `4` = Music, `7` = Rentals, `19` = Purchases, `26` = Genius, `47` = Music Videos, `48` = Home Videos, `61` = Favourite Songs, `64` = TV & Movies, `65` = Downloaded (Music), `69` = Downloaded (TV), `70` = 4K HDR).
     pub distinguished_kind: u16,
     /// Offset 81: Unknown byte (`0` across observed libraries).
     pub unk_81: Unknown<u8>,
@@ -235,7 +237,7 @@ impl VisitUnknowns for PlaylistItemHeader {
             ctx.with_section(UnknownSection::PlaylistItem),
             [
                 (self.unk_20_22, 20),
-                (self.unk_38_44, 38),
+                (self.unk_42_44, 42),
                 (self.unk_45, 45),
                 (self.unk_46_smart_flag, 46),
                 (self.unk_48, 48),
@@ -967,8 +969,9 @@ impl SmartPlaylistRule {
             (SmartOperatorFlags::STARTS_WITH, _, false) => "starts with",
             (SmartOperatorFlags::ENDS_WITH, _, false) => "ends with",
             (SmartOperatorFlags::IS, false, false)
-            | (SmartOperatorFlags::BITWISE_SET, _, false) => "is",
-            (SmartOperatorFlags::IS, false, true) | (SmartOperatorFlags::BITWISE_SET, _, true) => {
+            | (SmartOperatorFlags::BITWISE_SET | SmartOperatorFlags::BITWISE_ALL, _, false) => "is",
+            (SmartOperatorFlags::IS, false, true)
+            | (SmartOperatorFlags::BITWISE_SET | SmartOperatorFlags::BITWISE_ALL, _, true) => {
                 "is not"
             }
             (SmartOperatorFlags::GREATER_THAN, _, false) => "is greater than",

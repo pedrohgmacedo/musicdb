@@ -388,7 +388,7 @@ struct QueryUnknownsArgs {
     /// Path to Library.musicdb or .musiclibrary directory (defaults to user Music library if omitted)
     path: Option<PathBuf>,
 
-    /// Field or section selector in code notation (e.g. `iama.unk_28`, `AlbumItemHeader.unk_28`, `TrackNumerics.unk_116`, `iama.*`, `boma:0x0042`)
+    /// Field or section selector in code notation (e.g. `iama.unk_27`, `AlbumItemHeader.unk_27`, `TrackNumerics.unk_116`, `iama.*`, `boma:0x0042`)
     #[arg(
         short,
         long,
@@ -726,8 +726,8 @@ fn run_info(path: Option<PathBuf>) -> Result<()> {
         reserialized.len()
     );
     println!(
-        "App Version           : {} (format {}.{})",
-        m.app_version, m.format_major_version, m.format_minor_version
+        "App Version           : {} (format {}.{}, domain={})",
+        m.app_version, m.format_major_version, m.format_minor_version, m.library_domain
     );
     println!("HSMA Sections         : {}", m.hsma_count);
     println!("Library Persistent ID : {}", m.persistent_id);

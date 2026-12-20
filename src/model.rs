@@ -733,8 +733,8 @@ bitflags! {
         const HOME_VIDEO    = 0x0000_0400;
         /// `0x0000_4000`: Ringtone / alert tone.
         const RINGTONE      = 0x0000_4000;
-        /// `0x0000_8000`: Digital audio item.
-        const DIGITAL_AUDIO = 0x0000_8000;
+        /// `0x0000_8000`: Rented video item (Apple TV / iTunes Store rental).
+        const RENTAL        = 0x0000_8000;
         /// `0x0001_0000`: iTunes Extras package.
         const ITUNES_EXTRAS = 0x0001_0000;
         /// `0x0010_0000`: Voice memo recording.
@@ -746,12 +746,14 @@ bitflags! {
         const MUSIC_OR_PODCAST = Self::MUSIC.bits() | Self::PODCAST.bits();
         /// Composite mask (`0x0000_0042`): Movie + TV Show.
         const MOVIE_OR_TV_SHOW = Self::MOVIE.bits() | Self::TV_SHOW.bits();
+        /// Composite mask (`0x0000_8042`): Movie + TV Show + Rental (Apple TV "Downloaded" smart playlist).
+        const MOVIE_TV_SHOW_OR_RENTAL = Self::MOVIE.bits() | Self::TV_SHOW.bits() | Self::RENTAL.bits();
         /// Composite mask (`0x0010_21B1`): All Music & Audio in Smart Playlists.
         const ALL_MUSIC_AND_AUDIO = 0x0010_21B1;
-        /// Composite mask (`0x0020_8004`): Podcast + iTunes U + Digital Audio.
-        const PODCAST_OR_VOICE_MEMO = Self::PODCAST.bits() | Self::DIGITAL_AUDIO.bits() | Self::ITUNES_U.bits();
-        /// Composite mask (`0x0021_8004`): Podcast + iTunes Extras + iTunes U + Digital Audio.
-        const PODCAST_ITUNES_U_OR_VOICE_MEMO = Self::PODCAST_OR_VOICE_MEMO.bits() | Self::ITUNES_EXTRAS.bits();
+        /// Composite mask (`0x0020_8004`): Podcast + Rental + iTunes U (excluded by Music system playlists).
+        const PODCAST_RENTAL_OR_ITUNES_U = Self::PODCAST.bits() | Self::RENTAL.bits() | Self::ITUNES_U.bits();
+        /// Composite mask (`0x0021_8004`): Podcast + Rental + iTunes Extras + iTunes U (excluded by Music Videos / TV & Movies / Home Videos).
+        const PODCAST_RENTAL_EXTRAS_OR_ITUNES_U = Self::PODCAST_RENTAL_OR_ITUNES_U.bits() | Self::ITUNES_EXTRAS.bits();
     }
 }
 
@@ -783,16 +785,20 @@ pub enum MediaKind {
     HomeVideo,
     /// Ringtone (`0x4000`).
     Ringtone,
+    /// Rented movie or TV show flag (`0x8000`).
+    Rental,
+    /// Movie, TV show, or Rental composite (`0x8042`; Apple TV "Downloaded" smart playlist).
+    MovieTvShowOrRental,
     /// iTunes Extras (`0x10000`).
     ItunesExtras,
     /// Voice Memo (`0x100000`).
     VoiceMemo,
     /// Smart playlist mask matching all music and audio (`0x0010_21B1`).
     AllMusicAndAudio,
-    /// Smart playlist mask matching podcasts and voice memos (`0x0020_8004`).
-    PodcastOrVoiceMemo,
-    /// Smart playlist mask matching podcasts, iTunes U, and voice memos (`0x0021_8004`).
-    PodcastItunesUOrVoiceMemo,
+    /// Smart playlist exclusion mask matching podcasts, rentals, and iTunes U (`0x0020_8004`).
+    PodcastRentalOrItunesU,
+    /// Smart playlist exclusion mask matching podcasts, rentals, iTunes Extras, and iTunes U (`0x0021_8004`).
+    PodcastRentalExtrasOrItunesU,
     /// Unrecognized raw bitmask value.
     Unknown(u32),
 }
@@ -813,12 +819,14 @@ impl MediaKind {
             Self::MovieOrTvShow => MediaKindFlags::MOVIE_OR_TV_SHOW.bits(),
             Self::HomeVideo => MediaKindFlags::HOME_VIDEO.bits(),
             Self::Ringtone => MediaKindFlags::RINGTONE.bits(),
+            Self::Rental => MediaKindFlags::RENTAL.bits(),
+            Self::MovieTvShowOrRental => MediaKindFlags::MOVIE_TV_SHOW_OR_RENTAL.bits(),
             Self::ItunesExtras => MediaKindFlags::ITUNES_EXTRAS.bits(),
             Self::VoiceMemo => MediaKindFlags::VOICE_MEMO.bits(),
             Self::AllMusicAndAudio => MediaKindFlags::ALL_MUSIC_AND_AUDIO.bits(),
-            Self::PodcastOrVoiceMemo => MediaKindFlags::PODCAST_OR_VOICE_MEMO.bits(),
-            Self::PodcastItunesUOrVoiceMemo => {
-                MediaKindFlags::PODCAST_ITUNES_U_OR_VOICE_MEMO.bits()
+            Self::PodcastRentalOrItunesU => MediaKindFlags::PODCAST_RENTAL_OR_ITUNES_U.bits(),
+            Self::PodcastRentalExtrasOrItunesU => {
+                MediaKindFlags::PODCAST_RENTAL_EXTRAS_OR_ITUNES_U.bits()
             }
             Self::Unknown(v) => v,
         }
@@ -845,11 +853,13 @@ impl From<u32> for MediaKind {
             MediaKindFlags::MOVIE_OR_TV_SHOW => Self::MovieOrTvShow,
             MediaKindFlags::HOME_VIDEO => Self::HomeVideo,
             MediaKindFlags::RINGTONE => Self::Ringtone,
+            MediaKindFlags::RENTAL => Self::Rental,
+            MediaKindFlags::MOVIE_TV_SHOW_OR_RENTAL => Self::MovieTvShowOrRental,
             MediaKindFlags::ITUNES_EXTRAS => Self::ItunesExtras,
             MediaKindFlags::VOICE_MEMO => Self::VoiceMemo,
             MediaKindFlags::ALL_MUSIC_AND_AUDIO => Self::AllMusicAndAudio,
-            MediaKindFlags::PODCAST_OR_VOICE_MEMO => Self::PodcastOrVoiceMemo,
-            MediaKindFlags::PODCAST_ITUNES_U_OR_VOICE_MEMO => Self::PodcastItunesUOrVoiceMemo,
+            MediaKindFlags::PODCAST_RENTAL_OR_ITUNES_U => Self::PodcastRentalOrItunesU,
+            MediaKindFlags::PODCAST_RENTAL_EXTRAS_OR_ITUNES_U => Self::PodcastRentalExtrasOrItunesU,
             _ => Self::Unknown(v),
         }
     }
@@ -869,11 +879,65 @@ impl fmt::Display for MediaKind {
             Self::MovieOrTvShow => f.write_str("MovieOrTvShow"),
             Self::HomeVideo => f.write_str("HomeVideo"),
             Self::Ringtone => f.write_str("Ringtone"),
+            Self::Rental => f.write_str("Rental"),
+            Self::MovieTvShowOrRental => f.write_str("MovieTvShowOrRental"),
             Self::ItunesExtras => f.write_str("ItunesExtras"),
             Self::VoiceMemo => f.write_str("VoiceMemo"),
             Self::AllMusicAndAudio => f.write_str("AllMusicAndAudio"),
-            Self::PodcastOrVoiceMemo => f.write_str("PodcastOrVoiceMemo"),
-            Self::PodcastItunesUOrVoiceMemo => f.write_str("PodcastItunesUOrVoiceMemo"),
+            Self::PodcastRentalOrItunesU => f.write_str("PodcastRentalOrItunesU"),
+            Self::PodcastRentalExtrasOrItunesU => f.write_str("PodcastRentalExtrasOrItunesU"),
+            Self::Unknown(v) => write!(f, "Unknown({v})"),
+        }
+    }
+}
+
+/// `AMPLibraryAgent` library domain discriminator (`hfma` offset 104..108, `plma` offset 170..174,
+/// `iama`/`iAma` offset 28..32, `itma` offset 112..116, `lpma` offset 38..42).
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum LibraryDomain {
+    /// `0`: Unspecified (e.g. `Library Preferences` outer `hfma` without `plma`, or inner `hfma`).
+    #[default]
+    Unspecified,
+    /// `1`: Apple Music (`Library.musicdb` / `.musiclibrary`).
+    Music,
+    /// `2`: Apple TV (`Library.tvdb` / `.tvlibrary`).
+    Tv,
+    /// Unrecognized raw `u32` domain code.
+    Unknown(u32),
+}
+
+impl LibraryDomain {
+    /// Returns the raw `u32` library domain code.
+    #[must_use]
+    pub const fn raw(self) -> u32 {
+        match self {
+            Self::Unspecified => 0,
+            Self::Music => 1,
+            Self::Tv => 2,
+            Self::Unknown(v) => v,
+        }
+    }
+}
+
+impl From<u32> for LibraryDomain {
+    fn from(v: u32) -> Self {
+        match v {
+            0 => Self::Unspecified,
+            1 => Self::Music,
+            2 => Self::Tv,
+            other => Self::Unknown(other),
+        }
+    }
+}
+
+impl fmt::Display for LibraryDomain {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unspecified => f.write_str("Unspecified"),
+            Self::Music => f.write_str("Music"),
+            Self::Tv => f.write_str("Tv"),
             Self::Unknown(v) => write!(f, "Unknown({v})"),
         }
     }
@@ -1531,6 +1595,8 @@ pub enum DistinguishedPlaylistKind {
     Music,
     /// `5`: Audiobooks system playlist.
     Audiobooks,
+    /// `7`: Apple TV Rentals system playlist.
+    Rentals,
     /// `10`: Podcasts system playlist.
     Podcasts,
     /// `14`: Voice Memos system playlist.
@@ -1549,16 +1615,20 @@ pub enum DistinguishedPlaylistKind {
     RecentlyAdded,
     /// `47`: Music Videos system playlist.
     MusicVideos,
-    /// `48`: Classical Music system playlist.
-    ClassicalMusic,
+    /// `48`: Home Videos system playlist (Apple TV).
+    HomeVideos,
     /// `61`: Favourite Songs system playlist.
     FavoriteSongs,
     /// `63`: Internal `Hidden Cloud PlaylistOnly Tracks` container.
     HiddenCloudPlaylistOnlyTracks,
-    /// `64`: TV & Movies system playlist.
+    /// `64`: TV & Movies system playlist (Apple Music).
     TvAndMovies,
-    /// `65`: Downloaded music system playlist.
+    /// `65`: Downloaded music system playlist (Apple Music).
     Downloaded,
+    /// `69`: Downloaded video system playlist (Apple TV).
+    TvDownloaded,
+    /// `70`: 4K HDR video system playlist (Apple TV).
+    FourKHdr,
     /// Any other raw distinguished kind value.
     Other(u16),
 }
@@ -1573,6 +1643,7 @@ impl DistinguishedPlaylistKind {
             Self::TvShows => 3,
             Self::Music => 4,
             Self::Audiobooks => 5,
+            Self::Rentals => 7,
             Self::Podcasts => 10,
             Self::VoiceMemos => 14,
             Self::Purchased => 19,
@@ -1582,11 +1653,13 @@ impl DistinguishedPlaylistKind {
             Self::RecentlyPlayed => 43,
             Self::RecentlyAdded => 44,
             Self::MusicVideos => 47,
-            Self::ClassicalMusic => 48,
+            Self::HomeVideos => 48,
             Self::FavoriteSongs => 61,
             Self::HiddenCloudPlaylistOnlyTracks => 63,
             Self::TvAndMovies => 64,
             Self::Downloaded => 65,
+            Self::TvDownloaded => 69,
+            Self::FourKHdr => 70,
             Self::Other(v) => v,
         }
     }
@@ -1600,6 +1673,7 @@ impl From<u16> for DistinguishedPlaylistKind {
             3 => Self::TvShows,
             4 => Self::Music,
             5 => Self::Audiobooks,
+            7 => Self::Rentals,
             10 => Self::Podcasts,
             14 => Self::VoiceMemos,
             19 => Self::Purchased,
@@ -1609,11 +1683,13 @@ impl From<u16> for DistinguishedPlaylistKind {
             43 => Self::RecentlyPlayed,
             44 => Self::RecentlyAdded,
             47 => Self::MusicVideos,
-            48 => Self::ClassicalMusic,
+            48 => Self::HomeVideos,
             61 => Self::FavoriteSongs,
             63 => Self::HiddenCloudPlaylistOnlyTracks,
             64 => Self::TvAndMovies,
             65 => Self::Downloaded,
+            69 => Self::TvDownloaded,
+            70 => Self::FourKHdr,
             other => Self::Other(other),
         }
     }
@@ -1627,6 +1703,7 @@ impl fmt::Display for DistinguishedPlaylistKind {
             Self::TvShows => f.write_str("TvShows"),
             Self::Music => f.write_str("Music"),
             Self::Audiobooks => f.write_str("Audiobooks"),
+            Self::Rentals => f.write_str("Rentals"),
             Self::Podcasts => f.write_str("Podcasts"),
             Self::VoiceMemos => f.write_str("VoiceMemos"),
             Self::Purchased => f.write_str("Purchased"),
@@ -1636,11 +1713,13 @@ impl fmt::Display for DistinguishedPlaylistKind {
             Self::RecentlyPlayed => f.write_str("RecentlyPlayed"),
             Self::RecentlyAdded => f.write_str("RecentlyAdded"),
             Self::MusicVideos => f.write_str("MusicVideos"),
-            Self::ClassicalMusic => f.write_str("ClassicalMusic"),
+            Self::HomeVideos => f.write_str("HomeVideos"),
             Self::FavoriteSongs => f.write_str("FavoriteSongs"),
             Self::HiddenCloudPlaylistOnlyTracks => f.write_str("HiddenCloudPlaylistOnlyTracks"),
             Self::TvAndMovies => f.write_str("TvAndMovies"),
             Self::Downloaded => f.write_str("Downloaded"),
+            Self::TvDownloaded => f.write_str("TvDownloaded"),
+            Self::FourKHdr => f.write_str("FourKHdr"),
             Self::Other(v) => write!(f, "Other({v})"),
         }
     }
@@ -2225,8 +2304,10 @@ bitflags! {
         const IN_RANGE      = 0x0000_0100;
         /// `0x0000_0200`: Relative time window (`is in the last`).
         const IN_THE_LAST   = 0x0000_0200;
-        /// `0x0000_0400`: Bitmask intersection (`MediaKind`).
+        /// `0x0000_0400`: Bitmask intersection — any bit in mask set (`MediaKind`).
         const BITWISE_SET   = 0x0000_0400;
+        /// `0x0000_0800`: Bitmask subset — all bits in mask set (observed on Apple TV `"Rentals"` `MediaKind` `0x8000`).
+        const BITWISE_ALL   = 0x0000_0800;
         /// `0x0100_0000`: UTF-16BE string comparison mode.
         const STRING_MODE   = 0x0100_0000;
         /// `0x0200_0000`: Logical negation (`not`).
@@ -2287,8 +2368,18 @@ impl From<u32> for SmartOperator {
                 | SmartOperatorFlags::SIGN_MODIFIER);
 
         match (base, negated) {
-            (SmartOperatorFlags::IS | SmartOperatorFlags::BITWISE_SET, false) => Self::Is,
-            (SmartOperatorFlags::IS | SmartOperatorFlags::BITWISE_SET, true) => Self::IsNot,
+            (
+                SmartOperatorFlags::IS
+                | SmartOperatorFlags::BITWISE_SET
+                | SmartOperatorFlags::BITWISE_ALL,
+                false,
+            ) => Self::Is,
+            (
+                SmartOperatorFlags::IS
+                | SmartOperatorFlags::BITWISE_SET
+                | SmartOperatorFlags::BITWISE_ALL,
+                true,
+            ) => Self::IsNot,
             (SmartOperatorFlags::CONTAINS, false) => Self::Contains,
             (SmartOperatorFlags::CONTAINS, true) => Self::DoesNotContain,
             (SmartOperatorFlags::STARTS_WITH, false) => Self::StartsWith,
@@ -2633,6 +2724,8 @@ pub struct LibraryMetadata {
     pub format_major_version: u16,
     /// Binary format minor version (e.g. `2`, `20`, `40`, `1`).
     pub format_minor_version: u16,
+    /// `AMPLibraryAgent` library domain (`Music` = `1`, `Tv` = `2`; `hfma` offset 104..108, falling back to `plma` offset 170..174 on `Library Preferences`).
+    pub library_domain: LibraryDomain,
     /// Number of `hsma` major sections declared in `hfma` (`hfma` offset 56..60).
     pub hsma_count: u32,
     /// Declared track count in `hfma`.
@@ -2724,6 +2817,8 @@ pub struct Album {
     pub motion_artwork_token: Option<String>,
     /// Compilation album flag (`iama` offset 25).
     pub is_compilation: bool,
+    /// TV show season number on Apple TV season containers (`iama` offset 44..48; `None` when `0`).
+    pub season_number: Option<u32>,
     /// Whether this album is referenced only by playlist-only tracks (`iama` offset 26).
     pub playlist_only: bool,
     /// Apple Music catalog album release / edition type (`iama` offset 136..140).
@@ -2852,6 +2947,10 @@ pub struct Track {
     pub disc_number: u16,
     /// Total discs (`itma` offset 90..92).
     pub disc_total: u16,
+    /// TV show season number (`itma` offset 144..148; `None` when `0`).
+    pub season_number: Option<u32>,
+    /// TV show episode number / sort order (`itma` offset 340..344, IEEE-754 `f32`; `None` when `0.0`).
+    pub episode_number: Option<f32>,
     /// Release year (`itma` offset 168..172).
     pub year: u32,
     /// Beats per minute (`itma` offset 82..84).
@@ -2894,7 +2993,7 @@ pub struct Track {
     pub disabled: bool,
     /// "Skip when shuffling" checkbox (`itma` offset 30).
     pub skip_when_shuffling: bool,
-    /// Played-state flag (`itma` offset 31; 100% bijection with [`Track::date_has_been_played_modified`], persists across play-count resets).
+    /// Played-state flag (`itma` offset 31; persists across play-count resets).
     pub has_been_played: bool,
     /// "Remember playback position" checkbox (`itma` offset 50).
     pub remember_playback_position: bool,
@@ -3004,7 +3103,7 @@ pub struct Track {
     pub date_modified: Option<Timestamp>,
     /// Date last played (`TrackPlaysSkips` offset 8..12).
     pub date_last_played: Option<Timestamp>,
-    /// UTC timestamp when [`Track::has_been_played`] was set or synced (`TrackPlaysSkips` offset 20..24; stamped with `date_cloud_synced` on cloud library rebuilds).
+    /// UTC timestamp when [`Track::has_been_played`] or playback bookmark state was last modified or synced (`TrackPlaysSkips` offset 20..24; stamped with `date_cloud_synced` on cloud library rebuilds, and also stamped on unwatched Apple TV items when saving a bookmark).
     pub date_has_been_played_modified: Option<Timestamp>,
     /// Date last skipped (`TrackPlaysSkips` offset 28..32).
     pub date_last_skipped: Option<Timestamp>,
@@ -3179,6 +3278,21 @@ pub fn discover_default_library_path() -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.exists())
 }
 
+/// Discovers the default Apple TV `.tvlibrary` bundle path in the user's Movies/Videos directory if present.
+#[must_use]
+pub fn discover_default_tv_library_path() -> Option<PathBuf> {
+    let video_dir = default_user_video_dir()?;
+
+    let candidates = [
+        video_dir.join("Apple TV").join("Apple TV Library.tvlibrary"),
+        video_dir.join("TV").join("TV Library.tvlibrary"),
+        video_dir.join("Apple TV Library.tvlibrary"),
+        video_dir.join("TV Library.tvlibrary"),
+    ];
+
+    candidates.into_iter().find(|p| p.exists())
+}
+
 fn default_user_music_dir() -> Option<PathBuf> {
     #[cfg(feature = "cli")]
     if let Some(user_dirs) = directories::UserDirs::new() {
@@ -3189,6 +3303,25 @@ fn default_user_music_dir() -> Option<PathBuf> {
         );
     }
     std::env::home_dir().map(|home| home.join("Music"))
+}
+
+fn default_user_video_dir() -> Option<PathBuf> {
+    #[cfg(feature = "cli")]
+    if let Some(user_dirs) = directories::UserDirs::new() {
+        return Some(
+            user_dirs
+                .video_dir()
+                .map_or_else(|| user_dirs.home_dir().join("Movies"), Path::to_path_buf),
+        );
+    }
+    std::env::home_dir().map(|home| {
+        let movies = home.join("Movies");
+        if movies.exists() {
+            movies
+        } else {
+            home.join("Videos")
+        }
+    })
 }
 
 impl Library {
@@ -3202,20 +3335,22 @@ impl Library {
         Self::open(path)
     }
 
-    /// Opens a `.musicdb` file, `.musiclibrary` bundle directory, or parent folder containing a `.musiclibrary` bundle
+    /// Opens a `.musicdb` / `.tvdb` file, `.musiclibrary` / `.tvlibrary` bundle directory, or parent folder containing one
     /// and converts it to a high-level [`Library`].
     ///
     /// # Errors
     ///
-    /// Returns [`MusicDbError`] if reading, decrypting, or parsing the `.musicdb` file fails.
+    /// Returns [`MusicDbError`] if reading, decrypting, or parsing the database file fails.
     pub fn open<P: AsRef<Path>>(path: P) -> Result<Self> {
         let mdb_path = RawLibraryFile::resolve_musicdb_path(path);
         let raw = RawLibraryFile::open(&mdb_path)?;
         let mut lib = Self::from(raw);
 
         let bundle_dir = mdb_path.parent().filter(|parent| {
-            parent.extension().and_then(|e| e.to_str()) == Some("musiclibrary")
-                || parent.join("Preferences.plist").exists()
+            matches!(
+                parent.extension().and_then(|e| e.to_str()),
+                Some("musiclibrary" | "tvlibrary")
+            ) || parent.join("Preferences.plist").exists()
                 || parent.join("preferences").is_dir()
                 || parent.join("Preferences").is_dir()
         });
@@ -3537,6 +3672,7 @@ fn library_metadata_from_header(h: &HfmaHeader) -> LibraryMetadata {
         app_version: h.version_string(),
         format_major_version: h.major_version,
         format_minor_version: h.minor_version,
+        library_domain: LibraryDomain::from(h.library_domain),
         hsma_count: h.hsma_count,
         declared_track_count: h.track_count,
         declared_album_count: h.album_count,
@@ -3703,6 +3839,12 @@ fn unix_timestamp_to_utc(unix_secs: u64) -> Option<Timestamp> {
 }
 
 fn apply_plma_header(header: &LibraryMasterHeader, meta: &mut LibraryMetadata) {
+    if meta.library_domain == LibraryDomain::Unspecified
+        && let Some(domain) = header.library_domain
+        && domain != 0
+    {
+        meta.library_domain = LibraryDomain::from(domain);
+    }
     meta.cloud_library_account_id = first_nonzero_u64([
         header.apple_store_account_id_1,
         header.apple_store_account_id_2,
@@ -3866,6 +4008,7 @@ impl Album {
             first_track_persistent_id: (h.first_track_persistent_id != 0)
                 .then_some(PersistentId::new(h.first_track_persistent_id)),
             is_compilation: h.is_compilation != 0,
+            season_number: (h.season_number != 0).then_some(h.season_number),
             playlist_only: h.playlist_only != 0,
             catalog_album_type: h
                 .catalog_album_type
@@ -4213,6 +4356,9 @@ impl Track {
             track_total: h.track_total,
             disc_number: h.disc_number,
             disc_total: h.disc_total,
+            season_number: (h.season_number != 0).then_some(h.season_number),
+            episode_number: (h.episode_number != 0.0 && h.episode_number.is_finite())
+                .then_some(h.episode_number),
             year: h.year,
             bpm: h.bpm,
             volume_adjustment: h.volume_adjustment,
@@ -7480,5 +7626,80 @@ mod tests {
                 end_utc: Some(expected_end_utc),
             }
         );
+    }
+
+    #[test]
+    fn apple_tv_enums_domain_and_episode_fields() {
+        assert_eq!(LibraryDomain::from(0), LibraryDomain::Unspecified);
+        assert_eq!(LibraryDomain::from(1), LibraryDomain::Music);
+        assert_eq!(LibraryDomain::from(2), LibraryDomain::Tv);
+        assert_eq!(LibraryDomain::from(99), LibraryDomain::Unknown(99));
+        assert_eq!(LibraryDomain::Tv.raw(), 2);
+        assert_eq!(LibraryDomain::Tv.to_string(), "Tv");
+
+        assert_eq!(DistinguishedPlaylistKind::from(7), DistinguishedPlaylistKind::Rentals);
+        assert_eq!(DistinguishedPlaylistKind::from(48), DistinguishedPlaylistKind::HomeVideos);
+        assert_eq!(DistinguishedPlaylistKind::from(69), DistinguishedPlaylistKind::TvDownloaded);
+        assert_eq!(DistinguishedPlaylistKind::from(70), DistinguishedPlaylistKind::FourKHdr);
+
+        assert_eq!(MediaKind::from(0x8000), MediaKind::Rental);
+        assert_eq!(MediaKind::from(0x8042), MediaKind::MovieTvShowOrRental);
+        assert_eq!(MediaKind::from(0x0020_8004), MediaKind::PodcastRentalOrItunesU);
+        assert_eq!(MediaKind::from(0x0021_8004), MediaKind::PodcastRentalExtrasOrItunesU);
+        assert!(MediaKind::flags(0x8042).contains(MediaKindFlags::RENTAL));
+
+        assert_eq!(SmartOperator::from(0x0000_0800), SmartOperator::Is);
+        assert_eq!(SmartOperator::from(0x0200_0800), SmartOperator::IsNot);
+        let rental_rule = crate::sections::SmartPlaylistRule {
+            field_id: SmartField::MediaKind.raw(),
+            comparison_method: SmartOperatorFlags::BITWISE_ALL.bits(),
+            is_nested_rule_group: 0,
+            unk_12_44: crate::sections::Unknown::new([0; 32]),
+            unk_44: crate::sections::Unknown::new(0),
+            unk_48: crate::sections::Unknown::new(0),
+            child_size: 68,
+            child: crate::sections::SmartRuleChild::Arguments(
+                crate::sections::SmartPlaylistRuleArguments::default(),
+            ),
+        };
+        assert_eq!(rental_rule.comparison_description(), "is");
+
+        let album = Album::from_header(
+            &crate::sections::AlbumItemHeader {
+                library_domain: 2,
+                season_number: 5,
+                ..Default::default()
+            },
+            0,
+        );
+        assert_eq!(album.season_number, Some(5));
+
+        let episode = Track::from_header(&crate::sections::TrackItemHeader {
+            library_domain: 2,
+            season_number: 5,
+            episode_number: 6.5,
+            ..Default::default()
+        });
+        assert_eq!(episode.season_number, Some(5));
+        assert_eq!(episode.episode_number, Some(6.5));
+
+        let non_tv = Track::from_header(&crate::sections::TrackItemHeader::default());
+        assert_eq!(non_tv.season_number, None);
+        assert_eq!(non_tv.episode_number, None);
+
+        // Library Preferences outer hfma has library_domain == 0 and falls back to plma[170..174].
+        let mut meta = library_metadata_from_header(&HfmaHeader {
+            library_domain: 0,
+            ..Default::default()
+        });
+        assert_eq!(meta.library_domain, LibraryDomain::Unspecified);
+        apply_plma_header(
+            &LibraryMasterHeader {
+                library_domain: Some(2),
+                ..Default::default()
+            },
+            &mut meta,
+        );
+        assert_eq!(meta.library_domain, LibraryDomain::Tv);
     }
 }

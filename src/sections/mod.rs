@@ -767,15 +767,15 @@ pub struct RawLibraryFile {
 }
 
 impl RawLibraryFile {
-    /// Resolves a `.musicdb` file path, `.musiclibrary` bundle directory, or parent folder containing
-    /// a `.musiclibrary` bundle to the underlying `.musicdb` file path.
+    /// Resolves a `.musicdb` / `.tvdb` file path, `.musiclibrary` / `.tvlibrary` bundle directory,
+    /// or parent folder containing one to the underlying database file path.
     #[must_use]
     pub fn resolve_musicdb_path(path: impl AsRef<Path>) -> std::path::PathBuf {
         let p = path.as_ref();
         if p.is_dir()
-            && let Some(bundle) = find_musiclibrary_bundle_dir(p)
+            && let Some(db_file) = find_library_db_file(p)
         {
-            return bundle.join("Library.musicdb");
+            return db_file;
         }
         p.to_path_buf()
     }
@@ -1078,30 +1078,41 @@ impl VisitUnknowns for RawLibraryFile {
     }
 }
 
-/// Locates a `.musiclibrary` directory (containing `Library.musicdb`) inside `dir` when `dir`
-/// is either the bundle itself or a parent directory containing one.
-pub(crate) fn find_musiclibrary_bundle_dir(dir: &Path) -> Option<std::path::PathBuf> {
+/// Locates `Library.musicdb` or `Library.tvdb` inside `dir` when `dir` is either a
+/// `.musiclibrary` / `.tvlibrary` bundle itself or a parent directory containing one.
+pub(crate) fn find_library_db_file(dir: &Path) -> Option<std::path::PathBuf> {
     if !dir.is_dir() {
         return None;
     }
-    if dir.join("Library.musicdb").is_file() {
-        return Some(dir.to_path_buf());
+    for db_name in ["Library.musicdb", "Library.tvdb"] {
+        let direct = dir.join(db_name);
+        if direct.is_file() {
+            return Some(direct);
+        }
     }
 
     let well_known = [
-        dir.join("Apple Music Library.musiclibrary"),
-        dir.join("Music Library.musiclibrary"),
-        dir.join("Apple Music").join("Apple Music Library.musiclibrary"),
-        dir.join("Music").join("Music Library.musiclibrary"),
+        (dir.join("Apple Music Library.musiclibrary"), "Library.musicdb"),
+        (dir.join("Music Library.musiclibrary"), "Library.musicdb"),
+        (
+            dir.join("Apple Music").join("Apple Music Library.musiclibrary"),
+            "Library.musicdb",
+        ),
+        (dir.join("Music").join("Music Library.musiclibrary"), "Library.musicdb"),
+        (dir.join("Apple TV Library.tvlibrary"), "Library.tvdb"),
+        (dir.join("TV Library.tvlibrary"), "Library.tvdb"),
+        (dir.join("Apple TV").join("Apple TV Library.tvlibrary"), "Library.tvdb"),
+        (dir.join("TV").join("TV Library.tvlibrary"), "Library.tvdb"),
     ];
-    for candidate in well_known {
-        if candidate.join("Library.musicdb").is_file() {
-            return Some(candidate);
+    for (candidate, db_name) in well_known {
+        let db = candidate.join(db_name);
+        if db.is_file() {
+            return Some(db);
         }
     }
 
     // Best-effort scan of direct subdirectories (ignoring symlinks and unreadable entries)
-    // to find a `.musiclibrary` bundle when a wrapper/snapshot directory is passed.
+    // to find a `.musiclibrary` or `.tvlibrary` bundle when a wrapper/snapshot directory is passed.
     let entries = std::fs::read_dir(dir).ok()?;
     let mut subdirs = Vec::new();
     for entry_res in entries {
@@ -1114,10 +1125,14 @@ pub(crate) fn find_musiclibrary_bundle_dir(dir: &Path) -> Option<std::path::Path
     subdirs.sort();
 
     for subdir in &subdirs {
-        if subdir.extension().and_then(|e| e.to_str()) == Some("musiclibrary")
-            && subdir.join("Library.musicdb").is_file()
-        {
-            return Some(subdir.clone());
+        match subdir.extension().and_then(|e| e.to_str()) {
+            Some("musiclibrary") if subdir.join("Library.musicdb").is_file() => {
+                return Some(subdir.join("Library.musicdb"));
+            }
+            Some("tvlibrary") if subdir.join("Library.tvdb").is_file() => {
+                return Some(subdir.join("Library.tvdb"));
+            }
+            _ => {}
         }
     }
     for subdir in subdirs {
@@ -1125,8 +1140,11 @@ pub(crate) fn find_musiclibrary_bundle_dir(dir: &Path) -> Option<std::path::Path
         if matches!(name, "Previous Libraries" | "Media" | "Media.localized") {
             continue;
         }
-        if subdir.join("Library.musicdb").is_file() {
-            return Some(subdir);
+        for db_name in ["Library.musicdb", "Library.tvdb"] {
+            let db = subdir.join(db_name);
+            if db.is_file() {
+                return Some(db);
+            }
         }
     }
 

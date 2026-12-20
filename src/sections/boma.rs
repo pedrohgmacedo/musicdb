@@ -467,9 +467,9 @@ define_boma_subtypes! {
         0x0033 => SeriesSynopsis (SeriesSynopsis), "series_synopsis", StringSection,
         /// iTunes Store flavor descriptor.
         0x0034 => ItunesStoreFlavor (ItunesStoreFlavor), "itunes_store_flavor", StringSection,
-        /// Track cloud artwork/lyrics/metadata plist.
+        /// Track cloud artwork/lyrics/metadata or Apple TV `upp-key` plist.
         0x0036 => PlistArtwork (PlistArtwork), "plist_artwork", Plist,
-        /// Track cloud redownload parameters plist.
+        /// Track cloud redownload parameters or Apple TV HLS/FairPlay download metadata plist.
         0x0038 => PlistRedownloadParams (PlistRedownloadParams), "plist_redownload_params", Plist,
         /// Store purchaser Apple ID email.
         0x003B => PurchaserEmail (PurchaserEmail), "purchaser_email", StringSection,
@@ -541,7 +541,7 @@ define_boma_subtypes! {
         0x01FD => MediaFolderPath1fd (MediaFolderPath1fd), "media_folder_path_1fd", Path,
         /// Cloud library identifier.
         0x01FE => CloudLibraryId (CloudLibraryId), "cloud_library_id", StringSection,
-        /// Opaque 44-byte library persistent ID reference.
+        /// Opaque 44-byte library persistent ID reference (`[0..4]` = `library_domain` `1` Music / `2` TV, `[8..16]` = `library_persistent_id`, `[16..24]` = `library_persistent_id_2`).
         0x01FF => LibraryPersistentIdRef (LibraryPersistentIdRef), "library_persistent_id_ref", RawUnknown,
         /// Media folder path or bookmark.
         0x0200 => MediaFolderPath200 (MediaFolderPath200), "media_folder_path_200", Path,

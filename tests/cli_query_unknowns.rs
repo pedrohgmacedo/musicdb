@@ -77,7 +77,8 @@ fn build_synthetic_musicdb_bytes() -> Vec<u8> {
     put_u32(&mut album_item, 12, 2);
     put_u64(&mut album_item, 16, 0xAA00_0000_0000_0001);
     album_item[24] = 2;
-    put_u32(&mut album_item, 28, 7);
+    album_item[27] = 7;
+    put_u32(&mut album_item, 28, 1);
     album_item.extend_from_slice(&title_boma);
     album_item.extend_from_slice(&artist_boma);
 
@@ -105,7 +106,7 @@ fn cli_query_unknowns_end_to_end() {
     let out_field = Command::new(bin)
         .args(["query-unknowns"])
         .arg(&db_path)
-        .args(["-f", "iama.unk_28", "--json"])
+        .args(["-f", "iama.unk_27", "--json"])
         .output()
         .unwrap();
     assert!(
@@ -116,8 +117,8 @@ fn cli_query_unknowns_end_to_end() {
     let json_field: Value = serde_json::from_slice(&out_field.stdout).unwrap();
     assert_eq!(json_field["results"]["mode"], "GroupedByValue");
     assert_eq!(json_field["results"]["fields"][0]["section"], "iama");
-    assert_eq!(json_field["results"]["fields"][0]["field_name"], "unk_28");
-    assert_eq!(json_field["results"]["fields"][0]["buckets"][0]["value"], "7 (0x00000007)");
+    assert_eq!(json_field["results"]["fields"][0]["field_name"], "unk_27");
+    assert_eq!(json_field["results"]["fields"][0]["buckets"][0]["value"], "7 (0x07)");
     assert_eq!(
         json_field["results"]["fields"][0]["buckets"][0]["examples"][0]["entity"]["title"],
         "Moving Pictures"
@@ -150,7 +151,7 @@ fn cli_query_unknowns_end_to_end() {
         String::from_utf8_lossy(&out_list.stderr)
     );
     let text_list = String::from_utf8_lossy(&out_list.stdout);
-    assert!(text_list.contains("iama.unk_28"));
+    assert!(text_list.contains("iama.unk_27"));
     assert!(text_list.contains("hfma(outer).unk_60"));
 }
 
@@ -183,7 +184,7 @@ fn cli_query_unknowns_only_zeros_and_list_fields() {
             .iter()
             .all(|f| { f["buckets"].as_array().unwrap().iter().all(|b| b["is_zero"] == true) })
     );
-    assert!(!zero_fields.iter().any(|f| f["field_name"] == "unk_28"));
+    assert!(!zero_fields.iter().any(|f| f["field_name"] == "unk_27"));
 
     let out_list_zeros = Command::new(bin)
         .args(["query-unknowns"])

@@ -21,7 +21,10 @@ pub(crate) const DONATED_BUNDLE_FILES: &[&str] = &[
     "Extras.itdb",
     "Genius.itdb",
     "Library.musicdb",
+    "Library.tvdb",
+    "Library Preferences",
     "Library Preferences.musicdb",
+    "Library Preferences.tvdb",
     "Preferences.plist",
 ];
 
@@ -59,14 +62,16 @@ fn is_regular_dir_no_symlink(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_dir())
 }
 
-/// Locates an Apple Music `.musiclibrary` bundle directory starting from `path`
-/// (which may be the `.musiclibrary` bundle itself, a parent folder such as `Apple Music` or `Music`,
-/// or a direct path to `Library.musicdb`).
+/// Locates an Apple Music `.musiclibrary` or Apple TV `.tvlibrary` bundle directory starting from
+/// `path` (the bundle itself, a parent folder, or a direct path to `Library.musicdb` / `Library.tvdb`).
 #[must_use]
 pub(crate) fn find_musiclibrary_bundle(path: &Path) -> Option<PathBuf> {
     let resolved = musicdb::RawLibraryFile::resolve_musicdb_path(path);
     if resolved.is_file()
-        && resolved.file_name().and_then(|s| s.to_str()) == Some("Library.musicdb")
+        && matches!(
+            resolved.file_name().and_then(|s| s.to_str()),
+            Some("Library.musicdb" | "Library.tvdb")
+        )
     {
         return resolved.parent().map(Path::to_path_buf);
     }
@@ -157,7 +162,11 @@ pub(crate) fn list_previous_library_bundles(prev_libs_dir: &Path) -> Vec<PathBuf
         {
             let p = entry.path();
             if is_regular_file_no_symlink(&p.join("Library.musicdb"))
-                || p.extension().and_then(|s| s.to_str()) == Some("musiclibrary")
+                || is_regular_file_no_symlink(&p.join("Library.tvdb"))
+                || matches!(
+                    p.extension().and_then(|s| s.to_str()),
+                    Some("musiclibrary" | "tvlibrary")
+                )
             {
                 bundles.push(p);
             }
@@ -203,18 +212,27 @@ pub(crate) fn package_donated_library(
     bundle_dir: &Path,
     output_archive: &Path,
 ) -> Result<DonateReport> {
+    let is_tv = bundle_dir.extension().and_then(|s| s.to_str()) == Some("tvlibrary")
+        || is_regular_file_no_symlink(&bundle_dir.join("Library.tvdb"));
+    let default_bundle = if is_tv {
+        "Apple TV Library.tvlibrary"
+    } else {
+        "Apple Music Library.musiclibrary"
+    };
+    let default_parent = if is_tv { "Apple TV" } else { "Apple Music" };
+
     let bundle_name = bundle_dir
         .file_name()
         .and_then(|s| s.to_str())
         .filter(|s| !s.is_empty())
-        .unwrap_or("Apple Music Library.musiclibrary");
+        .unwrap_or(default_bundle);
 
     let parent_name = bundle_dir
         .parent()
         .and_then(|p| p.file_name())
         .and_then(|s| s.to_str())
-        .filter(|&name| name == "Apple Music" || name == "Music")
-        .unwrap_or("Apple Music");
+        .filter(|&name| matches!(name, "Apple Music" | "Music" | "Apple TV" | "TV"))
+        .unwrap_or(default_parent);
 
     let archive_bundle_prefix = Path::new(parent_name).join(bundle_name);
     let mut archived_paths = Vec::new();
@@ -505,6 +523,34 @@ mod tests {
                 &"Previous Libraries/Apple Music Library [2026-10-28].musiclibrary/Library.musicdb"
                     .to_string()
             )
+        );
+    }
+
+    #[test]
+    fn test_donate_apple_tv_bundle_with_extensionless_preferences() {
+        let tmp_dir = tempfile::tempdir().expect("create tempdir");
+        let apple_tv_dir = tmp_dir.path().join("Apple TV");
+        let tv_bundle = apple_tv_dir.join("Apple TV Library.tvlibrary");
+        std::fs::create_dir_all(&tv_bundle).unwrap();
+        std::fs::write(tv_bundle.join("Library.tvdb"), b"tvdb").unwrap();
+        std::fs::write(tv_bundle.join("Library Preferences"), b"prefs_db").unwrap();
+        std::fs::write(tv_bundle.join("Preferences.plist"), b"plist").unwrap();
+
+        let found = find_musiclibrary_bundle(&apple_tv_dir).expect("find .tvlibrary");
+        assert_eq!(found, tv_bundle);
+
+        let tar_path = tmp_dir.path().join("donated-tv.tar.gz");
+        let report = package_donated_library(&found, &tar_path).expect("package .tvlibrary");
+        assert_eq!(report.bundle_count, 1);
+        assert!(
+            report
+                .archived_paths
+                .contains(&"Apple TV/Apple TV Library.tvlibrary/Library.tvdb".to_string())
+        );
+        assert!(
+            report
+                .archived_paths
+                .contains(&"Apple TV/Apple TV Library.tvlibrary/Library Preferences".to_string())
         );
     }
 }

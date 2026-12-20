@@ -83,8 +83,8 @@ pub struct ArtistItemHeader {
     pub playlist_only: u8,
     /// Offset 26..28: Unknown 2 bytes (typically `[0, 0]`).
     pub unk_26_28: Unknown<[u8; 2]>,
-    /// Offset 28..32: Unknown (typically 1).
-    pub unk_28: Unknown<u32>,
+    /// Offset 28..32: `AMPLibraryAgent` library domain ID (`1` = Apple Music, `2` = Apple TV).
+    pub library_domain: u32,
     /// Offset 32..52: Unknown 20 bytes (all zeros).
     pub unk_32_52: Unknown<[u8; 20]>,
     /// Offset 52..60: 64-bit Apple Music Store Artist ID (`atID` atom, 0 if custom local artist).
@@ -98,7 +98,7 @@ pub struct ArtistItemHeader {
     pub artist_persistent_id_2: u64,
     /// Offset 88..96: Unknown 8 bytes (all zeros).
     pub unk_88_96: Unknown<[u8; 8]>,
-    /// Offset 96..100: Artwork source kind in `artwork.sqlite` (`item_to_artwork.source_kind`; 45 = Artist Artwork when `artwork_uuid` is non-zero, 0 otherwise).
+    /// Offset 96..100: Artwork source kind in `artwork.sqlite` (`item_to_artwork.source_kind`; `45` = Apple Music Artist Artwork, `47` = Apple TV Show Artwork when `artwork_uuid` is non-zero, `0` otherwise).
     pub artwork_source_kind: u32,
     /// Offset 100: Artwork cache state bitfield matching `itma[328]`, `lpma[300..304]`, and `isma[52]` (`0` = none, `5` = cached artist artwork in `artwork.sqlite`, `12` = pending/unformatted artist artwork).
     pub artwork_cache_state: u8,
@@ -138,7 +138,6 @@ impl VisitUnknowns for ArtistItemHeader {
             [
                 (self.unk_24, 24),
                 (self.unk_26_28, 26),
-                (self.unk_28, 28),
                 (self.unk_32_52, 32),
                 (self.unk_88_96, 88),
                 (self.unk_103, 103),

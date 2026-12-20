@@ -1,9 +1,9 @@
--- Canonical SQLite DDL (schema version 3) executed directly by `musicdb::Library::export_sqlite`.
+-- Canonical SQLite DDL (schema version 5) executed directly by `musicdb::Library::export_sqlite`.
 -- Also defines the relational table and column layout mirrored 1:1 by `musicdb::LibraryExport` / JSON export.
 -- Verified against every `*Row` struct by `tests/sqlite_schema.rs`.
 -- Bump `EXPORT_SCHEMA_VERSION` (and `PRAGMA user_version` below) on any breaking DDL change.
 
-PRAGMA user_version = 4;
+PRAGMA user_version = 5;
 
 -- Tables
 
@@ -15,6 +15,8 @@ CREATE TABLE library_metadata (
     app_version TEXT NOT NULL,
     format_major_version INTEGER NOT NULL,
     format_minor_version INTEGER NOT NULL,
+    library_domain_raw INTEGER NOT NULL,
+    library_domain TEXT NOT NULL,
     hsma_count INTEGER NOT NULL,
     declared_track_count INTEGER NOT NULL,
     declared_album_count INTEGER NOT NULL,
@@ -66,6 +68,7 @@ CREATE TABLE albums (
     motion_preview_frame_url TEXT,
     motion_artwork_token TEXT,
     is_compilation INTEGER NOT NULL,
+    season_number INTEGER,
     playlist_only INTEGER NOT NULL,
     catalog_album_type_raw INTEGER NOT NULL,
     catalog_album_type TEXT NOT NULL,
@@ -136,6 +139,8 @@ CREATE TABLE tracks (
     track_total INTEGER NOT NULL,
     disc_number INTEGER NOT NULL,
     disc_total INTEGER NOT NULL,
+    season_number INTEGER,
+    episode_number REAL,
     year INTEGER NOT NULL,
     bpm INTEGER NOT NULL,
     duration_ms INTEGER,

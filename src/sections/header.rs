@@ -50,8 +50,8 @@ pub struct HfmaHeader {
     pub apple_store_account_id: u64,
     /// Offset 100..104: Library modification date (seconds since 1904-01-01 00:00:00 UTC).
     pub date_modified: AppleTimestamp,
-    /// Offset 104..108: Unknown (`1` in `Library.musicdb` outer `hfma`, `0` in `Library Preferences.musicdb` outer `hfma` and inner `hfma`).
-    pub unk_104: Unknown<u32>,
+    /// Offset 104..108: `AMPLibraryAgent` library domain ID (`1` = Apple Music `Library.musicdb`, `2` = Apple TV `Library.tvdb`, `0` = `Library Preferences` outer `hfma` and inner `hfma`).
+    pub library_domain: u32,
     /// Offset 108..116: Original iTunes Library Persistent ID (if imported from iTunes).
     pub itunes_library_persistent_id: u64,
     /// Offset 116..120: Unknown (e.g. 0x00000123 in outer, 0 in inner).
@@ -93,7 +93,6 @@ impl VisitUnknowns for HfmaHeader {
             [
                 (self.unk_60, 60),
                 (self.unk_64_flags, 64),
-                (self.unk_104, 104),
                 (self.unk_116, 116),
                 (self.unk_132_160, 132),
                 (tail: self.extra_bytes, 160),

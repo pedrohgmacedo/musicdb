@@ -30,7 +30,7 @@ use crate::model::{
 
 /// Current exported relational schema revision written to SQLite `PRAGMA user_version`
 /// and JSON `schema_version`.
-pub const EXPORT_SCHEMA_VERSION: i32 = 4;
+pub const EXPORT_SCHEMA_VERSION: i32 = 5;
 
 /// Reinterprets a 64-bit unsigned integer into SQLite's two's-complement 64-bit `INTEGER` (`i64`),
 /// preserving bit patterns without failing on values above `i64::MAX`.
@@ -120,6 +120,10 @@ pub struct LibraryMetadataRow<'a> {
     pub format_major_version: u16,
     /// Binary format minor version.
     pub format_minor_version: u16,
+    /// Raw `AMPLibraryAgent` library domain ID (`0` = Unspecified, `1` = Music, `2` = TV).
+    pub library_domain_raw: u32,
+    /// Human-readable `AMPLibraryAgent` library domain.
+    pub library_domain: String,
     /// Number of `hsma` major sections declared in `hfma`.
     pub hsma_count: u32,
     /// Declared track count in `hfma`.
@@ -226,6 +230,8 @@ pub struct AlbumRow<'a> {
     pub motion_artwork_token: Option<&'a str>,
     /// Whether this album is a compilation.
     pub is_compilation: bool,
+    /// TV show season number on Apple TV season containers.
+    pub season_number: Option<u32>,
     /// Whether this album exists only via playlist references.
     pub playlist_only: bool,
     /// Raw catalog album type wire value.
@@ -370,6 +376,10 @@ pub struct TrackRow<'a> {
     pub disc_number: u16,
     /// Total discs in album.
     pub disc_total: u16,
+    /// TV show season number.
+    pub season_number: Option<u32>,
+    /// TV show episode number / sort order.
+    pub episode_number: Option<f32>,
     /// Release year.
     pub year: u32,
     /// Beats per minute.
@@ -917,6 +927,7 @@ impl<'a> LibraryMetadataRow<'a> {
             app_version,
             format_major_version,
             format_minor_version,
+            library_domain,
             hsma_count,
             declared_track_count,
             declared_album_count,
@@ -968,6 +979,8 @@ impl<'a> LibraryMetadataRow<'a> {
             app_version: app_version.as_str(),
             format_major_version: *format_major_version,
             format_minor_version: *format_minor_version,
+            library_domain_raw: library_domain.raw(),
+            library_domain: library_domain.to_string(),
             hsma_count: *hsma_count,
             declared_track_count: *declared_track_count,
             declared_album_count: *declared_album_count,
@@ -1019,6 +1032,7 @@ impl<'a> AlbumRow<'a> {
             motion_preview_frame_url,
             motion_artwork_token,
             is_compilation,
+            season_number,
             playlist_only,
             catalog_album_type,
             star_rating,
@@ -1046,6 +1060,7 @@ impl<'a> AlbumRow<'a> {
             motion_preview_frame_url: motion_preview_frame_url.as_deref(),
             motion_artwork_token: motion_artwork_token.as_deref(),
             is_compilation: *is_compilation,
+            season_number: *season_number,
             playlist_only: *playlist_only,
             catalog_album_type_raw: catalog_album_type.raw(),
             catalog_album_type: catalog_album_type.to_string(),
@@ -1149,6 +1164,8 @@ impl<'a> TrackRow<'a> {
             track_total,
             disc_number,
             disc_total,
+            season_number,
+            episode_number,
             year,
             bpm,
             duration_ms,
@@ -1371,6 +1388,8 @@ impl<'a> TrackRow<'a> {
             track_total: *track_total,
             disc_number: *disc_number,
             disc_total: *disc_total,
+            season_number: *season_number,
+            episode_number: *episode_number,
             year: *year,
             bpm: *bpm,
             duration_ms: *duration_ms,

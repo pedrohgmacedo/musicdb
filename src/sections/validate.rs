@@ -78,7 +78,8 @@ fn validate_plma_header(
     issues: &mut Vec<FramingIssue>,
 ) -> u64 {
     let actual = 160u64
-        .saturating_add(opt_bytes(header.unk_160_174.as_ref(), 14))
+        .saturating_add(opt_bytes(header.unk_160_170.as_ref(), 10))
+        .saturating_add(opt_bytes(header.library_domain.as_ref(), 4))
         .saturating_add(opt_bytes(header.cloud_sync_schema_version.as_ref(), 4))
         .saturating_add(opt_bytes(header.local_schema_version.as_ref(), 4))
         .saturating_add(opt_bytes(header.date_cloud_library_lease_expires.as_ref(), 4))

@@ -21,13 +21,14 @@ pub use model::{
     Album, Artist, ArtworkCacheInfo, ArtworkImageFormat, AudioTraits, CatalogAlbumType,
     CloudDeletionKind, CloudLibraryState, CloudStatus, ContentRating, DistinguishedPlaylistKind,
     DownloadedStatus, EmbeddedArtworkKind, EqualizerPreset, IntoPersistentId, Library,
-    LibraryMetadata, MediaKind, MediaKindFlags, ParsePersistentIdError, PendingCloudDeletion,
-    PersistentId, Playlist, PlaylistKind, PlaylistShareMode, PlaylistViewPreferences,
-    RelativeTimeUnit, SmartCondition, SmartConjunction, SmartField, SmartLimitUnit, SmartOperator,
-    SmartOperatorFlags, SmartPlaylistConfig, SmartPlaylistLimit, SmartRuleGroup, SmartRuleNode,
-    SmartRuleValue, SmartSelectionMethod, SocialProfile, SortMode, SortModeFlags, SuggestionFlag,
-    SuggestionFlags, Track, TrackDrmInfo, TrackGaplessInfo, TrackSortModes, TrackVideoInfo,
-    discover_default_library_path,
+    LibraryDomain, LibraryMetadata, MediaKind, MediaKindFlags, ParsePersistentIdError,
+    PendingCloudDeletion, PersistentId, Playlist, PlaylistKind, PlaylistShareMode,
+    PlaylistViewPreferences, RelativeTimeUnit, SmartCondition, SmartConjunction, SmartField,
+    SmartLimitUnit, SmartOperator, SmartOperatorFlags, SmartPlaylistConfig, SmartPlaylistLimit,
+    SmartRuleGroup, SmartRuleNode, SmartRuleValue, SmartSelectionMethod, SocialProfile, SortMode,
+    SortModeFlags, SuggestionFlag, SuggestionFlags, Track, TrackDrmInfo, TrackGaplessInfo,
+    TrackSortModes, TrackVideoInfo, discover_default_library_path,
+    discover_default_tv_library_path,
 };
 pub use sections::{AppleTimestamp, RawLibraryFile, SectionKind};
 
@@ -229,7 +230,7 @@ mod tests {
             timezone_offset_seconds: -10_800,
             apple_store_account_id: 0,
             date_modified: AppleTimestamp::new(3_800_000_000),
-            unk_104: Unknown(1),
+            library_domain: 1,
             itunes_library_persistent_id: 0xABCD_0123_4567_89EF,
             unk_116: Unknown([0x64, 0, 0, 0]),
             revision_hash: 0x1122_3344_5566_7788,
@@ -285,12 +286,13 @@ mod tests {
                 is_compilation: 0,
                 playlist_only: 0,
                 unk_27: Unknown(1),
-                unk_28: Unknown(1),
+                library_domain: 1,
                 first_track_persistent_id: 0xDD00_0000_0000_0004,
                 star_rating: 80,
                 star_rating_inheritance: 1,
                 suggestion_flag: 2,
-                unk_44_64: Unknown([0; 20]),
+                season_number: 0,
+                unk_48_64: Unknown([0; 16]),
                 album_persistent_id_2: 0xAA00_0000_0000_0001,
                 unk_72_85: Unknown([0; 13]),
                 catalog_genre_flag: 2,
@@ -326,7 +328,7 @@ mod tests {
                 unk_24: Unknown(2),
                 playlist_only: 0,
                 unk_26_28: Unknown([0; 2]),
-                unk_28: Unknown(1),
+                library_domain: 1,
                 unk_32_52: Unknown([0; 20]),
                 apple_music_store_artist_id: 900_001,
                 date_suggestion_flag_modified: AppleTimestamp::new(0),
@@ -535,9 +537,10 @@ mod tests {
                 purchased_album_group: 0,
                 unk_100_108: Unknown::new([0; 8]),
                 media_kind: 1,
-                unk_112: Unknown::new(1),
+                library_domain: 1,
                 track_total: 8,
-                unk_118_148: Unknown::new([0; 30]),
+                unk_118_144: Unknown::new([0; 26]),
+                season_number: 0,
                 playback_start_ms: 0,
                 playback_stop_ms: 245_000,
                 unk_156: Unknown::new(0),
@@ -577,7 +580,7 @@ mod tests {
                 .unwrap(),
                 unk_332: Unknown::new(0),
                 date_suggestion_flag_modified: AppleTimestamp::new(3_800_000_000),
-                unk_340: Unknown::new(0),
+                episode_number: 0.0,
                 artwork_size_kind: 1,
                 artwork_image_format: 1,
                 date_cloud_synced: AppleTimestamp::new(3_800_000_000),
@@ -661,7 +664,8 @@ mod tests {
                 apple_store_account_id: 2112,
                 date_cloud_purchase_history_modified: 1_613_088_000,
                 date_account_lease_expires: AppleTimestamp::new(3_877_000_005),
-                unk_160_174: Some(Unknown::new([0; 14])),
+                unk_160_170: Some(Unknown::new([0; 10])),
+                library_domain: Some(1),
                 cloud_sync_schema_version: Some(11),
                 local_schema_version: Some(8),
                 date_cloud_library_lease_expires: Some(AppleTimestamp::new(3_877_000_000)),
@@ -918,6 +922,20 @@ mod tests {
                 Library::open(tmp_bundle_root.path()).expect("open parent of .musiclibrary");
             assert_eq!(opened_from_parent, lib);
             assert_eq!(opened_from_parent.sidecar_warnings().len(), 1);
+        }
+
+        // Verify Apple TV .tvlibrary / Library.tvdb bundle resolution
+        {
+            let tmp_tv_root = tempfile::tempdir().expect("create tv bundle tempdir");
+            let tv_bundle = tmp_tv_root.path().join("Rush TV Library.tvlibrary");
+            std::fs::create_dir_all(&tv_bundle).expect("create nested .tvlibrary");
+            let tv_db = tv_bundle.join("Library.tvdb");
+            std::fs::write(&tv_db, &encrypted_musicdb).expect("write synthetic Library.tvdb");
+
+            assert_eq!(RawLibraryFile::resolve_musicdb_path(&tv_bundle), tv_db);
+            assert_eq!(RawLibraryFile::resolve_musicdb_path(tmp_tv_root.path()), tv_db);
+            let opened_tv = Library::open(tmp_tv_root.path()).expect("open parent of .tvlibrary");
+            assert_eq!(opened_tv, lib);
         }
 
         #[cfg(feature = "json")]
@@ -1353,7 +1371,8 @@ mod tests {
         check_struct_spans(&LibraryMasterHeader::default(), Sec::LibraryMaster, true);
         let plma_194 = LibraryMasterHeader {
             header_size: 194,
-            unk_160_174: Some(Unknown::new([1; 14])),
+            unk_160_170: Some(Unknown::new([1; 10])),
+            library_domain: Some(1),
             cloud_sync_schema_version: Some(11),
             local_schema_version: Some(8),
             date_cloud_library_lease_expires: Some(AppleTimestamp::new(3_877_000_000)),

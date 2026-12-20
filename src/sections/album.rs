@@ -77,7 +77,7 @@ pub struct AlbumItemHeader {
     pub boma_count: u32,
     /// Offset 16..24: Album Persistent ID.
     pub album_persistent_id: u64,
-    /// Offset 24: Unknown byte (typically 2).
+    /// Offset 24: Container kind discriminator (`2` on Apple Music albums and Apple TV movie containers, `4` on Apple TV show season containers carrying `boma 0x012F` series title).
     pub unk_24: Unknown<u8>,
     /// Offset 25: Compilation flag (1 = album is a compilation of songs by various artists, 0 = single artist).
     pub is_compilation: u8,
@@ -85,8 +85,8 @@ pub struct AlbumItemHeader {
     pub playlist_only: u8,
     /// Offset 27: Unknown byte (typically `1`).
     pub unk_27: Unknown<u8>,
-    /// Offset 28..32: Unknown (typically 1).
-    pub unk_28: Unknown<u32>,
+    /// Offset 28..32: `AMPLibraryAgent` library domain ID (`1` = Apple Music, `2` = Apple TV).
+    pub library_domain: u32,
     /// Offset 32..40: Persistent ID of the first track in the album (or `0`; when non-zero, `100%` are visible main-library albums with locally downloaded tracks, whereas cloud-only and some downloaded main-library albums store `0`).
     pub first_track_persistent_id: u64,
     /// Offset 40: Star rating (0..=100 in steps of 20).
@@ -95,8 +95,10 @@ pub struct AlbumItemHeader {
     pub star_rating_inheritance: u8,
     /// Offset 42..44: Suggestion/like flag (`0` = neutral/undefined, `1` = none/cleared, `2` = favorite, `3` = suggest less; `0x0100` bit = pending cloud sync dirty bit, set in cloud-synced libraries and clear in local-only libraries).
     pub suggestion_flag: u16,
-    /// Offset 44..64: Unknown 20 bytes (all zeros).
-    pub unk_44_64: Unknown<[u8; 20]>,
+    /// Offset 44..48: TV show season number on Apple TV season containers (`0` on Apple Music albums and movies).
+    pub season_number: u32,
+    /// Offset 48..64: Unknown 16 bytes (all zeros).
+    pub unk_48_64: Unknown<[u8; 16]>,
     /// Offset 64..72: Secondary Album Persistent ID (often matches `album_persistent_id` if imported from iTunes, or 0).
     pub album_persistent_id_2: u64,
     /// Offset 72..85: Unknown 13 bytes (all zeros across observed libraries).
@@ -163,8 +165,7 @@ impl VisitUnknowns for AlbumItemHeader {
             [
                 (self.unk_24, 24),
                 (self.unk_27, 27),
-                (self.unk_28, 28),
-                (self.unk_44_64, 44),
+                (self.unk_48_64, 48),
                 (self.unk_72_85, 72),
                 (self.unk_86_96, 86),
                 (?self.unk_128_136, 128),

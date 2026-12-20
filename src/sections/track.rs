@@ -66,7 +66,7 @@ impl VisitUnknowns for TrackListSection {
 #[binrw]
 #[brw(little, magic = b"itma")]
 #[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TrackItemHeader {
     /// Offset 4: Header size in bytes (typically 376).
@@ -119,7 +119,7 @@ pub struct TrackItemHeader {
     pub checkbox_use_work_and_movement: u8,
     /// Offset 53: Extended text metadata presence flag (`1` iff extended text metadata `boma`s `0x0010`/`0x0012`/`0x0013`/`0x0016`/`0x002E`/`0x003F`/`0x0040` are present on clean/migrated libraries; iCloud re-syncs can leave stale `1`s that major-version migrations recompute back to a 100% bijection).
     pub has_extended_text_metadata: u8,
-    /// Offset 54: Asset info plist presence flag (`1` iff `boma 0x001D` `plist_asset_info` / MP4 `iTunMOVI` atom is present, `0` otherwise; verified by controlled M4A `pgap` / `iTunMOVI` / MP3 artwork A/B tests and 33,980/33,980 bijection).
+    /// Offset 54: Video/asset metadata sub-object presence flag (`1` on tracks carrying `boma 0x001D` `plist_asset_info` / MP4 `iTunMOVI` atom — verified by controlled M4A `pgap` / `iTunMOVI` / MP3 artwork A/B tests and `33,980/33,980` Music bijection — and also `1` on Apple TV show episodes carrying TV series/season/episode metadata without `boma 0x001D`; `0` on standard music tracks and Apple TV movies without `0x001D`).
     pub has_asset_info_plist: u8,
     /// Offset 55: Cached playback / playback-options activity flag (flips `0 -> 1` on first play, bookmark save, or custom start/stop playback bounds; major-version migrations recompute stale iCloud-synced `1`s back to local state; also observed `1` on never-played Apple TV video items carrying `checkbox_remember_playback_position == 1` and `checkbox_skip_when_shuffling == 1` with zero bounds).
     pub has_playback_or_bounds_activity: u8,
@@ -135,7 +135,7 @@ pub struct TrackItemHeader {
     pub unk_60_62: Unknown<[u8; 2]>,
     /// Offset 62..64: Suggestion/like flag (`0` = neutral/undefined, `1` = none/cleared, `2` = favorite/loved, `3` = suggest less/disliked; `0x0100` bit = pending cloud sync dirty bit, set in cloud-synced libraries and clear in local-only libraries).
     pub suggestion_flag: u16,
-    /// Offset 64: Store/catalog media kind flag (`0` = uploaded/local track with no store/matched ID, `1` = Store/Catalog audio track, `5` = legacy music video, `6` = Store/Catalog music video; 33,980/33,980 bijection).
+    /// Offset 64: Store/catalog media kind flag matching Apple's MP4 `stik` (`Media Type`) atom enum (`0` = uploaded/local track with no store/matched ID, `1` = Store/Catalog audio track, `5` = legacy music video, `6` = Store/Catalog music video, `9` = Movie, `10` = TV Show).
     pub store_media_kind: u8,
     /// Offset 65: Star rating (0..=100 in steps of 20).
     pub star_rating: u8,
@@ -162,12 +162,14 @@ pub struct TrackItemHeader {
     pub unk_100_108: Unknown<[u8; 8]>,
     /// Offset 108..112: Media kind bitflags (1 = music, 0x10 = PDF/booklet, 0x20 = music video, 0x100000 = voice memo).
     pub media_kind: u32,
-    /// Offset 112..116: Unknown (typically 1).
-    pub unk_112: Unknown<u32>,
+    /// Offset 112..116: `AMPLibraryAgent` library domain ID (`1` = Apple Music, `2` = Apple TV).
+    pub library_domain: u32,
     /// Offset 116..118: Total tracks on disc/album.
     pub track_total: u16,
-    /// Offset 118..148: Unknown 30 bytes.
-    pub unk_118_148: Unknown<[u8; 30]>,
+    /// Offset 118..144: Unknown 26 bytes.
+    pub unk_118_144: Unknown<[u8; 26]>,
+    /// Offset 144..148: TV show season number on Apple TV episodes (`0` on Apple Music tracks and movies).
+    pub season_number: u32,
     /// Offset 148..152: Playback start position in milliseconds (0 = start of track).
     pub playback_start_ms: u32,
     /// Offset 152..156: Playback stop position in milliseconds (0 = end of track).
@@ -221,7 +223,7 @@ pub struct TrackItemHeader {
     pub album_artist_sort_order: u32,
     /// Offset 304..308: Album artist or artist sort order index (multiple of 1000).
     pub album_artist_or_artist_sort_order: u32,
-    /// Offset 308..312: Artwork source kind in `artwork.sqlite` (`item_to_artwork.source_kind`; 6 = Local Embedded Artwork, 12 = Apple Music Catalog Artwork, 13 = Subscribed Catalog Playlist Track Artwork).
+    /// Offset 308..312: Artwork source kind in `artwork.sqlite` (`item_to_artwork.source_kind`; `6` = Local Embedded Artwork, `12` = Apple Music Catalog Artwork, `13` = Subscribed Catalog Playlist Track Artwork, `17` = Apple TV Video Artwork).
     pub artwork_source_kind: u32,
     /// Offset 312..320: Unknown 8 bytes (64-bit artwork content hash / persistent ID on macOS; 0 on Windows).
     pub unk_312_320: Unknown<u64>,
@@ -237,8 +239,8 @@ pub struct TrackItemHeader {
     pub unk_332: Unknown<u32>,
     /// Offset 336..340: Suggestion flag modified date (UTC Apple timestamp; matches Apple Data Export `Favorite Date - Track` to the exact second on `2,885/2,885` tracks, with an exact `25,068/25,068` bijection on `suggestion_flag`).
     pub date_suggestion_flag_modified: AppleTimestamp,
-    /// Offset 340..344: Unknown 4 bytes.
-    pub unk_340: Unknown<u32>,
+    /// Offset 340..344: TV show episode number / sort order stored as IEEE-754 `f32` (e.g. `6.0` for Episode 6, allowing fractional ordering for specials/bonuses; `0.0` on Apple Music tracks and movies).
+    pub episode_number: f32,
     /// Offset 344..348: Artwork cache size kind in `artwork.sqlite` (`cache_items.size_kind`; 1 = `_sk1`, 0 = none).
     pub artwork_size_kind: u32,
     /// Offset 348..352: Artwork cached image format in `artwork.sqlite` (`cache_items.extension`; 1 = `jpeg`, 2 = `png`, 0 = none).
@@ -269,8 +271,7 @@ impl VisitUnknowns for TrackItemHeader {
                 (self.unk_60_62, 60),
                 (self.unk_72_82, 72),
                 (self.unk_100_108, 100),
-                (self.unk_112, 112),
-                (self.unk_118_148, 118),
+                (self.unk_118_144, 118),
                 (self.unk_156, 156),
                 (self.unk_162_168, 162),
                 (self.unk_192_220, 192),
@@ -278,7 +279,6 @@ impl VisitUnknowns for TrackItemHeader {
                 (self.unk_312_320, 312),
                 (self.unk_329_331, 329),
                 (self.unk_332, 332),
-                (self.unk_340, 340),
                 (self.unk_356_376, 356),
                 (tail: self.extra_bytes, 376),
             ]
@@ -352,13 +352,13 @@ pub struct TrackNumerics {
     pub is_available_in_catalog: u8,
     /// Offset 40: Local MP3 flag (`1` iff `subrecord_kind == 1 && container_format_kind == 12`, `0` otherwise).
     pub is_local_mp3: u8,
-    /// Offset 41: Local video asset flag (`1` on local/downloaded video `subrecord_kind == 1` such as `.m4v` and DRM-free `.mp4`, `0` on audio and cloud `subrecord_kind == 3`).
+    /// Offset 41: Local file-based video asset flag (`1` on local/downloaded `.m4v` and DRM-free `.mp4` `subrecord_kind == 1`, `0` on audio, cloud `subrecord_kind == 3`, and HLS `.movpkg` video where `unk_42_54[4]` at offset 46 is `1`).
     pub is_local_video: u8,
     /// Offset 42..54: Unknown 12 bytes (bytes `42, 43, 44, 52, 53` are always zero; offset 45 = `[3]` is `1` iff `subrecord_kind == 3 || date_released != 0 || unk_116_cloud_timestamp != 0 || store_track_adam_id != 0` in modern libraries; offset 46 = `[4]` is `1` on all local video `subrecord_kind == 1` including SD 480p, 720p, and 1080p in modern libraries, falsifying `is_hd_video`; offset 47 = `[5]` is `0` on `LocalOnly` `cloud_status == 0` and `1` on cloud-evaluated tracks, remaining invariant on `kind == 1` across sign-out/in; offset 48 = `[6]` is `0` on stereo MP3/AAC/WAV/AIFF and 24-bit/48 kHz ALAC, `1` on 5.1 Surround AAC and a legacy matched MP3 with trailing `APEv2`, `2` on Hi-Res `> 48 kHz` ALAC (24-bit/96 kHz and 24-bit/192 kHz), and `3` on signed-out/broken HLS `.movpkg`; offset 49 = `[7]` is `2` iff iCloud-synced and `0` on `LocalOnly`/`Error`, remaining invariant on `kind == 1` across sign-out/in; offset 50 = `[8]` is `2` on local-origin tracks vs `3` on catalog tracks except 3 NLA `0`; offset 51 = `[9]` equals `TrackNumerics[56]` (`unk_55_59[1]`) across 100% of verified records and encodes 5-tier cloud provenance: `0` = `LocalOnly`, (`1` = predicted `Purchased` — matches Apple's `Play Activity - Guide.pdf` `Ownership Type` enum `2-Purchased, 3-Uploaded, 4-Matched, 5-Added, 6-Subscribed` shifted by `+1`), `2` = `Uploaded`, `3` = `Matched`/`Error`, `4` = `AppleMusic`/`NLA` in library or user playlist, `5` = `AppleMusic`/`NLA` subscribed catalog playlist-only; legacy `kind == 1` cloud fields at offsets `39, 50, 51, 56, 320..328, 340..356` clear on sign-out and are not rewritten onto `kind == 1` in format `23.1`, where `kind == 3` owns them).
     pub unk_42_54: Unknown<[u8; 12]>,
     /// Offset 54: Cloud/source asset container or Apple Store flavor ID (`1` = MP3/MPEG audio, `2` = `"2:256"` M4A/AAC audio, `18` = `"18:1080p"` 1080p HD video matching `boma 0x0034` `itunes_store_flavor`; `0` on undownloaded video / `.movpkg` / local `subrecord_kind == 1`).
     pub asset_container_kind: u8,
-    /// Offset 55..59: Unknown 4 bytes (offset 55 = `[0]` is `2` iff `subrecord_kind == 3` and `0` iff `subrecord_kind == 1` across 100% of verified records; offset 56 = `[1]` mirrors `TrackNumerics[51]` (`unk_42_54[9]`) with 0 exceptions; byte `57` = `[2]` is always zero; offset 58 = `[3]` is `2` on a downloaded 1080p HD `.m4v` `subrecord_kind == 1` carrying MP4 `hdvd = 2`, and `0` on local 720p `.mp4` without an `hdvd` atom, all audio tracks, and `subrecord_kind == 3`).
+    /// Offset 55..59: Unknown 4 bytes (offset 55 = `[0]` is `2` iff `subrecord_kind == 3` and `0` iff `subrecord_kind == 1` across 100% of verified records; offset 56 = `[1]` mirrors `TrackNumerics[51]` (`unk_42_54[9]`) with 0 exceptions; byte `57` = `[2]` is always zero; offset 58 = `[3]` is `2` on a downloaded 1080p HD `.m4v` `subrecord_kind == 1` carrying MP4 `hdvd = 2`, `0x64` (`100`) on downloaded Apple TV UHD/HDR `.movpkg` video items, and `0` on local 720p `.mp4` without an `hdvd` atom, all audio tracks, and `subrecord_kind == 3`).
     pub unk_55_59: Unknown<[u8; 4]>,
     /// Offset 59: Apple Music catalog time-synced lyrics availability on `subrecord_kind == 3` (`1` = catalog time-synced lyrics available, `2` = no catalog time-synced lyrics / Matched or Uploaded track, `0` = local `subrecord_kind == 1` or format `<= 22.0`).
     pub catalog_lyrics_state: u8,
@@ -374,7 +374,7 @@ pub struct TrackNumerics {
     pub library_folder_count: u16,
     /// Offset 76..78: Artwork count (matches iTunes XML `Artwork Count`).
     pub artwork_count: u16,
-    /// Offset 78..80: Container format kind (`3` / `0x0003` = MPEG-4 video M4V cloud subrecord, `4` / `0x0004` = HLS media package `.movpkg`, `12` / `0x000C` = MP3 audio, `51` / `0x0033` = MPEG-4 AAC/video M4A/M4P/M4V/MP4, `60` / `0x003C` = Apple Lossless ALAC `.m4a`, `70` / `0x0046` = uncompressed PCM WAV/AIFF).
+    /// Offset 78..80: Container format kind (`2` / `0x0002` = Apple TV movie HLS `.movpkg` `"MOVP"`, `3` / `0x0003` = MPEG-4 video M4V cloud subrecord, `4` / `0x0004` = HLS media package `.movpkg` `"MOVP"`, `12` / `0x000C` = MP3 audio, `51` / `0x0033` = MPEG-4 AAC/video M4A/M4P/M4V/MP4, `60` / `0x003C` = Apple Lossless ALAC `.m4a`, `70` / `0x0046` = uncompressed PCM WAV/AIFF).
     pub container_format_kind: u16,
     /// Offset 80..82: Signed 16-bit artwork source/status indicator (`-1` / `0xFFFF` = embedded artwork scanned in local file, `1` = cloud/catalog artwork on `subrecord_kind == 3`, `128` / `0x0080` = auto-extracted video poster frame on local `.mp4` without cover art, `0` = none/unscanned).
     pub has_embedded_artwork: i16,
@@ -458,7 +458,7 @@ pub struct TrackNumerics {
     pub store_track_adam_id_2: u64,
     /// Offset 328..336: iCloud Music Library `sagaId` (matches `sagaId=` in `boma 0x0038`, or `0xFFFFFFFFFFFFFFFD` for catalog tracks).
     pub cloud_saga_id_2: u64,
-    /// Offset 336..340: Downloaded local asset `audioTraits` bitmask on `subrecord_kind == 1` (same bit layout as [`TrackItemHeader::audio_traits`], e.g. `0x21` = Dolby Atmos + Spatial Audio on downloaded `.movpkg` HLS Atmos assets; `0` on stereo AAC/MP3 or cloud `subrecord_kind == 3`).
+    /// Offset 336..340: Downloaded local asset `audioTraits` bitmask on `subrecord_kind == 1` (same low-byte layout as [`TrackItemHeader::audio_traits`], e.g. `0x21` = Dolby Atmos + Spatial Audio on downloaded Music `.movpkg` HLS Atmos assets; `0x100` also observed on downloaded Apple TV UHD/Dolby Vision/Atmos `.movpkg` assets; `0` on stereo AAC/MP3 or cloud `subrecord_kind == 3`).
     pub downloaded_audio_traits: u32,
     /// Offset 340..348: 64-bit Apple Music / iTunes Store Track `adamId` repeated.
     pub store_track_adam_id_3: u64,
@@ -545,7 +545,7 @@ pub struct TrackPlaysSkips {
     pub play_count: u32,
     /// Offset 16..20: True play count (not affected by GUI reset; local-only, resets to 0 on cloud library rebuild).
     pub true_play_count: u32,
-    /// Offset 20..24: UTC timestamp when `itma.has_been_played` was set or synced (Apple UTC timestamp; 100% bijection with `itma.has_been_played == 1`; stamped with `date_cloud_synced` on cloud library rebuilds rather than original first play date).
+    /// Offset 20..24: UTC timestamp when `itma.has_been_played` or playback bookmark state was last modified or synced (Apple UTC timestamp; matches `itma.has_been_played == 1` on Music tracks, stamped with `date_cloud_synced` on cloud library rebuilds, and also stamped on unwatched Apple TV items when saving a `playback_bookmark_ms` position).
     pub date_has_been_played_modified: AppleTimestamp,
     /// Offset 24..28: Saved playback bookmark position in milliseconds when "Remember playback position" (`itma.checkbox_remember_playback_position`) is enabled (`0` when no bookmark is saved).
     pub playback_bookmark_ms: u32,

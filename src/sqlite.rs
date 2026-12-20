@@ -60,7 +60,7 @@ fn insert_rows<R: Serialize>(tx: &Transaction<'_>, table: &str, rows: &[R]) -> R
 impl Library {
     /// Exports the entire [`Library`] domain model into a normalized, indexed SQLite database file at `path`.
     ///
-    /// Executes the canonical DDL in `scripts/sqlite-schema.sql` (`PRAGMA user_version = 4`,
+    /// Executes the canonical DDL in `scripts/sqlite-schema.sql` (`PRAGMA user_version = 5`,
     /// [`crate::EXPORT_SCHEMA_VERSION`]) and inserts every table from [`Self::to_export`], keeping
     /// the SQLite and JSON exports 1:1.
     ///
