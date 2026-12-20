@@ -3888,26 +3888,83 @@ fn apply_plma_string(sub: LibraryMasterBoma, val: String, meta: &mut LibraryMeta
     }
 }
 
-fn populate_plma_metadata(plma: &LibraryMasterSection, meta: &mut LibraryMetadata) {
-    apply_plma_header(&plma.header, meta);
-    for boma in &plma.bomas {
+enum BomaRef<'a> {
+    Borrowed(&'a BomaSection),
+    Owned(BomaSection),
+}
+
+impl BomaRef<'_> {
+    const fn as_ref(&self) -> &BomaSection {
+        match self {
+            Self::Borrowed(b) => b,
+            Self::Owned(b) => b,
+        }
+    }
+
+    fn kind(&self) -> BomaSubtype {
+        self.as_ref().kind()
+    }
+
+    fn into_text(self) -> Option<String> {
+        match self {
+            Self::Borrowed(b) => b.decode_text(),
+            Self::Owned(b) => b.into_string(),
+        }
+    }
+
+    fn into_string_payload_text(self) -> Option<String> {
+        match self {
+            Self::Borrowed(b) => match &b.payload {
+                BomaPayload::RawStringUtf8 { .. }
+                | BomaPayload::StringSection(_)
+                | BomaPayload::RawStringUtf16Le { .. } => b.payload.decode_text(),
+                _ => None,
+            },
+            Self::Owned(b) => match b.payload {
+                BomaPayload::RawStringUtf8 { .. }
+                | BomaPayload::StringSection(_)
+                | BomaPayload::RawStringUtf16Le { .. } => b.payload.into_decoded_text(),
+                _ => None,
+            },
+        }
+    }
+}
+
+enum BoxOrRef<'a, T> {
+    Borrowed(&'a T),
+    Owned(Box<T>),
+}
+
+impl<T> BoxOrRef<'_, T> {
+    fn as_ref(&self) -> &T {
+        match self {
+            Self::Borrowed(v) => v,
+            Self::Owned(v) => v,
+        }
+    }
+}
+
+fn populate_plma_metadata_parts<'a>(
+    header: &LibraryMasterHeader,
+    bomas: impl IntoIterator<Item = BomaRef<'a>>,
+    meta: &mut LibraryMetadata,
+) {
+    apply_plma_header(header, meta);
+    for boma in bomas {
         if let BomaOwner::LibraryMaster(sub) = boma.kind().classify()
-            && let Some(s) = boma.decode_text()
+            && let Some(s) = boma.into_text()
         {
             apply_plma_string(sub, s, meta);
         }
     }
 }
 
+fn populate_plma_metadata(plma: &LibraryMasterSection, meta: &mut LibraryMetadata) {
+    populate_plma_metadata_parts(&plma.header, plma.bomas.iter().map(BomaRef::Borrowed), meta);
+}
+
 fn populate_plma_metadata_owned(plma: LibraryMasterSection, meta: &mut LibraryMetadata) {
-    apply_plma_header(&plma.header, meta);
-    for boma in plma.bomas {
-        if let BomaOwner::LibraryMaster(sub) = boma.kind().classify()
-            && let Some(s) = boma.into_string()
-        {
-            apply_plma_string(sub, s, meta);
-        }
-    }
+    populate_plma_metadata_parts(&plma.header, plma.bomas.into_iter().map(BomaRef::Owned), meta);
 }
 
 fn link_playlist_hierarchy_and_refs(playlists: &mut [Playlist]) {
@@ -3956,30 +4013,29 @@ impl SocialProfile {
         }
     }
 
-    fn from_owned(isma: SocialProfileItem) -> Self {
-        let mut profile = Self::from_header(&isma.header);
-        for boma in isma.bomas {
+    fn from_parts<'a>(
+        header: &SocialProfileItemHeader,
+        bomas: impl IntoIterator<Item = BomaRef<'a>>,
+    ) -> Self {
+        let mut profile = Self::from_header(header);
+        for boma in bomas {
             if let BomaOwner::Social(sub) = boma.kind().classify()
-                && let Some(s) = boma.into_string()
+                && let Some(s) = boma.into_text()
             {
                 apply_social_boma_string(&mut profile, sub, s);
             }
         }
         profile
     }
+
+    fn from_owned(isma: SocialProfileItem) -> Self {
+        Self::from_parts(&isma.header, isma.bomas.into_iter().map(BomaRef::Owned))
+    }
 }
 
 impl From<&SocialProfileItem> for SocialProfile {
     fn from(isma: &SocialProfileItem) -> Self {
-        let mut profile = Self::from_header(&isma.header);
-        for boma in &isma.bomas {
-            if let BomaOwner::Social(sub) = boma.kind().classify()
-                && let Some(s) = boma.decode_text()
-            {
-                apply_social_boma_string(&mut profile, sub, s);
-            }
-        }
-        profile
+        Self::from_parts(&isma.header, isma.bomas.iter().map(BomaRef::Borrowed))
     }
 }
 
@@ -4034,18 +4090,22 @@ impl Album {
         }
     }
 
-    pub(crate) fn from_raw_with_tz(iama: &AlbumItem, tz_offset_seconds: i32) -> Self {
-        let mut album = Self::from_header(&iama.header, tz_offset_seconds);
-        for boma in &iama.bomas {
+    fn from_parts<'a>(
+        header: &AlbumItemHeader,
+        bomas: impl IntoIterator<Item = BomaRef<'a>>,
+        tz_offset_seconds: i32,
+    ) -> Self {
+        let mut album = Self::from_header(header, tz_offset_seconds);
+        for boma in bomas {
             if let BomaOwner::Album(sub) = boma.kind().classify() {
                 if sub == AlbumBoma::PlistMotionArtwork {
                     apply_album_motion_artwork_plist(
-                        boma,
+                        boma.as_ref(),
                         &mut album.motion_artwork_url,
                         &mut album.motion_preview_frame_url,
                         &mut album.motion_artwork_token,
                     );
-                } else if let Some(s) = boma.decode_text() {
+                } else if let Some(s) = boma.into_text() {
                     apply_album_string(&mut album, sub, s);
                 }
             }
@@ -4053,23 +4113,16 @@ impl Album {
         album
     }
 
+    pub(crate) fn from_raw_with_tz(iama: &AlbumItem, tz_offset_seconds: i32) -> Self {
+        Self::from_parts(&iama.header, iama.bomas.iter().map(BomaRef::Borrowed), tz_offset_seconds)
+    }
+
     fn from_owned_with_tz(iama: AlbumItem, tz_offset_seconds: i32) -> Self {
-        let mut album = Self::from_header(&iama.header, tz_offset_seconds);
-        for boma in iama.bomas {
-            if let BomaOwner::Album(sub) = boma.kind().classify() {
-                if sub == AlbumBoma::PlistMotionArtwork {
-                    apply_album_motion_artwork_plist(
-                        &boma,
-                        &mut album.motion_artwork_url,
-                        &mut album.motion_preview_frame_url,
-                        &mut album.motion_artwork_token,
-                    );
-                } else if let Some(s) = boma.into_string() {
-                    apply_album_string(&mut album, sub, s);
-                }
-            }
-        }
-        album
+        Self::from_parts(
+            &iama.header,
+            iama.bomas.into_iter().map(BomaRef::Owned),
+            tz_offset_seconds,
+        )
     }
 }
 
@@ -4287,54 +4340,35 @@ impl Artist {
         }
     }
 
-    fn from_owned(i_ama: ArtistItem) -> Self {
-        let mut artist = Self::from_header(&i_ama.header);
-        for boma in i_ama.bomas {
+    fn from_parts<'a>(
+        header: &ArtistItemHeader,
+        bomas: impl IntoIterator<Item = BomaRef<'a>>,
+    ) -> Self {
+        let mut artist = Self::from_header(header);
+        for boma in bomas {
             let BomaOwner::Artist(sub) = boma.kind().classify() else {
                 continue;
             };
-            match (sub, boma.payload) {
-                (
-                    ArtistBoma::PlistArtworkUrl,
-                    BomaPayload::BinaryPlist { raw_bytes }
-                    | BomaPayload::RawStringUtf8 { raw_bytes },
-                ) => {
-                    apply_artist_artwork_plist(&mut artist, &raw_bytes);
-                }
-                (sub, payload) => {
-                    if let Some(s) = payload.into_decoded_text() {
-                        apply_artist_string(&mut artist, sub, s);
-                    }
-                }
+            if sub == ArtistBoma::PlistArtworkUrl
+                && let BomaPayload::BinaryPlist { raw_bytes }
+                | BomaPayload::RawStringUtf8 { raw_bytes } = &boma.as_ref().payload
+            {
+                apply_artist_artwork_plist(&mut artist, raw_bytes);
+            } else if let Some(s) = boma.into_text() {
+                apply_artist_string(&mut artist, sub, s);
             }
         }
         artist
+    }
+
+    fn from_owned(i_ama: ArtistItem) -> Self {
+        Self::from_parts(&i_ama.header, i_ama.bomas.into_iter().map(BomaRef::Owned))
     }
 }
 
 impl From<&ArtistItem> for Artist {
     fn from(i_ama: &ArtistItem) -> Self {
-        let mut artist = Self::from_header(&i_ama.header);
-        for boma in &i_ama.bomas {
-            let BomaOwner::Artist(sub) = boma.kind().classify() else {
-                continue;
-            };
-            match (sub, &boma.payload) {
-                (
-                    ArtistBoma::PlistArtworkUrl,
-                    BomaPayload::BinaryPlist { raw_bytes }
-                    | BomaPayload::RawStringUtf8 { raw_bytes },
-                ) => {
-                    apply_artist_artwork_plist(&mut artist, raw_bytes);
-                }
-                (sub, payload) => {
-                    if let Some(s) = payload.decode_text() {
-                        apply_artist_string(&mut artist, sub, s);
-                    }
-                }
-            }
-        }
-        artist
+        Self::from_parts(&i_ama.header, i_ama.bomas.iter().map(BomaRef::Borrowed))
     }
 }
 
@@ -4409,63 +4443,69 @@ impl Track {
         }
     }
 
-    pub(crate) fn from_raw_with_tz(itma: &TrackItem, tz_offset_seconds: i32) -> Self {
-        let mut track = Self::from_header(&itma.header);
-        let mut local_num: Option<&TrackNumerics> = None;
-        let mut cloud_num: Option<&TrackNumerics> = None;
-        let mut other_nums: Vec<&TrackNumerics> = Vec::new();
-        for boma in &itma.bomas {
-            if let BomaPayload::TrackNumerics(num) = &boma.payload {
-                collect_track_numerics(num, &mut local_num, &mut cloud_num, &mut other_nums);
-            } else {
-                apply_track_boma(&mut track, boma, tz_offset_seconds);
+    fn from_parts<'a>(
+        header: &TrackItemHeader,
+        bomas: impl IntoIterator<Item = BomaRef<'a>>,
+        tz_offset_seconds: i32,
+    ) -> Self {
+        let mut track = Self::from_header(header);
+        let mut local_num: Option<BoxOrRef<'a, TrackNumerics>> = None;
+        let mut cloud_num: Option<BoxOrRef<'a, TrackNumerics>> = None;
+        let mut other_nums: Vec<BoxOrRef<'a, TrackNumerics>> = Vec::new();
+        for boma in bomas {
+            match boma {
+                BomaRef::Borrowed(BomaSection {
+                    payload: BomaPayload::TrackNumerics(num),
+                    ..
+                }) => collect_track_numerics(
+                    BoxOrRef::Borrowed(num),
+                    &mut local_num,
+                    &mut cloud_num,
+                    &mut other_nums,
+                ),
+                BomaRef::Owned(BomaSection {
+                    payload: BomaPayload::TrackNumerics(num),
+                    ..
+                }) => collect_track_numerics(
+                    BoxOrRef::Owned(num),
+                    &mut local_num,
+                    &mut cloud_num,
+                    &mut other_nums,
+                ),
+                other => apply_track_boma(&mut track, other, tz_offset_seconds),
             }
         }
+        let other_refs: Vec<&TrackNumerics> = other_nums.iter().map(BoxOrRef::as_ref).collect();
         apply_collected_track_numerics(
             &mut track,
-            local_num,
-            cloud_num,
-            &other_nums,
-            tz_offset_seconds,
-        );
-        track
-    }
-
-    fn from_owned_with_tz(itma: TrackItem, tz_offset_seconds: i32) -> Self {
-        let mut track = Self::from_header(&itma.header);
-        let mut local_num: Option<Box<TrackNumerics>> = None;
-        let mut cloud_num: Option<Box<TrackNumerics>> = None;
-        let mut other_nums: Vec<Box<TrackNumerics>> = Vec::new();
-        for boma in itma.bomas {
-            if let BomaPayload::TrackNumerics(num) = boma.payload {
-                match num.subrecord_kind {
-                    1 if local_num.is_none() => local_num = Some(num),
-                    3 if cloud_num.is_none() => cloud_num = Some(num),
-                    _ => other_nums.push(num),
-                }
-            } else {
-                apply_track_boma_owned(&mut track, boma, tz_offset_seconds);
-            }
-        }
-        let other_refs: Vec<&TrackNumerics> = other_nums.iter().map(Box::as_ref).collect();
-        apply_collected_track_numerics(
-            &mut track,
-            local_num.as_deref(),
-            cloud_num.as_deref(),
+            local_num.as_ref().map(BoxOrRef::as_ref),
+            cloud_num.as_ref().map(BoxOrRef::as_ref),
             &other_refs,
             tz_offset_seconds,
         );
         track
     }
+
+    pub(crate) fn from_raw_with_tz(itma: &TrackItem, tz_offset_seconds: i32) -> Self {
+        Self::from_parts(&itma.header, itma.bomas.iter().map(BomaRef::Borrowed), tz_offset_seconds)
+    }
+
+    fn from_owned_with_tz(itma: TrackItem, tz_offset_seconds: i32) -> Self {
+        Self::from_parts(
+            &itma.header,
+            itma.bomas.into_iter().map(BomaRef::Owned),
+            tz_offset_seconds,
+        )
+    }
 }
 
 fn collect_track_numerics<'a>(
-    num: &'a TrackNumerics,
-    local_num: &mut Option<&'a TrackNumerics>,
-    cloud_num: &mut Option<&'a TrackNumerics>,
-    other_nums: &mut Vec<&'a TrackNumerics>,
+    num: BoxOrRef<'a, TrackNumerics>,
+    local_num: &mut Option<BoxOrRef<'a, TrackNumerics>>,
+    cloud_num: &mut Option<BoxOrRef<'a, TrackNumerics>>,
+    other_nums: &mut Vec<BoxOrRef<'a, TrackNumerics>>,
 ) {
-    match num.subrecord_kind {
+    match num.as_ref().subrecord_kind {
         1 if local_num.is_none() => *local_num = Some(num),
         3 if cloud_num.is_none() => *cloud_num = Some(num),
         _ => other_nums.push(num),
@@ -4519,42 +4559,24 @@ fn apply_track_plist_boma(track: &mut Track, payload: &BomaPayload, apply: fn(&m
     }
 }
 
-fn decode_string_boma_payload(payload: &BomaPayload) -> Option<String> {
-    match payload {
-        BomaPayload::RawStringUtf8 { .. }
-        | BomaPayload::StringSection(_)
-        | BomaPayload::RawStringUtf16Le { .. } => payload.decode_text(),
-        _ => None,
-    }
-}
-
-fn into_decoded_string_boma_payload(payload: BomaPayload) -> Option<String> {
-    match payload {
-        BomaPayload::RawStringUtf8 { .. }
-        | BomaPayload::StringSection(_)
-        | BomaPayload::RawStringUtf16Le { .. } => payload.into_decoded_text(),
-        _ => None,
-    }
-}
-
-fn apply_track_boma(track: &mut Track, boma: &BomaSection, tz_offset_seconds: i32) {
+fn apply_track_boma(track: &mut Track, boma: BomaRef<'_>, tz_offset_seconds: i32) {
     let kind = boma.kind();
     let BomaOwner::Track(sub) = kind.classify() else {
-        if let Some(s) = decode_string_boma_payload(&boma.payload) {
+        if let Some(s) = boma.into_string_payload_text() {
             track.extra_strings.entry(extra_string_key(kind)).or_insert(s);
         }
         return;
     };
     match sub {
-        // Primary and secondary `TrackNumerics` are merged before per-boma dispatch in `Track::from_*_with_tz`.
+        // Primary and secondary `TrackNumerics` are merged before per-boma dispatch in `Track::from_parts`.
         TrackBoma::Numerics => {}
         TrackBoma::PlaysSkips => {
-            if let BomaPayload::TrackPlaysSkips(ps) = &boma.payload {
+            if let BomaPayload::TrackPlaysSkips(ps) = &boma.as_ref().payload {
                 apply_track_plays_skips(track, ps, tz_offset_seconds);
             }
         }
         TrackBoma::VideoInfo => {
-            if let BomaPayload::VideoInfo(vi) = &boma.payload
+            if let BomaPayload::VideoInfo(vi) = &boma.as_ref().payload
                 && track.video_info.is_none()
             {
                 track.video_info = Some(TrackVideoInfo::from(vi.as_ref()));
@@ -4562,59 +4584,17 @@ fn apply_track_boma(track: &mut Track, boma: &BomaSection, tz_offset_seconds: i3
         }
         TrackBoma::BookPath => {
             if track.book_path.is_none() {
-                track.book_path = boma.payload.decode_text();
+                track.book_path = boma.into_text();
             }
         }
         TrackBoma::PlistArtwork => {
-            apply_track_plist_boma(track, &boma.payload, apply_track_cloud_plist);
+            apply_track_plist_boma(track, &boma.as_ref().payload, apply_track_cloud_plist);
         }
         TrackBoma::PlistRedownloadParams => {
-            apply_track_plist_boma(track, &boma.payload, apply_track_redownload_plist);
+            apply_track_plist_boma(track, &boma.as_ref().payload, apply_track_redownload_plist);
         }
         _ => {
-            if let Some(s) = decode_string_boma_payload(&boma.payload) {
-                apply_track_string_boma(track, kind, sub, s);
-            }
-        }
-    }
-}
-
-fn apply_track_boma_owned(track: &mut Track, boma: BomaSection, tz_offset_seconds: i32) {
-    let kind = boma.kind();
-    let BomaOwner::Track(sub) = kind.classify() else {
-        if let Some(s) = into_decoded_string_boma_payload(boma.payload) {
-            track.extra_strings.entry(extra_string_key(kind)).or_insert(s);
-        }
-        return;
-    };
-    match sub {
-        // Primary and secondary `TrackNumerics` are merged before per-boma dispatch in `Track::from_*_with_tz`.
-        TrackBoma::Numerics => {}
-        TrackBoma::PlaysSkips => {
-            if let BomaPayload::TrackPlaysSkips(ps) = boma.payload {
-                apply_track_plays_skips(track, &ps, tz_offset_seconds);
-            }
-        }
-        TrackBoma::VideoInfo => {
-            if let BomaPayload::VideoInfo(vi) = boma.payload
-                && track.video_info.is_none()
-            {
-                track.video_info = Some(TrackVideoInfo::from(vi.as_ref()));
-            }
-        }
-        TrackBoma::BookPath => {
-            if track.book_path.is_none() {
-                track.book_path = boma.payload.into_decoded_text();
-            }
-        }
-        TrackBoma::PlistArtwork => {
-            apply_track_plist_boma(track, &boma.payload, apply_track_cloud_plist);
-        }
-        TrackBoma::PlistRedownloadParams => {
-            apply_track_plist_boma(track, &boma.payload, apply_track_redownload_plist);
-        }
-        _ => {
-            if let Some(s) = into_decoded_string_boma_payload(boma.payload) {
+            if let Some(s) = boma.into_string_payload_text() {
                 apply_track_string_boma(track, kind, sub, s);
             }
         }
@@ -5066,15 +5046,19 @@ impl Playlist {
         };
     }
 
-    pub(crate) fn from_raw_with_tz(lpma: &PlaylistItem, tz_offset_seconds: i32) -> Self {
-        let h = &lpma.header;
-        let mut raw_smart_rules: Option<&SlstSection> = None;
-        let mut raw_smart_options: Option<&SmartPlaylistOptions> = None;
-        let initial_cap = usize::try_from(h.track_count).unwrap_or(0).min(lpma.bomas.len());
+    fn from_parts<'a>(
+        h: &PlaylistItemHeader,
+        bomas: impl IntoIterator<Item = BomaRef<'a>>,
+        boma_len: usize,
+        tz_offset_seconds: i32,
+    ) -> Self {
+        let mut raw_smart_rules: Option<BoxOrRef<'a, SlstSection>> = None;
+        let mut raw_smart_options: Option<BoxOrRef<'a, SmartPlaylistOptions>> = None;
+        let initial_cap = usize::try_from(h.track_count).unwrap_or(0).min(boma_len);
         let mut track_persistent_ids = Vec::with_capacity(initial_cap);
         let mut pl = Self::from_header(h, tz_offset_seconds);
 
-        for boma in &lpma.bomas {
+        for boma in bomas {
             apply_playlist_boma(
                 &mut pl,
                 boma,
@@ -5087,39 +5071,30 @@ impl Playlist {
         pl.finalize_playlist(
             h,
             track_persistent_ids,
-            raw_smart_rules,
-            raw_smart_options,
+            raw_smart_rules.as_ref().map(BoxOrRef::as_ref),
+            raw_smart_options.as_ref().map(BoxOrRef::as_ref),
             tz_offset_seconds,
         );
         pl
     }
 
-    fn from_owned_with_tz(lpma: PlaylistItem, tz_offset_seconds: i32) -> Self {
-        let h = &lpma.header;
-        let mut raw_smart_rules: Option<Box<SlstSection>> = None;
-        let mut raw_smart_options: Option<Box<SmartPlaylistOptions>> = None;
-        let initial_cap = usize::try_from(h.track_count).unwrap_or(0).min(lpma.bomas.len());
-        let mut track_persistent_ids = Vec::with_capacity(initial_cap);
-        let mut pl = Self::from_header(h, tz_offset_seconds);
-
-        for boma in lpma.bomas {
-            apply_playlist_boma_owned(
-                &mut pl,
-                boma,
-                &mut track_persistent_ids,
-                &mut raw_smart_rules,
-                &mut raw_smart_options,
-            );
-        }
-
-        pl.finalize_playlist(
-            h,
-            track_persistent_ids,
-            raw_smart_rules.as_deref(),
-            raw_smart_options.as_deref(),
+    pub(crate) fn from_raw_with_tz(lpma: &PlaylistItem, tz_offset_seconds: i32) -> Self {
+        Self::from_parts(
+            &lpma.header,
+            lpma.bomas.iter().map(BomaRef::Borrowed),
+            lpma.bomas.len(),
             tz_offset_seconds,
-        );
-        pl
+        )
+    }
+
+    fn from_owned_with_tz(lpma: PlaylistItem, tz_offset_seconds: i32) -> Self {
+        let boma_len = lpma.bomas.len();
+        Self::from_parts(
+            &lpma.header,
+            lpma.bomas.into_iter().map(BomaRef::Owned),
+            boma_len,
+            tz_offset_seconds,
+        )
     }
 }
 
@@ -5135,91 +5110,57 @@ impl From<&PlaylistItem> for Playlist {
 
 fn apply_playlist_boma<'a>(
     pl: &mut Playlist,
-    boma: &'a BomaSection,
+    boma: BomaRef<'a>,
     track_persistent_ids: &mut Vec<PersistentId>,
-    raw_smart_rules: &mut Option<&'a SlstSection>,
-    raw_smart_options: &mut Option<&'a SmartPlaylistOptions>,
+    raw_smart_rules: &mut Option<BoxOrRef<'a, SlstSection>>,
+    raw_smart_options: &mut Option<BoxOrRef<'a, SmartPlaylistOptions>>,
 ) {
     let BomaOwner::Playlist(sub) = boma.kind().classify() else {
         return;
     };
     match sub {
         PlaylistBoma::ItemIpfa => {
-            if let BomaPayload::PlaylistItem(ipfa) = &boma.payload {
+            if let BomaPayload::PlaylistItem(ipfa) = &boma.as_ref().payload {
                 track_persistent_ids.push(PersistentId::new(ipfa.track_persistent_id));
             }
         }
         PlaylistBoma::ItemCompact => {
-            if let BomaPayload::PlaylistItemCompact(ipfa) = &boma.payload {
+            if let BomaPayload::PlaylistItemCompact(ipfa) = &boma.as_ref().payload {
                 track_persistent_ids.push(PersistentId::new(ipfa.track_persistent_id));
             }
         }
-        PlaylistBoma::SmartRules => {
-            if let BomaPayload::SmartPlaylistRules(slst) = &boma.payload {
-                *raw_smart_rules = Some(slst.as_ref());
-            }
-        }
-        PlaylistBoma::SmartOptions => {
-            if let BomaPayload::SmartPlaylistOptions(opts) = &boma.payload {
-                *raw_smart_options = Some(opts.as_ref());
-            }
-        }
+        PlaylistBoma::SmartRules => match boma {
+            BomaRef::Borrowed(BomaSection {
+                payload: BomaPayload::SmartPlaylistRules(slst),
+                ..
+            }) => *raw_smart_rules = Some(BoxOrRef::Borrowed(slst.as_ref())),
+            BomaRef::Owned(BomaSection {
+                payload: BomaPayload::SmartPlaylistRules(slst),
+                ..
+            }) => *raw_smart_rules = Some(BoxOrRef::Owned(slst)),
+            _ => {}
+        },
+        PlaylistBoma::SmartOptions => match boma {
+            BomaRef::Borrowed(BomaSection {
+                payload: BomaPayload::SmartPlaylistOptions(opts),
+                ..
+            }) => *raw_smart_options = Some(BoxOrRef::Borrowed(opts.as_ref())),
+            BomaRef::Owned(BomaSection {
+                payload: BomaPayload::SmartPlaylistOptions(opts),
+                ..
+            }) => *raw_smart_options = Some(BoxOrRef::Owned(opts)),
+            _ => {}
+        },
         PlaylistBoma::Name => {
-            if let Some(s) = boma.decode_text() {
+            if let Some(s) = boma.into_text() {
                 pl.name = Some(s);
             }
         }
         PlaylistBoma::PlistCoverArtworkRecipe => {
             if let BomaPayload::RawStringUtf8 { raw_bytes }
-            | BomaPayload::BinaryPlist { raw_bytes } = &boma.payload
+            | BomaPayload::BinaryPlist { raw_bytes } = &boma.as_ref().payload
             {
                 apply_playlist_cloud_plist(pl, raw_bytes);
-            }
-        }
-    }
-}
-
-fn apply_playlist_boma_owned(
-    pl: &mut Playlist,
-    boma: BomaSection,
-    track_persistent_ids: &mut Vec<PersistentId>,
-    raw_smart_rules: &mut Option<Box<SlstSection>>,
-    raw_smart_options: &mut Option<Box<SmartPlaylistOptions>>,
-) {
-    let BomaOwner::Playlist(sub) = boma.kind().classify() else {
-        return;
-    };
-    match sub {
-        PlaylistBoma::ItemIpfa => {
-            if let BomaPayload::PlaylistItem(ipfa) = boma.payload {
-                track_persistent_ids.push(PersistentId::new(ipfa.track_persistent_id));
-            }
-        }
-        PlaylistBoma::ItemCompact => {
-            if let BomaPayload::PlaylistItemCompact(ipfa) = boma.payload {
-                track_persistent_ids.push(PersistentId::new(ipfa.track_persistent_id));
-            }
-        }
-        PlaylistBoma::SmartRules => {
-            if let BomaPayload::SmartPlaylistRules(slst) = boma.payload {
-                *raw_smart_rules = Some(slst);
-            }
-        }
-        PlaylistBoma::SmartOptions => {
-            if let BomaPayload::SmartPlaylistOptions(opts) = boma.payload {
-                *raw_smart_options = Some(opts);
-            }
-        }
-        PlaylistBoma::Name => {
-            if let Some(s) = boma.into_string() {
-                pl.name = Some(s);
-            }
-        }
-        PlaylistBoma::PlistCoverArtworkRecipe => {
-            if let BomaPayload::RawStringUtf8 { raw_bytes }
-            | BomaPayload::BinaryPlist { raw_bytes } = boma.payload
-            {
-                apply_playlist_cloud_plist(pl, &raw_bytes);
             }
         }
     }
