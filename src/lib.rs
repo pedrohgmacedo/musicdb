@@ -10,6 +10,23 @@ pub mod model;
 pub mod sections;
 #[cfg(feature = "sqlite")]
 pub mod sqlite;
+pub mod xml;
+
+pub(crate) fn temp_sibling_path(
+    target: &std::path::Path,
+    default_name: &str,
+) -> std::path::PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+    let parent = target
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
+    let file_name = target.file_name().and_then(|s| s.to_str()).unwrap_or(default_name);
+    let pid = std::process::id();
+    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    parent.join(format!(".{file_name}.{pid}.{seq}.tmp"))
+}
 
 pub use crypto::{
     DEFAULT_MUSICDB_KEY, compress_and_encrypt_bytes, decrypt_and_decompress_bytes, load_raw_musicdb,
@@ -31,6 +48,7 @@ pub use model::{
     TrackVideoInfo, discover_default_library_path, discover_default_tv_library_path,
 };
 pub use sections::{AppleTimestamp, RawLibraryFile, SectionKind};
+pub use xml::{ItunesXmlLocationRewrite, ItunesXmlOptions};
 
 #[cfg(test)]
 mod tests {

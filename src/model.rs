@@ -1284,6 +1284,18 @@ pub struct TrackDrmInfo {
 }
 
 impl TrackDrmInfo {
+    /// Returns `true` if this track is actively `FairPlay`-protected (`version_restrictions != 0`).
+    ///
+    /// DRM-free iTunes Store purchases and iTunes Match `.m4a` files frequently carry a
+    /// [`TrackDrmInfo`] with `platform != 0` and `version_restrictions == 0`; prefer this method
+    /// over `track.drm.is_some()` when distinguishing `FairPlay`-locked assets from DRM-free files.
+    #[must_use]
+    pub const fn is_protected(&self) -> bool {
+        self.version_restrictions != 0
+    }
+}
+
+impl TrackDrmInfo {
     pub(crate) fn from_numerics(num: &TrackNumerics) -> Option<Self> {
         if num.drm_account_id == 0 && num.drm_platform == 0 && num.drm_version_restrictions == 0 {
             return None;
@@ -1926,6 +1938,32 @@ pub enum SmartSelectionMethod {
     },
 }
 
+impl SmartSelectionMethod {
+    /// Returns the raw `(limit_selection_method, negate_limit_selection_method)` byte pair
+    /// stored in `boma 0x00CA` (`SmartPlaylistOptions`) and iTunes XML `Smart Info`.
+    #[must_use]
+    pub const fn to_raw_pair(self) -> (u8, u8) {
+        match self {
+            Self::Random => (0x02, 0),
+            Self::Title => (0x05, 0),
+            Self::Album => (0x06, 0),
+            Self::Artist => (0x07, 0),
+            Self::Genre => (0x09, 0),
+            Self::MostRecentlyAdded => (0x15, 0),
+            Self::LeastRecentlyAdded => (0x15, 1),
+            Self::MostOftenPlayed => (0x19, 0),
+            Self::LeastOftenPlayed => (0x19, 1),
+            Self::MostRecentlyPlayed => (0x1A, 0),
+            Self::LeastRecentlyPlayed => (0x1A, 1),
+            Self::HighestRating => (0x1C, 0),
+            Self::LowestRating => (0x1C, 1),
+            Self::MostRecentlyFavorited => (0x7B, 0),
+            Self::LeastRecentlyFavorited => (0x7B, 1),
+            Self::Unknown { method, negate } => (method, negate),
+        }
+    }
+}
+
 impl From<(u8, u8)> for SmartSelectionMethod {
     fn from((method, negate): (u8, u8)) -> Self {
         match (method, negate) {
@@ -1987,6 +2025,17 @@ pub enum SmartConjunction {
     All,
     /// `1`: Match ANY of the child rules (`OR`).
     Any,
+}
+
+impl SmartConjunction {
+    /// Returns the raw `u32` conjunction wire value (`0` = `All`, `1` = `Any`) in `SLst`.
+    #[must_use]
+    pub const fn raw(self) -> u32 {
+        match self {
+            Self::All => 0,
+            Self::Any => 1,
+        }
+    }
 }
 
 impl From<u32> for SmartConjunction {

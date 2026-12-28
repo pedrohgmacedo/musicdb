@@ -14,8 +14,7 @@
 //! - Every row struct is completely flat (no nested structs or maps) for zero-copy named binding.
 
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
 
 use jiff::Timestamp;
 use serde::Serialize;
@@ -38,20 +37,8 @@ pub(crate) const fn u64_to_sqlite_i64(v: u64) -> i64 {
     i64::from_ne_bytes(v.to_ne_bytes())
 }
 
-pub(crate) fn temp_sibling_path(target: &Path, default_name: &str) -> PathBuf {
-    static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
-    let parent = target
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let file_name = target.file_name().and_then(|s| s.to_str()).unwrap_or(default_name);
-    let pid = std::process::id();
-    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    parent.join(format!(".{file_name}.{pid}.{seq}.tmp"))
-}
-
 pub(crate) fn write_file_atomic(target: &Path, bytes: &[u8], default_name: &str) -> Result<()> {
-    let temp_path = temp_sibling_path(target, default_name);
+    let temp_path = crate::temp_sibling_path(target, default_name);
     // Best-effort cleanup of any leftover temporary file from an interrupted process with the same PID.
     let _ = fs::remove_file(&temp_path);
 

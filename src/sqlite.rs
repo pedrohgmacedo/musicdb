@@ -10,8 +10,8 @@ use rusqlite::{Connection, Transaction};
 use serde::Serialize;
 
 use crate::error::{MusicDbError, Result};
-use crate::export::temp_sibling_path;
 use crate::model::Library;
+use crate::temp_sibling_path;
 
 const SCHEMA_SQL: &str = include_str!("../scripts/sqlite-schema.sql");
 const INDEXES_MARKER: &str = "\n-- Indexes";
