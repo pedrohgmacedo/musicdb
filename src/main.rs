@@ -25,8 +25,8 @@ use crate::donate::{
 };
 use musicdb::sections::{HsmaChild, HsmaSection};
 use musicdb::{
-    DEFAULT_MUSICDB_KEY, Library, Playlist, RawLibraryFile, compress_and_encrypt_bytes,
-    discover_default_library_path, load_raw_musicdb,
+    DEFAULT_MUSICDB_KEY, ItunesXmlLocationRewrite, ItunesXmlOptions, Library, Playlist,
+    RawLibraryFile, compress_and_encrypt_bytes, discover_default_library_path, load_raw_musicdb,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Subcommand)]
@@ -233,6 +233,10 @@ enum Commands {
         output: PathBuf,
     },
 
+    /// Export the Apple Music Library as an iTunes-compatible `iTunes Music Library.xml` plist.
+    /// Note: The exported XML includes track metadata, file paths, and playlist data from Library.musicdb.
+    ExportXml(ExportXmlArgs),
+
     /// Dump the low-level Layer-1 lossless binary AST (`RawLibraryFile`) as JSON for format research.
     /// Note: The Layer-1 JSON schema is unstable and mirrors internal wire structures; includes personal metadata from Library.musicdb.
     DumpRaw(DumpRawArgs),
@@ -318,6 +322,44 @@ enum Commands {
         #[command(subcommand)]
         command: crate::analysis::adhoc::AdhocCommand,
     },
+}
+
+#[derive(clap::Args)]
+struct ExportXmlArgs {
+    /// Path to Library.musicdb or .musiclibrary directory
+    input: PathBuf,
+    /// Optional output XML file path (prints to stdout if omitted; refuses to overwrite existing files)
+    #[arg(short, long)]
+    output: Option<PathBuf>,
+    /// Rewrite local media locations under this root directory (replaces the library's Media folder prefix)
+    #[arg(long, conflicts_with = "rebase_root")]
+    media_root: Option<PathBuf>,
+    /// Rebase local media locations onto this root mount point (replaces the drive letter or leading `/`)
+    #[arg(long, conflicts_with = "media_root")]
+    rebase_root: Option<PathBuf>,
+    /// Exclude cloud-only remote tracks (keep only local files and URL streams)
+    #[arg(long)]
+    local_only: bool,
+    /// Omit binary `Smart Info` and `Smart Criteria` blobs from smart playlists
+    #[arg(long)]
+    no_smart_data: bool,
+}
+
+impl ExportXmlArgs {
+    fn to_options(&self) -> ItunesXmlOptions {
+        let location_rewrite = if let Some(root) = &self.media_root {
+            ItunesXmlLocationRewrite::MediaRoot(root.clone())
+        } else if let Some(root) = &self.rebase_root {
+            ItunesXmlLocationRewrite::RebaseRoot(root.clone())
+        } else {
+            ItunesXmlLocationRewrite::Original
+        };
+        let mut options = ItunesXmlOptions::default();
+        options.location_rewrite = location_rewrite;
+        options.include_remote_tracks = !self.local_only;
+        options.include_smart_data = !self.no_smart_data;
+        options
+    }
 }
 
 #[derive(clap::Args)]
@@ -609,6 +651,7 @@ fn dispatch_command(command: Commands) -> Result<()> {
             compact,
         } => run_export_json(&input, output.as_deref(), compact),
         Commands::ExportSqlite { input, output } => run_export_sqlite(&input, &output),
+        Commands::ExportXml(args) => run_export_xml(&args),
         Commands::DumpRaw(args) => match args.into_mode()? {
             DumpRawMode::Symbols { output, compact } => {
                 run_dump_raw_symbols(output.as_deref(), compact)
@@ -1161,6 +1204,28 @@ fn run_export_sqlite(input: &Path, output: &Path) -> Result<()> {
         lib.social_profiles.len(),
         output.display()
     );
+    Ok(())
+}
+
+fn run_export_xml(args: &ExportXmlArgs) -> Result<()> {
+    if let Some(out_path) = &args.output {
+        ensure_output_not_exists(out_path)?;
+    }
+    let lib = Library::open(&args.input)?;
+    let options = args.to_options();
+    if let Some(out_path) = &args.output {
+        eprintln!(
+            "Note: Exporting iTunes XML library to {} (includes track metadata, file paths, and playlist data from Library.musicdb).",
+            out_path.display()
+        );
+        lib.export_itunes_xml_with_options(out_path, &options)?;
+        println!("Exported iTunes XML to {}", out_path.display());
+    } else {
+        let stdout = io::stdout();
+        let mut writer = io::BufWriter::new(stdout.lock());
+        lib.write_itunes_xml(&mut writer, &options)?;
+        writer.flush()?;
+    }
     Ok(())
 }
 

@@ -78,6 +78,9 @@ fn main() -> musicdb::Result<()> {
     #[cfg(feature = "sqlite")]
     lib.export_sqlite("music.sqlite")?;
 
+    // Always available (no optional feature required)
+    lib.export_itunes_xml("iTunes Music Library.xml")?;
+
     Ok(())
 }
 ```
@@ -90,7 +93,7 @@ If you need direct access to the binary layout, `musicdb::sections::RawLibraryFi
 
 Most inspection commands accept an optional path and fall back to your default Apple Music library when omitted.
 
-### Exporting to SQLite or JSON
+### Exporting to SQLite, JSON, or iTunes XML
 
 ```sh
 # Export to a normalized SQLite database
@@ -98,6 +101,9 @@ musicdb export-sqlite "path/to/Apple Music Library.musiclibrary" music.sqlite
 
 # Export the same normalized relational tables as JSON (writes to stdout if -o is omitted; pass --compact for minified JSON)
 musicdb export-json "path/to/Apple Music Library.musiclibrary" -o music.json
+
+# Export an iTunes-compatible `iTunes Music Library.xml` (writes to stdout if -o is omitted; supports --media-root / --rebase-root / --local-only / --no-smart-data)
+musicdb export-xml "path/to/Apple Music Library.musiclibrary" -o "iTunes Music Library.xml"
 ```
 
 ### Inspecting a library

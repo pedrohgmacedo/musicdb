@@ -490,6 +490,84 @@ fn cli_export_json_and_sqlite_end_to_end() {
     );
 }
 
+#[test]
+fn cli_export_xml_end_to_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("Library.musicdb");
+    std::fs::write(&db_path, build_rush_musicdb(&baseline_tracks())).unwrap();
+    let db_str = db_path.to_str().unwrap();
+
+    // `musicdb export-xml` to stdout, -o file, xml-check roundtrip, options, and no-clobber
+    let xml_stdout = run_musicdb(&["export-xml", db_str]);
+    let xml_val = plist::Value::from_reader_xml(xml_stdout.stdout.as_slice()).unwrap();
+    let xml_root = xml_val.as_dictionary().unwrap();
+    assert_eq!(
+        xml_root
+            .get("Tracks")
+            .and_then(plist::Value::as_dictionary)
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        xml_root
+            .get("Playlists")
+            .and_then(plist::Value::as_array)
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let xml_file = dir.path().join("iTunes Music Library.xml");
+    let xml_file_str = xml_file.to_str().unwrap();
+    run_musicdb(&["export-xml", db_str, "-o", xml_file_str]);
+    assert!(
+        !run_musicdb_raw(&["export-xml", db_str, "-o", xml_file_str])
+            .status
+            .success()
+    );
+
+    // Exported XML must round-trip cleanly through `musicdb xml-check`
+    let xml_check = run_musicdb(&["xml-check", db_str, xml_file_str, "--json"]);
+    let xml_report: Value = serde_json::from_slice(&xml_check.stdout).unwrap();
+    assert_eq!(xml_report["xml_track_count"], 2);
+    assert_eq!(xml_report["musicdb_track_count"], 2);
+    assert_eq!(xml_report["matched_by_persistent_id"], 2);
+    for (field, counts) in xml_report["field_match_counts"].as_object().unwrap() {
+        let pair = counts.as_array().unwrap();
+        assert_eq!(pair[0], pair[1], "xml-check field mismatch on {field}");
+    }
+
+    // Location rewrite + filter flags
+    let media_xml = run_musicdb(&["export-xml", db_str, "--media-root", "/srv/music"]);
+    let media_val = plist::Value::from_reader_xml(media_xml.stdout.as_slice()).unwrap();
+    assert_eq!(
+        media_val
+            .as_dictionary()
+            .unwrap()
+            .get("Music Folder")
+            .and_then(plist::Value::as_string),
+        Some("file://localhost/srv/music/")
+    );
+
+    let local_xml = run_musicdb(&["export-xml", db_str, "--local-only", "--no-smart-data"]);
+    assert!(plist::Value::from_reader_xml(local_xml.stdout.as_slice()).is_ok());
+
+    // Conflicting rewrite flags must be rejected by clap
+    assert!(
+        !run_musicdb_raw(&[
+            "export-xml",
+            db_str,
+            "--media-root",
+            "/srv/music",
+            "--rebase-root",
+            "/mnt/win",
+        ])
+        .status
+        .success()
+    );
+}
+
 fn assert_non_destructive_enrichment(
     raw: &Value,
     enriched: &Value,
@@ -965,6 +1043,7 @@ fn cli_malformed_and_missing_inputs_return_nonzero_without_panicking() {
         vec!["info", bad_db_s],
         vec!["info", missing_s],
         vec!["export-json", bad_db_s],
+        vec!["export-xml", bad_db_s],
         vec!["dump-raw", bad_db_s],
         vec!["sanity-check", bad_db_s],
         vec!["plist", bad_plist_s],
