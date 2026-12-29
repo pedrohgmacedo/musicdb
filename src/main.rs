@@ -1094,7 +1094,7 @@ fn read_raw_library_json(input: &IngestInput) -> Result<RawLibraryFile> {
         }
         IngestInput::Stdin => {
             let stdin = io::stdin();
-            let mut de = serde_json::Deserializer::from_reader(BufReader::new(stdin.lock()));
+            let mut de = serde_json::Deserializer::from_reader(stdin.lock());
             let raw = RawLibraryFile::deserialize(&mut de).context(DESER_HINT)?;
             de.end()
                 .context("unexpected trailing data after RawLibraryFile JSON")?;
