@@ -77,7 +77,7 @@ fn album_title(a: &AlbumItem) -> String {
 fn decode_plist_value(b: &BomaSection) -> Option<plist::Value> {
     match &b.payload {
         BomaPayload::BinaryPlist { raw_bytes } | BomaPayload::RawStringUtf8 { raw_bytes } => {
-            plist::from_bytes::<plist::Value>(raw_bytes).ok()
+            plist::Value::from_reader(std::io::Cursor::new(raw_bytes)).ok()
         }
         _ => None,
     }

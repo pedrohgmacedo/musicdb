@@ -527,7 +527,7 @@ fn print_playlist_views_and_template(
                 && let BomaPayload::RawStringUtf8 { raw_bytes }
                 | BomaPayload::BinaryPlist { raw_bytes }
                 | BomaPayload::Unknown { raw_bytes } = &b.payload
-                && let Ok(val) = plist::from_bytes::<plist::Value>(raw_bytes)
+                && let Ok(val) = plist::Value::from_reader(std::io::Cursor::new(raw_bytes))
             {
                 println!("      0x00CD parsed plist: {val:#?}");
             }
